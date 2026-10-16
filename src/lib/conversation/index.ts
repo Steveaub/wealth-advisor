@@ -31,13 +31,16 @@ export function discover(input: z.infer<typeof conversationRequest>, id = crypto
   }
   // Conservative allowlist: source snippets are retained verbatim, never interpreted as instructions.
   const candidates: Array<[Claim['field'], RegExp, string]> = [
+    ['goal', /\bi (?:do not|don't|no longer) (?:want|hope|plan) to (?:save|retire|build an emergency fund|pay off debt|invest)\b[^.!?\n]{0,120}/i, 'You stated that this financial goal is not wanted.'],
+    ['spendingObservation', /\bi (?:do not|don't|no longer) (?:spend|dine out|eat out)(?: more)?\b[^.!?\n]{0,120}/i, 'You report that this spending pattern does not apply; this has not been verified against transactions.'],
     ['incomePattern', /\b(?:my income (?:is|varies)|i (?:earn|work))\b[^.!?\n]{0,120}\b(?:variable|commission|seasonal|salary|salaried|freelance)\b[^.!?\n]{0,60}/i, 'You describe your income pattern as potentially relevant to planning.'],
     ['goal', /\bi (?:want|hope|plan) to (?:save|retire|build an emergency fund|pay off debt|invest)\b[^.!?\n]{0,120}/i, 'You stated a financial goal.'],
+    ['spendingObservation', /\bi (?:dined|ate) out more (?:after|since)\b[^.!?\n]{0,120}/i, 'You report increased dining out following an event; this is self-report, not verified behavior or proof of causation.'],
     ['spendingObservation', /\bi (?:have been |am )?spend(?:ing)? more (?:on|after)\b[^.!?\n]{0,120}/i, 'You report increased spending; this has not been verified against transactions.'],
   ];
   for (const [field, pattern, value] of candidates) {
     const quote = text.match(pattern)?.[0];
-    if (!quote) continue;
+    if (!quote || result.claims.some(claim => claim.field === field)) continue;
     // A correction is a single reviewable replacement, never a blanket rewrite.
     result.claims.push({id: `claim-${id}-${result.claims.length}`, field, value, source: 'user_self_report', sourceQuote: quote, confidence: 'self_report', status: input.correctionOf ? 'supersedes' : 'proposed', ...(input.correctionOf ? {supersedes: input.correctionOf} : {})});
     if (input.correctionOf) break;

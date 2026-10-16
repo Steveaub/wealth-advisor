@@ -12,7 +12,7 @@ function response(body: unknown, status = 200) {
 export async function POST(request: Request): Promise<Response> {
   const origin = request.headers.get('origin');
   if (!origin || origin !== new URL(request.url).origin) return response({error: 'Same-origin requests required.'}, 403);
-  if (!request.headers.get('content-type')?.startsWith('application/json')) return response({error: 'JSON required.'}, 415);
+  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return response({error: 'JSON required.'}, 415);
   const now = Date.now();
   if (now - windowStarted >= WINDOW_MS) {windowStarted = now; requests = 0;}
   if (++requests > 60) return response({error: 'Demo conversation is busy. Try again in a minute.'}, 429);

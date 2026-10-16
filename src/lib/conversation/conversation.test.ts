@@ -10,6 +10,23 @@ describe('bounded discovery', () => {
     expect(r.reply).not.toContain('$500');
     expect(r.claims.every(c => !/\d/.test(c.value))).toBe(true);
   });
+  it('captures explicit post-promotion dining self-report without inferring measured amounts', () => {
+    const r = discover({message: 'I dined out more after a promotion', consent: true});
+    expect(r.claims).toHaveLength(1);
+    expect(r.claims[0]).toMatchObject({field: 'spendingObservation', sourceQuote: 'I dined out more after a promotion', confidence: 'self_report'});
+    expect(r.claims[0].value).toContain('not verified');
+  });
+  it('preserves negated goals and withdrawn spending as reviewable corrections', () => {
+    const old = discover({message: 'I want to retire', consent: true}, 'old').claims[0];
+    const corrected = discover({message: 'I do not want to retire', consent: true, correctionOf: old.id}).claims[0];
+    expect(corrected.value).toContain('not wanted');
+    expect(corrected.sourceQuote).toBe('I do not want to retire');
+    expect(acceptClaim([old], corrected)).toEqual([corrected]);
+    const spending = discover({message: 'I no longer spend more after my raise', consent: true}).claims;
+    expect(spending).toHaveLength(1);
+    expect(spending[0].value).toContain('does not apply');
+    expect(discover({message: "I don't want to invest", consent: true}).claims[0].value).toContain('not wanted');
+  });
   it('does not infer behavior from a single low deposit or extract routine chat', () => {
     expect(discover({message: 'A deposit was lower this month', consent: true}).claims).toEqual([]);
     expect(discover({message: 'Thanks!', consent: true}).claims).toEqual([]);
