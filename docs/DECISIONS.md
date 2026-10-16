@@ -43,3 +43,12 @@
 - Authentication, privacy/legal sign-off, scopes/consent, user-owned token storage and whether a secure real-account pilot can qualify before November 2.
 - Regulatory scope and legal counsel/partner approach for advice, taxes, aggregation and future automation.
 - What first feature measurably changes follow-through; test with real users.
+
+## Founder priorities clarified October 16, 2026 — engineering discipline and launch trust
+
+- **F-19 (Founder preference):** All AI coding/review agents must take responsibility for security, especially protecting API keys, customer financial information, access tokens and authorization boundaries. Security is never delegated to one reviewer.
+- **F-20 (Founder preference):** Prevent AI-generated code bloat, overengineering and needless dependencies. Use Gemini as an independent reviewer alongside Claude, with focus on simplicity and security.
+- **F-21 (Founder preference):** Plan customer-facing privacy disclosures, truthful product documentation, and easy subscription cancellation and consumer-protection safeguards before they become legally or operationally necessary.
+- **P-09 (Proposed):** Enforce staged demo, real-account and paid-launch release gates in `docs/RELEASE_GATES.md`; require evidence and qualified professional review when applicable rather than an AI's claim of compliance.
+- **P-10 (Proposed):** Have Gemini provide read-only reviews by default using `GEMINI.md`, without overlapping Codex development or automatically refactoring.
+- **Open:** Exact scope of US state/federal privacy, investment-adviser and consumer subscription laws; provider contracts and regulatory status need qualified case-specific assessment before live operations. Confirm identity, contact channel and legal entity details before publishing consumer policies.
