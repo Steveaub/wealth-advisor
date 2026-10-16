@@ -38,6 +38,8 @@ export function reconcile(userId: string, connections: Connection[], batch: Impo
       if (!Number.isSafeInteger(result[key] + value)) reason = 'Balance total exceeds supported range';
       else result[key] += value;
     }
+    // Preserve identity bridges even when this row duplicates an earlier source.
+    if (reason === 'Duplicate account') identities.forEach(id => seen.add(id));
     result.accounts.push({ account, included: !reason, reason: reason || 'Reviewed USD account balance' });
     if (reason) result.requiresReview = true;
   }

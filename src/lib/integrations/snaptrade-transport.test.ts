@@ -25,3 +25,8 @@ it('dedupes source identity even when only one record has canonical mapping and 
   d.batch.accounts[2].canonicalId = 'confirmed'; d.batch.accounts[2].classification = 'emergency';
   const r = reconcile(d.userId, d.connections, d.batch, now); expect(r.eligiblePortfolioCents).toBe(0); expect(r.emergencyCashCents).toBe(3000000);
 });
+it('does not inflate a transitive source-to-canonical duplicate chain', () => {
+  const now = new Date(); const d = createDemoImport(now); const a = d.batch.accounts[1];
+  d.batch.accounts.push({ ...a, id: 'bridge', canonicalId: 'confirmed' }, { ...a, id: 'other-provider', provider: 'plaid', connectionId: 'demo-bank', sourceId: 'other', canonicalId: 'confirmed' });
+  expect(reconcile(d.userId, d.connections, d.batch, now).eligiblePortfolioCents).toBe(41666667);
+});
