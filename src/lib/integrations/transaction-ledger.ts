@@ -107,7 +107,11 @@ export function applyTransactionSync(input: {
       !page.nextCursor ||
       typeof page.hasMore !== 'boolean' ||
       (i < pages.length - 1 && !page.hasMore) ||
-      page.nextCursor === previousCursor
+      (page.nextCursor === previousCursor &&
+        (page.hasMore ||
+          page.added.length > 0 ||
+          page.modified.length > 0 ||
+          page.removed.length > 0))
     )
       fail();
     for (const rows of [page.added, page.modified]) {

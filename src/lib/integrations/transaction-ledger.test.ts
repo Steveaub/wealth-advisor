@@ -161,3 +161,35 @@ describe('atomic transaction ledger', () => {
     expect(() => applyTransactionSync({ ...c, pages: [page()] })).toThrow('not authorized');
   });
 });
+it('refreshes successful synchronization on a terminal no-change same-cursor poll only', () => {
+  const c = context();
+  const state = applyTransactionSync({ ...c, pages: [page()] });
+  const empty = page({ added: [], nextCursor: state.cursor! });
+  const syncedAt = '2026-10-17T12:00:00Z';
+  const refreshed = applyTransactionSync({
+    ...c,
+    state,
+    fromCursor: state.cursor,
+    syncedAt,
+    pages: [empty],
+  });
+  expect(refreshed.cursor).toBe(state.cursor);
+  expect(refreshed.transactions).toEqual(state.transactions);
+  expect(refreshed.lastSuccessfulSync).toBe(syncedAt);
+  expect(() =>
+    applyTransactionSync({
+      ...c,
+      state,
+      fromCursor: state.cursor,
+      pages: [{ ...empty, hasMore: true }],
+    }),
+  ).toThrow();
+  expect(() =>
+    applyTransactionSync({
+      ...c,
+      state,
+      fromCursor: state.cursor,
+      pages: [{ ...empty, added: [transaction()] }],
+    }),
+  ).toThrow();
+});
