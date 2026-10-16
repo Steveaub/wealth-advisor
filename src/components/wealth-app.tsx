@@ -7,14 +7,16 @@ import {
   DEMO_PROFILES,
   type FinancialProfile,
 } from '@/lib/finance';
+import { ProfileForm } from './profile-form';
 import { FreedomDashboard } from './freedom-dashboard';
 import { PyramidView } from './pyramid-view';
 import { PlanView } from './plan-view';
 import { scenarioTitles, type Action } from './plan-contracts';
 
-type View = 'overview' | 'pyramid' | 'plan';
+type View = 'overview' | 'discover' | 'pyramid' | 'plan';
 const nav: { id: View; label: string; symbol: string }[] = [
   { id: 'overview', label: 'Your Freedom', symbol: '◷' },
+  { id: 'discover', label: 'Discover', symbol: '✧' },
   { id: 'pyramid', label: 'Your Pyramid', symbol: '△' },
   { id: 'plan', label: 'Your Plan', symbol: '✓' },
 ];
@@ -218,11 +220,32 @@ export function WealthApp() {
               setInflation={setInflation}
               growth={growth}
               setGrowth={setGrowth}
-              availableViews={['pyramid', 'plan']}
-              onNavigate={(next) => {
-                if (next !== 'discover') setView(next);
-              }}
+              onNavigate={setView}
             />
+          )}
+          {view === 'discover' && (
+            <>
+              <section className="section-title">
+                <div>
+                  <h2>Start with your picture</h2>
+                  <p className="muted">
+                    Edit hypothetical inputs. Only an explicit save changes the
+                    calculations.
+                  </p>
+                </div>
+              </section>
+              <ProfileForm
+                key={`${profile.id}-${profile.source}`}
+                profile={profile}
+                onSave={(next) => {
+                  setProfile(next);
+                  setAction(null);
+                  setNotice(
+                    'Hypothetical profile saved. Dashboard and pyramid recalculated.',
+                  );
+                }}
+              />
+            </>
           )}
           {view === 'pyramid' && (
             <PyramidView
