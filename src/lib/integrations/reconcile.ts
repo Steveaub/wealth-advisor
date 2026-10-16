@@ -10,10 +10,27 @@ export function reconcile(userId: string, connections: Connection[], batch: Impo
   if (!userId || !Number.isFinite(now.getTime()) || !Number.isFinite(maxAgeDays) || maxAgeDays <= 0) throw new Error('Invalid reconciliation context');
   const ownedConnections = new Map(connections.filter(c => c.userId === userId).map(c => [c.id, c]));
   const seen = new Set<string>();
-  const canonicalClasses = new Map<string, Set<string>>();
-  for (const a of batch.accounts.filter(a => a.userId === userId && a.canonicalId)) {
-    const classes = canonicalClasses.get(a.canonicalId!) ?? new Set<string>();
-    classes.add(a.classification); canonicalClasses.set(a.canonicalId!, classes);
+  const parents = new Map<string, string>();
+  const root = (key: string): string => {
+    let current = key;
+    while (parents.has(current) && parents.get(current) !== current) current = parents.get(current)!;
+    return current;
+  };
+  const owned = batch.accounts.filter(a => a.userId === userId);
+  for (const a of owned) {
+    const source = `${a.provider}:${a.sourceId}`;
+    if (!parents.has(source)) parents.set(source, source);
+    if (a.canonicalId) {
+      const canonical = `canonical:${a.canonicalId}`;
+      if (!parents.has(canonical)) parents.set(canonical, canonical);
+      parents.set(root(source), root(canonical));
+    }
+  }
+  const groupClasses = new Map<string, Set<string>>();
+  for (const a of owned) {
+    const identity = root(`${a.provider}:${a.sourceId}`);
+    const classes = groupClasses.get(identity) ?? new Set<string>();
+    classes.add(a.classification); groupClasses.set(identity, classes);
   }
   for (const account of batch.accounts) {
     // Never expose another user's metadata through an exclusion list.
@@ -21,25 +38,25 @@ export function reconcile(userId: string, connections: Connection[], batch: Impo
     const connection = ownedConnections.get(account.connectionId);
     const age = now.getTime() - new Date(account.asOf).getTime();
     let reason = '';
-    const identities = [`${account.provider}:${account.sourceId}`, ...(account.canonicalId ? [`canonical:${account.canonicalId}`] : [])];
+    const identity = root(`${account.provider}:${account.sourceId}`);
     if (!connection || connection.provider !== account.provider || connection.status !== 'active' || connection.revokedAt || !connection.consent.includes('accounts:read')) reason = 'Disconnected or unauthorized';
     else if (!Number.isFinite(age) || age < 0 || age > maxAgeDays * 86400000) reason = 'Stale or invalid balance timestamp';
     else if (account.currency !== 'USD') reason = 'Currency conversion unavailable';
     else if (account.balanceCents === null || !Number.isSafeInteger(account.balanceCents)) reason = 'Missing or invalid balance';
     else if (!account.reviewed || account.classification === 'unreviewed') reason = 'Review account classification and cross-provider overlap';
     else if (account.restricted) reason = 'Restricted account';
-    else if (account.canonicalId && canonicalClasses.get(account.canonicalId)!.size > 1) reason = 'Conflicting duplicate classifications';
-    else if (identities.some(id => seen.has(id))) reason = 'Duplicate account';
+    else if (groupClasses.get(identity)!.size > 1) reason = 'Conflicting duplicate classifications';
+    else if (seen.has(identity)) reason = 'Duplicate account';
     else if (account.balanceCents < 0) reason = 'Negative balance requires review';
     if (!reason) {
-      identities.forEach(id => seen.add(id));
+      seen.add(identity);
       const value = account.balanceCents!;
       const key = account.classification === 'emergency' ? 'emergencyCashCents' : account.classification === 'investment' ? 'eligiblePortfolioCents' : 'liabilityCents';
       if (!Number.isSafeInteger(result[key] + value)) reason = 'Balance total exceeds supported range';
       else result[key] += value;
     }
     // Preserve identity bridges even when this row duplicates an earlier source.
-    if (reason === 'Duplicate account') identities.forEach(id => seen.add(id));
+    if (reason === 'Duplicate account') seen.add(identity);
     result.accounts.push({ account, included: !reason, reason: reason || 'Reviewed USD account balance' });
     if (reason) result.requiresReview = true;
   }

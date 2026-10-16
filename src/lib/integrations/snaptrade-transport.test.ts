@@ -29,4 +29,6 @@ it('does not inflate a transitive source-to-canonical duplicate chain', () => {
   const now = new Date(); const d = createDemoImport(now); const a = d.batch.accounts[1];
   d.batch.accounts.push({ ...a, id: 'bridge', canonicalId: 'confirmed' }, { ...a, id: 'other-provider', provider: 'plaid', connectionId: 'demo-bank', sourceId: 'other', canonicalId: 'confirmed' });
   expect(reconcile(d.userId, d.connections, d.batch, now).eligiblePortfolioCents).toBe(41666667);
+  d.batch.accounts.reverse();
+  expect(reconcile(d.userId, d.connections, d.batch, now).eligiblePortfolioCents).toBe(41666667);
 });
