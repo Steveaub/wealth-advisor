@@ -1,0 +1,38 @@
+# Decisions, Preferences and Open Questions
+
+**Rules:** Tag every item. `Founder preference` means expressed intent, not a verified business hypothesis. `Proposed` means assistant recommendation. `Open` is unresolved. Record future changes with date, rationale and links to issues/PRs.
+
+## Founder preferences expressed October 16, 2026
+
+- **F-01:** Build a real company; YC's November 2 deadline is an early milestone, not the destination.
+- **F-02:** Present financial position in units of lifestyle time and freedom, distinct from cash reserves and conventional charts.
+- **F-03:** Portfolio recurring funding metric may use an illustrative 4% rate, without falsely guaranteeing perpetual sustainability; emergency fund is a separate concept.
+- **F-04:** Current vs desired lifestyle should both be represented; account for potential lifestyle creep after income events.
+- **F-05:** Use adaptive conversational discovery and targeted concrete self-report when historic transaction data is absent.
+- **F-06:** Selectively synthesize new meaningful information; not every user message requires an extraction pass. Surface occasional relevant insights and deeper reports when appropriate.
+- **F-07:** Proactively reach out with consent; do not require people to open their accounts regularly. Learn motivations from stated and observed behaviors.
+- **F-08:** Be direct and evidence-based when financial habits conflict with goals; recommend one course but allow alternatives.
+- **F-09:** Pyramid: operating/checking and cards → liquid emergency reserves → investment accumulation; automate paycheck splitting and allocations when authorized and feasible.
+- **F-10:** If emergency savings drop, let user choose suspend / reduce / split investing with modeled refill times; consider upcoming obligations, job insecurity and personal peace of mind.
+- **F-11:** Autopilot and Monthly Approval modes. Never overdraft, never invest from protected emergency reserves without explicit target/policy changes, never exceed approved transfer limits.
+- **F-12:** Income-stability-aware monitoring; commission and salary are different; adjust only after sustained meaningful deviations, and notify accordingly.
+- **F-13:** Emergency reserve based on full essentials plus reduced discretionary dining/entertainment (typically ~50% or less) and no discretionary travel; preserve some affordable joy.
+- **F-14:** Emergency Mode responds to job loss/distress, runway, budget, hardship assistance and eventually provider negotiation; early detection from repeated/multiple signals.
+- **F-15:** Long-term authorized agent handles entire hardship workflows, escalating for necessary approval; future 'AI Life Advisor' potential, but start focused.
+- **F-16:** For development, use ChatGPT, Claude, Codex and one shared private GitHub source of truth; do not use the prior `context-ai-financial-planner` repo for the new company.
+
+## Proposed engineering/product decisions (not founder-approved)
+
+- **P-01:** Working repository name `wealth-advisor` and responsive web-first stack: Next.js/React/TypeScript + deterministic calculators, later Supabase.
+- **P-02:** First demonstration can use manual/fictional data rather than live financial aggregation; deliver usable freedom metric, emergency model and personalized action scenario before more automation.
+- **P-03:** No real transfers, portfolio trades, or autonomous negotiations before robust security/integrations/compliance checks.
+- **P-04:** Freemium is a pricing hypothesis, not a set price. Avoid assuming universal free plan economics are sustainable.
+- **P-05:** Separate `ProfileClaim` and provenance from trusted numeric inputs; require source labels and correction mechanism.
+
+## Open
+
+- First customer segment; specific pain worth paying for; brand/product name; price and value metric.
+- Which portfolio assets count, after taxes, lockups and withdrawal constraints; horizon/rate/inflation settings.
+- Consent, alerts and personalization policies; precise MVP AI scope and model/provider.
+- Regulatory scope and legal counsel/partner approach for advice, taxes, aggregation and future automation.
+- What first feature measurably changes follow-through; test with real users.

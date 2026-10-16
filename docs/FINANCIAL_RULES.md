@@ -1,0 +1,73 @@
+# Financial Models & Rules — v0.1
+
+**Purpose:** Precise initial definitions for a trustworthy deterministic calculator. This is an engineering specification, not a financial recommendation.
+
+## A. Freedom metric: recurring annual lifestyle funding
+
+Inputs:
+- `A` = annual desired lifestyle spending in USD (positive; chosen by user)
+- `P` = **eligible** investment portfolio value in USD (nonnegative; model excludes emergency fund and assets the user cannot readily draw from on the planning horizon)
+- `r` = modeled annual withdrawal-rate assumption (positive, default 0.04 *for demonstration*, not a guarantee)
+
+Formulas:
+- `modeled_annual_portfolio_funding = P × r`
+- `monthly_target_spending = A / 12`
+- `funded_months_per_year = (P × r) / (A / 12)` (show 0–12 months progress toward full target, but retain uncapped figure for scenarios)
+- `target_portfolio = A / r`
+- `funding_gap = max(0, target_portfolio − P)`
+
+Illustrative test: `A=$100,000; r=0.04`. Portfolio `$416,666.67` → funded months/year approximately `2.0`. Portfolio `$2,500,000` → `12.0`. Clarify that '2 funded months' is NOT 'only 2 months until the portfolio is depleted.'
+
+Model must surface taxes, withdrawal horizon, inflation, market risk, sequence-of-returns risk, and account access as limits. The commonly cited 4% guideline is not a promise of indefinite principal preservation or universal safety.
+
+## B. Emergency-fund runway (distinct)
+
+Inputs:
+- `E`: monthly essential spending, >0
+- `D`: monthly discretionary dining+entertainment, ≥0
+- `T`: monthly discretionary travel, ≥0
+- `C`: other committed monthly non-discretionary costs, ≥0, not included in E
+- `q`: retained fraction of dining+entertainment, default demo 0.5, range 0 to 1
+- `L`: accessible designated emergency liquid savings, ≥0
+- `m`: personalized emergency-fund target months, configurable, generally explored over ~3 to 12
+
+Formulas:
+- `monthly_emergency_budget = E + C + q × D`. Exclude discretionary travel `T` from default emergency budget; **do not** exclude work-critical or medical travel that belongs in essential/committed.
+- `emergency_runway_months = L / monthly_emergency_budget`
+- `emergency_reserve_target = m × monthly_emergency_budget`
+- `emergency_shortfall = max(0, emergency_reserve_target − L)`
+- Refill duration from steady surplus `s>0`: `ceil(shortfall / s)` months, as a simplified projection ignoring interest/inflation/new emergencies. If `s≤0`, show 'not currently refillable' rather than infinity/NaN.
+
+Example: Essentials $4,000; committed $500; dining+entertainment $1,000; emergency cash $30,000; q=0.5; m=6 → monthly emergency budget $5,000; runway 6 months; target $30,000. Travel $700 is excluded only if discretionary.
+
+## C. Household and income risk
+
+Store income type (salary, variable/commission, seasonal, mixed), earning history, employer/job risk if voluntarily disclosed, other earners, dependents, expected large liabilities. Recommend target reserve using transparent rules and user choice rather than pretending it can estimate precise risk from sparse data. No rigid 3/6/12-month advice without context.
+
+## D. Contribution waterfall (future authorized execution)
+
+- Protect essential bills, account minimums and pending debits before any proposed transfers.
+- Address high-cost debt as context-dependent priority, not an inflexible 'any credit balance prohibits investing' rule.
+- Use the user-chosen emergency reserve target and show tradeoffs between refill speed and ongoing investments.
+- With approved pay-split instructions: allocate to operating, reserves until target, then investments. Payroll deposit splits may require the employer's platform; do not imply the app has direct payroll control.
+- No live money movement without regulated/authorized integration, explicit consent, balances/settlement checks, limits and audit trail.
+
+## E. Quality and input handling
+
+- USD money represented in integer cents or tested decimal library; do not do direct floating-point accounting for transfers.
+- Rate and ratio calculations separately typed, rounded for display only.
+- Validate zero/negative spending, missing accounts, irregular deposits, currency, stale data, liabilities, duplicate accounts, household-owned assets, and restricted accounts.
+- Every projection needs an assumptions pane and versioned formula. Mark estimates, self-reports and verified transactions distinctly.
+
+## F. Initial test cases
+
+1. $100k annual spend, $2.5m portfolio, 4% → 12 funded months/year.
+2. $100k annual spend, $416,666.67 portfolio, 4% → approx 2 funded months/year.
+3. Zero eligible investments → 0 funded months; meaningful gap.
+4. Zero spending goal → validation error; never divide by zero.
+5. Cash emergency reserve excluded from P even if technically held in an account marked 'investment'.
+6. Emergency example in B → $5k monthly budget, 6 months runway.
+7. Emergency depleted and surplus zero → do not promise a refill date.
+8. Commission-based income drops one month → no automatic distressed-mode label solely from a low deposit.
+9. User chooses reduced 12-to-6 month cash target → propose releasing excess cash, never move without authorized policy.
+10. Prompted LLM explanation mismatching calculator output → treat deterministic calculator as source and block hallucinated numeric claim.
