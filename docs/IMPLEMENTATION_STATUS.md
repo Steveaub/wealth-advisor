@@ -8,8 +8,8 @@ Next.js/React/TypeScript, minimal Zod validation, integer-cent pure financial mo
 
 ## Validation evidence
 
-- `npm ci --cache /workspace/.npm-cache --no-fund --no-audit`: clean lockfile installation passed; the subsequent `tsx` acceptance-runner dependency was added with its lockfile.
-- `npm run check`: lint, TypeScript, **79 unit/API tests in 7 files**, and optimized production build passed. No tests in that run were skipped or expected failures.
+- `npm ci --cache /workspace/.npm-cache --no-fund --no-audit`: clean lockfile installation passed, including the pinned acceptance-runner dependencies.
+- `npm run check`: lint, TypeScript, **90 unit/API tests in 12 files**, and optimized production build passed. No tests in that run were skipped or expected failures.
 - `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm run test:e2e`: **20 tests passed**, split across desktop and mobile Chromium. No tests skipped. Tests use a fresh production server, not a preexisting process.
 - `npm run format:check` and `git diff --check`: passed.
 - Provider/model transports are mocked in automated tests; actual provider/model connectivity is **unrun**.
@@ -20,11 +20,11 @@ Independent reviews identified and resolved projection-overflow crashes, reserve
 
 ## Backlog progress
 
-These are repository **W-identifiers**, not assumed GitHub issue numbers. GitHub API reads were blocked, so mapping to the latest Issues #1–#12 and their discussions remains unverified.
+Reviewed the current bodies and comments of GitHub Issues #1–#12 after API access recovered (all had no comments at review time). W-001–W-007 map to #1–#7; W-013–W-017 map to #8–#12. Created #16 to track W-008 conversational discovery. Review slices are being prepared as dependency-stacked draft PRs; no issue is closed before approved merge.
 
 | Repository backlog | Implementation and evidence | Remaining |
 | --- | --- | --- |
-| W-001 foundation / requested Issue #1 | Next.js, responsive fictional demo, lockfile, CI, lint/typecheck/Vitest/Playwright and secure defaults; foundation branch pushed | PR creation/review; hosted preview |
+| W-001 foundation / requested Issue #1 | Next.js, responsive fictional demo, lockfile, CI, lint/typecheck/Vitest/Playwright and secure defaults; foundation branch pushed | Draft PR #15 created and GitHub Actions green; merge review and hosted preview remain |
 | W-002 freedom math | Validated pure models, rate sensitivities, published golden examples, zero/overflow cases | Review/merge |
 | W-003 dashboard | Current, desired and 10-year spending frames, target/gap, assumptions, separate cash metric | Hosted acceptance |
 | W-004 emergency math | Reduced budget, cash runway, target/shortfall, zero-surplus and household context | Review/merge |
@@ -44,7 +44,7 @@ These are repository **W-identifiers**, not assumed GitHub issue numbers. GitHub
 
 ## GitHub and deployment access
 
-Native Git reads/pushes work through the existing platform proxy. GitHub REST/GraphQL API calls returned Forbidden; no issue-body review, issue update or created PR is claimed. Public issue pages returned 404 for this private repository. No new token was requested merely because CLI API access failed. Once `api.github.com` access is active, read Issues #1–#12, reconcile acceptance details and attach progress; split the integrated branch into dependency-ordered issue review slices rather than guessing issue mappings. PR bodies are prepared in PR_DRAFTS.md.
+Native Git reads/pushes work through the existing platform proxy. REST/GraphQL calls initially returned Forbidden; access subsequently recovered and Issues #1–#12 plus their comments were read. Foundation draft PR [#15](https://github.com/Steveaub/wealth-advisor/pull/15) exists and its GitHub Actions quality checks passed. No new token was needed. Focused dependency-stacked review PRs are being prepared for the remaining code; see PR_DRAFTS.md / review links once created. No merges or issue closures have occurred.
 
 No Vercel or other hosting project/credential was provided. A hosting-project question is pending; DEPLOYMENT.md contains a concrete preview path and hosted acceptance gates. Do not represent the local server as a published URL.
 

@@ -14,4 +14,4 @@ Known upcoming commitments are separately earmarked from monthly surplus before 
 
 This layer does not validate LLM explanations; the conversation layer must use these outputs as authority and prohibit invented numeric claims. This layer does not produce regulated personalized advice.
 
-Run `npm test -- src/lib/finance/finance.test.ts` for golden numerical, validation, overflow, reserve, scenario and persona tests.
+Run `npm test -- src/lib/finance` for golden numerical, validation, overflow, reserve, scenario and persona tests.

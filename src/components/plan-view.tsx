@@ -3,18 +3,8 @@
 import { type FinancialProfile, type calculateDashboard } from '@/lib/finance';
 import { money, months } from './format';
 
-export type Action = {
-  scenario: string;
-  title: string;
-  status: 'selected' | 'completed';
-  profileId: string;
-  profileSource: FinancialProfile['source'];
-};
-export const scenarioTitles: Record<string, string> = {
-  'reserve-first': 'Build your buffer',
-  split: 'Balance both goals',
-  'invest-first': 'Prioritize investing',
-};
+import { scenarioTitles, type Action } from './plan-contracts';
+export { scenarioTitles, type Action } from './plan-contracts';
 
 export function PlanView({
   profile,

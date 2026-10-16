@@ -7,7 +7,7 @@ import {
   type FinancialProfile,
 } from '@/lib/finance';
 import { money } from './format';
-import type { Action } from './plan-view';
+import type { Action } from './plan-contracts';
 
 export function FreedomDashboard({
   profile,
@@ -30,7 +30,7 @@ export function FreedomDashboard({
   setInflation: (value: number) => void;
   growth: number;
   setGrowth: (value: number) => void;
-  onNavigate: (view: 'discover' | 'pyramid' | 'plan') => void;
+  onNavigate?: (view: 'discover' | 'pyramid' | 'plan') => void;
 }) {
   const projection = safeProjection(profile, inflation, growth);
   const freedom =
@@ -176,7 +176,11 @@ export function FreedomDashboard({
             <span>Portfolio gap</span>
             <strong>{money(freedom.fundingGapCents)}</strong>
           </div>
-          <button className="text-button" onClick={() => onNavigate('discover')}>
+          <button
+            className="text-button"
+            disabled={!onNavigate}
+            onClick={() => onNavigate?.('discover')}
+          >
             Explore your assumptions <span aria-hidden="true">→</span>
           </button>
         </section>
@@ -197,7 +201,11 @@ export function FreedomDashboard({
             Emergency cash runway at a reduced{' '}
             {money(dashboard.emergency.monthlyEmergencyBudgetCents)}/month budget.
           </p>
-          <button className="text-button" onClick={() => onNavigate('pyramid')}>
+          <button
+            className="text-button"
+            disabled={!onNavigate}
+            onClick={() => onNavigate?.('pyramid')}
+          >
             See your safety net →
           </button>
         </section>
@@ -211,7 +219,11 @@ export function FreedomDashboard({
             Reserve shortfall against your chosen {profile.emergencyTargetMonths}-month target. Your
             target stays your choice.
           </p>
-          <button className="text-button" onClick={() => onNavigate('plan')}>
+          <button
+            className="text-button"
+            disabled={!onNavigate}
+            onClick={() => onNavigate?.('plan')}
+          >
             Compare your options →
           </button>
         </section>
@@ -225,7 +237,11 @@ export function FreedomDashboard({
               ? `Your selected action: ${action.title}.`
               : 'Compare building your cash buffer with investing future surplus. Pick a next step you can follow through on.'}
           </p>
-          <button className="button primary" onClick={() => onNavigate('plan')}>
+          <button
+            className="button primary"
+            disabled={!onNavigate}
+            onClick={() => onNavigate?.('plan')}
+          >
             Make your plan <span aria-hidden="true">→</span>
           </button>
           <span className="small muted">A plan selection never moves money.</span>

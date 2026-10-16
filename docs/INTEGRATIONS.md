@@ -4,7 +4,7 @@ Status: credential-free fictional fixture flow and tested normalization/reconcil
 
 ## Run and review
 
-`npm test -- src/lib/integrations/integrations.test.ts` exercises mock-provider success/failure, missing credentials, ownership isolation, revocation, stale/missing balances, duplicate exclusion and reserve/portfolio separation. `npm run typecheck` verifies the contracts.
+`npm test -- src/lib/integrations` exercises mock-provider success/failure, missing credentials, ownership isolation, revocation, stale/missing balances, duplicate exclusion and reserve/portfolio separation. `npm run typecheck` verifies the contracts.
 
 Browser-safe entry point: `src/lib/integrations/index.ts`. `createDemoImport(now)` returns explicitly fictional `{userId, connections, batch}`. `reconcile(userId, connections, batch, now)` returns separate integer-cent emergency cash, eligible portfolio and liability totals, plus included/excluded accounts, reasons, warnings and review status. Fixtures do not prove provider connectivity.
 
@@ -51,3 +51,7 @@ Independently re-fetched official SDK `base.ts` (BASE_PATH line 76: `https://api
 `npm run verify:snaptrade` requires `SNAPTRADE_TEST_APPROVED=true`, `SNAPTRADE_CLIENT_ID`, `SNAPTRADE_CONSUMER_KEY`, `SNAPTRADE_TEST_USER_ID` and `SNAPTRADE_TEST_USER_SECRET`. The operator must first obtain provider confirmation that this is a paper/demo user. It reads existing accounts and positions only and reports counts. This flag is a local operator assertion, not proof of provider approval, and must never derive from a browser request. Do not run it with a real-money user.
 
 SnapTrade HMAC signing requires the **actual server-held** consumer key. A platform proxy placeholder cannot compute HMAC locally; use an approved secure runner/vault integration that can perform signing. Declaring a proxy-only binding does not resolve that requirement. No keys are requested in chat. Neither acceptance command runs during CI, installation or app startup. Their missing-configuration preflight is verified; authenticated provider acceptance remains unrun.
+
+## Transaction ledger
+
+`applyTransactionSync` stages immutable added/modified/removed pages and commits the cursor atomically. It validates user/connection/account ownership, duplicate IDs and cursor races; exact replay is idempotent. Pending transactions remain separate from posted history, and pending-to-posted replacement removes the previous record. `transactionLedgerView` marks stale or incomplete synchronization without treating old transaction dates as inherently stale. This pure helper has fixture tests; durable database persistence remains a real-account prerequisite.
