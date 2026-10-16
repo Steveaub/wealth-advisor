@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDemoImport, reconcile, revokeConnection } from './index';
-import { readPlaidSandboxAccounts } from './plaid.server';
+import { readPlaidSandboxAccounts, readPlaidSandboxTransactions } from './plaid.server';
 import { readSnapTradeTestAccount } from './snaptrade.server';
 const now = new Date('2026-10-16T12:00:00Z');
 describe('read-only reconciliation', () => {
@@ -54,5 +54,17 @@ describe('provider boundaries', () => {
     await expect(readSnapTradeTestAccount(input, client)).rejects.toThrow('Approved'); expect(client.listAccounts).not.toHaveBeenCalled();
     const result = await readSnapTradeTestAccount({ ...input, approvedTestAccount: true }, client);
     expect(result.accounts[0].balanceCents).toBe(10000); expect(result.holdings[0].valueCents).toBe(10000);
+  });
+});
+
+describe('Plaid cursor synchronization', () => {
+  it('preserves added/modified/removed records and pagination without conflating pending spending', async () => {
+    const d = createDemoImport(now);
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ added: [{ transaction_id: 't', account_id: 'a', amount: -10, iso_currency_code: 'USD', date: '2026-10-16', pending: true }], modified: [], removed: [{ transaction_id: 'old', account_id: 'a' }], next_cursor: 'next', has_more: true })));
+    const page = await readPlaidSandboxTransactions({ userId: d.userId, connection: d.connections[0], clientId: 'fixture', secret: 'fixture', accessToken: 'fixture', cursor: 'previous' }, transport);
+    expect(page.added[0].amountCents).toBe(-1000); expect(page.added[0].pending).toBe(true);
+    expect(page.removed[0].id).toBe('plaid:old'); expect(page.nextCursor).toBe('next'); expect(page.hasMore).toBe(true);
+    expect(transport.mock.calls[0][0]).toBe('https://sandbox.plaid.com/transactions/sync');
+    expect(JSON.parse(transport.mock.calls[0][1]!.body as string).cursor).toBe('previous');
   });
 });
