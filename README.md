@@ -2,7 +2,7 @@
 
 An AI-assisted personal-finance product that translates financial information into time, freedom, practical decisions, and lasting follow-through.
 
-**Status:** Pre-MVP planning. No deployed application, account connectivity, regulated advice capability, or money movement is implied by this repository.
+**Status on this development branch:** A local fictional/manual-data demo with deterministic calculators, profile editing, contribution scenarios, session action tracking and reviewed fictional account fixtures. Earlier dependent PRs and this validation slice remain subject to review. No deployed application, live account connectivity, regulated advice capability, or money movement is implied.
 **Immediate milestone:** YC application due November 2, 2026. **Long-term goal:** Build a sustainable, independent company.
 
 ## Product thesis
@@ -27,8 +27,15 @@ The math and many standard recommendations of financial planning are familiar. T
 - Never commit credentials, bank data, unredacted conversations, or personal financial records.
 - Treat legal/compliance review as a launch prerequisite for individualized investment recommendations and money movement.
 
-## Proposed next steps
+## Run and validate the fictional demo
 
-Initialize a Next.js/TypeScript app; first implement the **Freedom Metric** with seeded fictional data, then emergency-fund and pyramid calculators, conversational onboarding and action-plan workflow. See `docs/MVP_SPEC.md`.
+Use Node 24. Run `npm ci`, `npm run check`, `npx playwright install --with-deps chromium`, then `npm run test:e2e`. The browser suite starts the production build on port 3000, which must be free. To explore locally after validation, run `npm run dev`.
+
+See [the repeatable demo walkthrough and release limitations](docs/DEMO_VALIDATION.md). No provider credentials are required for the core demo. Use hypothetical amounts only.
+
+## Next development steps
+
+Review and integrate the dependency-ordered draft PRs; verify a hosted preview before sharing a demo URL. Guarded conversational discovery and actual provider acceptance testing remain separate work. See `docs/MVP_SPEC.md`.
 
 **License:** Undecided. Do not add an open-source license without founder approval.
+
