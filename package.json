@@ -15,7 +15,8 @@
     "format": "prettier --write src tests scripts *.ts *.mjs",
     "format:check": "prettier --check src tests scripts *.ts *.mjs",
     "verify:plaid": "tsx scripts/verify-plaid.ts",
-    "verify:snaptrade": "tsx scripts/verify-snaptrade.ts"
+    "verify:snaptrade": "tsx scripts/verify-snaptrade.ts",
+    "check:secrets": "python3 scripts/check-secrets.py"
   },
   "dependencies": {
     "next": "^16.0.0",

@@ -259,3 +259,13 @@ test('clearing an in-flight conversation prevents late notes from reappearing', 
   await expect(page.getByText('late response', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Explore this thought' })).toBeDisabled();
 });
+
+test('demo data notice explains storage, model sharing and launch limits', async ({ page }) => {
+  await page.getByRole('link', { name: 'Demo data & limitations' }).click();
+  await expect(page.getByRole('heading', { name: 'A clear picture of this demo.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What a conversation sends' })).toBeVisible();
+  await expect(page.getByText(/Only topic labels/)).toBeVisible();
+  await expect(page.getByText(/No bank or brokerage is connected/)).toBeVisible();
+  await page.getByRole('link', { name: 'Back to the fictional demo', exact: false }).click();
+  await expect(page.getByTestId('funded-months')).toHaveText('2.0');
+});

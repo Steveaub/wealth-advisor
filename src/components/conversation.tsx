@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   acceptClaim,
   discardClaim,
@@ -93,8 +94,9 @@ export function Conversation() {
         </span>
       </div>
       <p className="muted">
-        Explore with fictional details. Chat proposes notes for review; it never changes your
-        financial inputs or calculates results.
+        Read <Link href="/privacy">how demo data is handled</Link>. Explore with fictional details.
+        Chat proposes notes for review; it never changes your financial inputs or calculates
+        results.
       </p>
       <form onSubmit={send}>
         <label htmlFor="conversation-message">

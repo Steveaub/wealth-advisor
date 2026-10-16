@@ -260,7 +260,10 @@ export function WealthApp() {
           <footer>
             <span>wealth advisor</span>
             <p>Clarity before action. Fictional demo · USD · Educational models only.</p>
-            <span className="small muted">No trades. No transfers. Your choice, always.</span>
+            <span className="small muted">
+              No trades. No transfers. Your choice, always.{' '}
+              <Link href="/privacy">Demo data & limitations</Link>
+            </span>
           </footer>
         </main>
       </div>

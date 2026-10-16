@@ -13,3 +13,9 @@ Reviewers should verify:
 - Provider imports are read-only, owned, consented, timestamped, classified and deduplicated; no secret reaches a browser, model prompt or log.
 - Actual provider/model/host validation is distinguished from mocks and local browser tests. Real-account gates remain closed.
 - Clean lockfile install, lint, typecheck, unit tests, production build and desktop/mobile acceptance run; no silent zero-test or skipped checks are presented as passes.
+
+## Executed automated checks
+
+Gitleaks 8.30.1 was installed from the official `gitleaks/gitleaks` release after SHA256 verification. `npm run check:secrets` scans local Git refs and nonignored tracked/untracked source into a temporary snapshot, skips symlink targets, redacts findings fully and stores reports outside the repository. Ignored credentials/dependencies/generated outputs are not treated as source. CI downloads the same pinned official asset and verifies checksum before execution. A zero-result pattern scan is not a proof that no secret format or vulnerability exists.
+
+`npm audit --omit=dev` reports zero current production findings. Full `npm audit` reports one unpatched HIGH braces advisory through the development ESLint-config chain (five affected dependency entries). Track #24, inspect CI/developer exposure and rerun after an upstream fix; do not force an incompatible major downgrade or describe the full audit as passing.

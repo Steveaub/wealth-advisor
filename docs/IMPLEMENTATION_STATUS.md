@@ -9,12 +9,14 @@ Next.js/React/TypeScript, minimal Zod validation, integer-cent pure financial mo
 ## Validation evidence
 
 - `npm ci --cache /workspace/.npm-cache --no-fund --no-audit`: clean lockfile installation passed, including the pinned acceptance-runner dependencies.
-- `npm run check`: lint, TypeScript, **90 unit/API tests in 12 files**, and optimized production build passed. No tests in that run were skipped or expected failures.
-- `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm run test:e2e`: **20 tests passed**, split across desktop and mobile Chromium. No tests skipped. Tests use a fresh production server, not a preexisting process.
+- `npm run check`: lint, TypeScript, **91 unit/API tests in 12 files**, and optimized production build passed. No tests in that run were skipped or expected failures.
+- `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm run test:e2e`: **22 tests passed**, split across desktop and mobile Chromium. No tests skipped. Tests use a fresh production server, not a preexisting process.
 - `npm run format:check` and `git diff --check`: passed.
 - Provider/model transports are mocked in automated tests; actual provider/model connectivity is **unrun**.
 - `npm run verify:plaid` and `npm run verify:snaptrade`: missing-configuration preflight returns exit 2 before any provider request. This is a confirmed external prerequisite, not an authenticated acceptance pass.
 - Visual inspection performed at desktop and mobile widths. No formal accessibility certification, Safari/Firefox validation, hosted smoke test or real-user research is claimed.
+
+Automated secret-pattern checks used checksum-verified Gitleaks 8.30.1 against local Git history and nonignored source, with full redaction and reports outside the checkout: zero findings. These are secret-pattern checks, not a certified security audit. Production `npm audit --omit=dev` passed with zero findings. Full `npm audit` exits 1: one unpatched `braces` advisory GHSA-vfj7-8cjw-p6xm appears as five HIGH development-tool chain entries. GitHub lists no patched version and npm latest remains 3.0.3; the suggested major ESLint-config downgrade was not applied. This known review item is tracked in #24; application routes do not import that development glob parser.
 
 Independent reviews identified and resolved projection-overflow crashes, reserve-refill timing when the buffer is already funded, transitive duplicate-account counting, refresh action restoration/provenance, Next request-origin normalization, and late conversation-response restoration after deletion. Regression tests cover these cases.
 
@@ -44,9 +46,9 @@ Reviewed the current bodies and comments of GitHub Issues #1–#12 after API acc
 
 ## GitHub and deployment access
 
-Native Git reads/pushes work through the existing platform proxy. REST/GraphQL calls initially returned Forbidden; access subsequently recovered and Issues #1–#12 plus their comments were read. Foundation draft PR [#15](https://github.com/Steveaub/wealth-advisor/pull/15) exists and its GitHub Actions quality checks passed. No new token was needed. Focused dependency-stacked review PRs are being prepared for the remaining code; see PR_DRAFTS.md / review links once created. No merges or issue closures have occurred.
+Native Git reads/pushes work through the existing platform proxy. REST/GraphQL calls initially returned Forbidden; access subsequently recovered and Issues #1–#12 plus their comments were read. Foundation draft PR [#15](https://github.com/Steveaub/wealth-advisor/pull/15) exists and its GitHub Actions quality checks passed. No new token was needed. Focused dependency-stacked review PRs #17–#23 and #25 cover math, UI, contracts and sandbox adapters; remaining integration review slices are in preparation. See PR_DRAFTS.md / review links. Existing unmerged PR #14 was reviewed and left unchanged; its release-gate proposals have not been merged or self-approved. No merges or issue closures have occurred.
 
-No Vercel or other hosting project/credential was provided. A hosting-project question is pending; DEPLOYMENT.md contains a concrete preview path and hosted acceptance gates. Do not represent the local server as a published URL.
+No Vercel or other hosting project/credential was provided. The GitHub integration cannot read deployment/Actions-secret administration metadata (403), and repository environments returned empty; no hosting access is established. Hosting-project and public support-contact questions are pending; DEPLOYMENT.md contains a concrete preview path and hosted acceptance gates. Do not represent the local server as a published URL.
 
 ## Saved cloud environment draft
 

@@ -1470,3 +1470,30 @@ footer .small {
     font-size: 19px;
   }
 }
+.data-notice {
+  max-width: 850px;
+  padding: 40px 24px;
+}
+.data-notice > .eyebrow {
+  margin-top: 35px;
+}
+.data-notice > .card {
+  margin-top: 25px;
+}
+.data-notice h2 {
+  font-size: 19px;
+  margin: 26px 0 12px;
+}
+.data-notice h2:first-child {
+  margin-top: 0;
+}
+.data-notice p {
+  font-size: 14px;
+  color: var(--muted);
+}
+.data-notice > h1 {
+  font-size: 34px;
+}
+.data-notice > a {
+  font-size: 13px;
+}
