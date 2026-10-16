@@ -1,6 +1,6 @@
 # Architecture Proposal — AI Wealth Advisor
 
-**Status:** Proposed design; stack not yet decided. Minimize components for the first demo; design extension points for a real fintech company.
+**Status:** Proposed design; stack not yet decided. API-first integration and read-only sandbox connectivity are early engineering priorities. Minimize components while designing safe extension points for a real fintech company.
 
 ## 1. Proposed deployment shape
 
@@ -9,6 +9,7 @@
 - **Financial rules package:** pure TypeScript functions; explicit typed inputs/outputs, version numbers, no LLM arithmetic.
 - **Persistence:** Initial fictional data in code; optional Supabase PostgreSQL with Auth/RLS once persistence is justified; avoid collecting sensitive customer data prematurely.
 - **AI integration:** server-only gateway, provider-agnostic interface, structured outputs validated by schema, bounded retrieval of minimum necessary user context.
+- **Financial data APIs:** small server-side read-only adapter contracts, with Plaid (banking/transactions) and SnapTrade (brokerage holdings) as *initial candidates to verify*, not assumed universal providers. Use sandbox fixtures before enabling real accounts; normalize data before it reaches calculators or AI.
 - **CI/testing:** GitHub Actions; Vitest for financial rules, Playwright for main journey, lint/typecheck/dependency checks.
 - **Deploy:** Vercel or equivalent; preview deployments gated, production separated; no secret tokens in the browser.
 
@@ -18,11 +19,17 @@
 
 Optional `conversation` input flows via a server-only **materiality/extraction gate** to proposed `profile-facts`, not directly to trusted financial calculations until checked. Model output is explanatory or a *proposed* data mutation; calculators verify inputs.
 
-Future modules isolated behind contracts: `account-aggregation`, `notifications`, `monitoring`, `consent`, `automation-policy`, `execution-partner`, `audit-log`, `emergency-mode`, `benefits-assistance`. Do not implement speculative abstractions prematurely.
+Read-only import path: `user consent + provider authorization` → `server-side provider adapter` → `normalized account/holding/transaction records` → `dedupe + classifications + freshness/quality checks` → `reviewable unified profile snapshot` → `deterministic financial calculations` → `insights/action workflow`. Model prompts get minimal validated, user-authorized derived context—not raw provider tokens or entire unfiltered transaction histories. Manual/fictional data use the same normalized calculator inputs.
+
+Near-term `read-only-account-connectors` and `connection-consent` should be small real modules. Future modules isolated behind contracts: `notifications`, `monitoring`, `automation-policy`, `execution-partner`, `audit-log`, `emergency-mode`, `benefits-assistance`. Do not implement speculative abstractions prematurely.
 
 ## 3. Data contract concepts
 
 - `FinancialProfile`: user_id, household assumptions, annual goal spending, income kind, current essentials, discretionary categories, investment assets, emergency cash, debt, updated_at, source type.
+- `ExternalConnection` (early): internal user ID; provider; consent scope; connection status; server-side credential reference; linked date; last-successful-sync; revoked_at. No tokens in frontend, AI context, logs or repo.
+- `NormalizedAccount` (early): internal account ID, provider/source IDs, institution, holder context, type/subtype, currency, posted/available balances where offered, liability sign rules, timestamp, verification/classification status, dedupe identity. Treat identifiers as sensitive.
+- `NormalizedHolding` / `NormalizedTransaction` (early): account ID, source IDs, as-of time, amount/quantity/value, category/security identifiers if available, pending flags, provenance, coverage gaps and possible duplicates. No invented cost basis or prices.
+- `FinancialSnapshot` (early): reconciled totals and exclusions with source timestamps and user-confirmed overrides; review before influencing advice.
 - `FinancialCalculation`: rule_version, input snapshot, numeric result, disclaimers, calculated_at.
 - `ProfileClaim`: claim_id, field, value, source (manual, self_report, provider, computation), evidence pointer, confidence, is_confirmed, timestamp, expiry/review date.
 - `Goal`: type, target, horizon, user language, priority.
@@ -34,6 +41,9 @@ Future modules isolated behind contracts: `account-aggregation`, `notifications`
 ## 4. Security and safety boundaries
 
 - Never send passwords, provider access tokens, SSNs, full bank account numbers, API keys, or raw bank credentials to a language model.
+- Read-only consent must be explicit and revocable per source; do not request payment or trading scopes. Verify institution/provider authorization flows and accepted terms. Store provider tokens only on server with encryption/secret management and scoped access; rotate/revoke as supported.
+- Normalization must handle multi-provider overlap, duplicate accounts, different currency/account labels, delayed balances, stale syncs, incomplete holdings, pending transactions, ownership mismatches and provider outages before producing portfolio or net-worth totals.
+- Gate any real-account pilot on authentication, per-user isolation tests, secure persistence, least-privilege OAuth/linking flows, privacy disclosures, data retention/deletion, error/reconnect handling, and explicit founder approval. No raw customer data in sample personas, fixtures, analytics, issue text or CI.
 - All AI provider calls from server; redact/log-minimize, enforce retention and user consent. Treat bank merchant strings, emails and retrieved webpages as untrusted data (prompt injection prevention).
 - If using Supabase: RLS everywhere customer data exists, policies test users cannot read others' data, rotate/separate service roles.
 - Auth and authorization distinct: users must be authenticated before accessing private data; irreversible/regulated actions need scope-specific authorization and often new confirmation.
@@ -50,4 +60,4 @@ Future modules isolated behind contracts: `account-aggregation`, `notifications`
 
 ## 6. Architecture decisions deferred intentionally
 
-Native mobile, paid subscriptions, real aggregation provider, actual AI inference cost control, identity and risk checks, legal entity structure, regulatory partner or RIA model, bank/broker execution and human support workflows all need focused design and user evidence before commitment.
+Native mobile, paid subscriptions, final bank/broker aggregator choice and commercial terms, actual AI inference cost control, identity and risk checks, legal entity structure, regulatory partner or RIA model, bank/broker execution and human support workflows all need focused design and user evidence before commitment. Validate provider coverage, read-only capabilities and costs in parallel with core MVP development.

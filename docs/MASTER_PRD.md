@@ -1,6 +1,6 @@
 # Master Product Requirements Document — AI Wealth Advisor
 
-**Version:** 0.1 | **Date:** 2026-10-16 | **Status:** Working product vision, not implementation or market validation.
+**Version:** 0.2 | **Date:** 2026-10-16 | **Status:** Working product vision, not implementation or market validation.
 
 ## 1. Company objective and framing
 
@@ -11,6 +11,8 @@ Build a real consumer-finance company: useful product, trustworthy outcomes, ret
 **Product promise (hypothesis):** Understand what your money makes possible, know what to do next, and get help following through.
 
 **Positioning:** AI Wealth Advisor first; possible future expansion toward an AI Life Advisor that navigates benefits, career/education assistance, and other fragmented opportunities. Do not broaden the initial product into a universal assistant.
+
+**API-first product strategy (founder-supported):** Wealth Advisor is the financial intelligence and workflow orchestration layer over users' **existing** banks and brokerages. Integrate qualified third-party providers for connectivity and future execution instead of rebuilding financial infrastructure. Our differentiation is trusted normalization of context, deterministic planning, personalized behavioral guidance, and follow-through—not merely possession of API connections. No brokerage account migration or new custody platform is required for the initial product. Choose specific vendors on verified coverage, cost, contractual terms, security, and reliability, rather than branding.
 
 ## 2. Intended users, jobs to be done, and unresolved segment
 
@@ -35,6 +37,7 @@ Target users may include stable-income earners, commission-based workers, dual-i
 6. **Conversational discovery.** Let users talk naturally and go on tangents. Extract relevant facts selectively, ask concrete follow-ups, and preserve sources/uncertainty.
 7. **Automate what is safe and authorized.** No overdraft, no unapproved movement of emergency savings into investments, no transfers beyond limits.
 8. **Trust first.** User control, financial calculation correctness, privacy, security and regulatory boundaries are product features.
+9. **Integrate existing infrastructure.** Use existing authorized financial, brokerage and AI APIs; own the data interpretation, workflow logic, financial models, and customer experience. Give users control of connections and data.
 
 ## 4. Core concept: financial freedom expressed through time
 
@@ -99,17 +102,26 @@ Show at least three perspectives: (a) current lifestyle, (b) desired future life
 - Explore broader discovery and navigation of fragmented resources: public-library adult education, career programs (e.g., Job Corps where eligibility applies), benefits, training, etc.
 - Keep outside initial YC MVP; evaluate as an extension of Emergency Mode or a separate product later.
 
+### 5.9 Unified financial context through read-only APIs (early integration priority)
+- Users should retain existing checking, savings, credit, loan and brokerage accounts. Connecting data through appropriately authorized APIs is preferable to requiring account transfers or recreating financial rails.
+- Evaluate **Plaid** as an initial banking/transaction/eligible investment-coverage candidate and **SnapTrade** as an initial brokerage/holdings candidate. These are *candidates*, not an irreversible vendor choice or a claim that every institution and data field is supported. Confirm institution coverage, licensing/terms, scopes, availability, sync semantics, pricing, and developer access.
+- Build a **small read-only provider adapter**: connection authorization; provider-specific account and holding IDs; normalized financial account, holding, transaction and balance records; sync timestamps; connection status and failures; source metadata; consent and revocation. Keep raw provider responses inaccessible to the LLM by default.
+- Preserve accuracy: do not double-count overlapping accounts imported from multiple services; distinguish portfolio market value, cash held in brokerage, liabilities, emergency reserve, inaccessible/restricted assets, and stale, pending, missing or estimated data. Ask users to resolve ambiguous account classifications.
+- Use fictional data and provider sandboxes to develop in parallel with the financial calculator/UI work. Target **limited real read-only connections before November 2 only if** account-level isolation, security review, explicit granular consent, provider approval, privacy disclosures and failure handling pass. Maintain manual/demo entry as a functional fallback.
+- Real account access does not authorize trades, transfers, direct payroll changes or disclosure of raw transactions to an AI provider. Treat those as separate regulated and consented future capabilities.
+- Prioritize integrations that measurably improve the user's ability to understand finances and take action; do not build a sprawling provider catalogue for its own sake.
+
 ## 6. MVP and non-goals
 
 See MVP_SPEC.md for a dedicated October 16–November 2 vertical-slice specification. MVP candidate: responsive web experience, fictional/manual finance profiles, deterministic freedom metric and emergency-fund calculator, financial pyramid, simple what-if, conversational context with transparent provenance, prioritized action plan, and testable local or scheduled-demo alert simulation.
 
-**Not MVP:** Live transaction movement, investment trading, full bank aggregation, actual autonomous hardship negotiation, complex tax advice, fully autonomous agent fleets, native apps, third-party data ingestion without a clear security/legal design. Any stretch scope must not displace a functioning core workflow and user testing.
+**Not MVP:** Live transaction movement, investment trading, unrestricted production-scale account aggregation, actual autonomous hardship negotiation, complex tax advice, fully autonomous agent fleets, native apps, or third-party ingestion without security/legal review. **Read-only banking and brokerage sandbox integrations are an early parallel MVP development track**, with a conditional opt-in real-account pilot if gates are met; neither should block the deterministic fictional/manual-data experience. Any stretch scope must not displace a functioning core workflow and user testing.
 
 ## 7. Business model and go-to-market hypotheses
 
 YC's 2025 'AI for Personal Finance' request described *near-zero cost to deliver personalized advice*, not a requirement that consumer price be exactly $0. Founder wants affordability without a settled pricing model.
 
-Initial candidate model to validate: free useful financial-freedom snapshot and plan; paid personalized monitoring, coaching and eventually automation. Indicative price hypotheses (not research-validated): $10–15/month for coaching; higher tier for authorized automations. Economics must include account aggregation, inference, secure hosting, customer support, disputes, compliance, payment processing and retention. Avoid referral commissions that undermine unbiased advice without carefully reviewing incentives.
+Initial candidate model to validate: free useful financial-freedom snapshot and plan; paid personalized monitoring, coaching and eventually automation. Price testing must account for connectivity fees and refresh frequency per active linked account. Indicative price hypotheses (not research-validated): $10–15/month for coaching; higher tier for authorized automations. Economics must include account aggregation, inference, secure hosting, customer support, disputes, compliance, payment processing and retention. Avoid referral commissions that undermine unbiased advice without carefully reviewing incentives.
 
 Candidate initial customer discovery: 5–10 interviews/demos from a selected working-adult segment; record problem severity, spontaneous 'aha', action completion, willingness to pay, repeated usage, and demand for permissioned outreach. Avoid declaring product-market fit on enthusiastic demos alone.
 
@@ -132,6 +144,11 @@ Candidate initial customer discovery: 5–10 interviews/demos from a selected wo
 - For preview testers, prefer fictional data until privacy, account-access and product/legal terms are ready.
 
 ## 10. Key open questions to resolve via prototypes/users
+
+- Which providers actually cover our earliest users' banks, credit unions, retirement plans and brokerages? How often does each update and which account types/holdings/transactions are reliably available?
+- What do sandbox access, real-account eligibility, minimum fees, rate limits, data retention and developer agreements permit by the YC milestone?
+- Which personal data must remain entirely within our backend, and what sanitized facts may be passed to AI for explanations with affirmative user consent?
+- Can we demonstrate accurate deduplication, connection revocation and financial profile reconciliation before inviting real accounts?
 
 1. Which first customer segment has highest pain and willingness to adopt/pay?
 2. Does time-based wealth framing produce better understanding **and real follow-through** than a normal net-worth dashboard?

@@ -1,6 +1,6 @@
 # Issue-ready Backlog — First YC Sprint
 
-**Operating rule:** Create separate GitHub Issues for each ticket once the new private repository exists. Scope each PR to one issue. P0 before stretch work. Owners not assigned until work starts.
+**Operating rule:** The new private repository exists. Issues W-001–W-007 are already filed; create issue tickets for newly added integration work. Scope each PR to one issue. Core deterministic P0 work remains the release gate, but the API-integration track starts in parallel. Owners not assigned until work starts.
 
 ## Foundational work (P0)
 
@@ -39,6 +39,33 @@
 **Acceptance:** Reproducible on desktop/mobile with no real user data or false claims of executed transfers.
 **Dependencies:** W-003, W-005, W-006.
 
+## Early concurrent API integration track (P1; start alongside P0)
+
+### W-013 — Provider-neutral read-only data contracts and consent
+**Outcome:** Small adapter interface, normalized account/holding/transaction models, source+freshness status, connection revocation primitives, server-only credential placeholders, reconciliation contract. Keep existing manual/fictional input available.
+**Acceptance:** Fixture-based tests for missing/duplicate/stale data and overlapping providers; no tokens in frontend, tests, analytics or model prompts. No assumption of universal provider coverage.
+**Dependencies:** W-001 for project framework; coordinate ownership of shared profile types with W-002/W-004/W-006.
+
+### W-014 — Plaid sandbox banking and transaction connector
+**Outcome:** Evaluate Plaid availability and provider terms; where developer access permits, implement sandbox-only connection, account/balance and transaction ingestion through W-013. No payments or write permissions.
+**Acceptance:** Fixture-backed automated tests, tested sandbox lifecycle with disconnection/reconnection/failure states, source and last-sync info. No real credentials checked into code.
+**Dependencies:** W-013.
+
+### W-015 — SnapTrade sandbox brokerage connector
+**Outcome:** Evaluate SnapTrade availability and provider terms; where developer access permits, implement sandbox-only existing-brokerage account and holdings import through W-013. No trade execution.
+**Acceptance:** Fixture-backed automated tests, supported sandbox flow, stale/missing holdings handled, no double counting of linked accounts; source and last-sync info visible.
+**Dependencies:** W-013.
+
+### W-016 — Unified financial snapshot from imported accounts
+**Outcome:** Reconcile banking and brokerage data into reviewable account categories and investment/emergency classifications for existing calculators, with manual corrections. Prevent overlap between providers and avoid classifying brokerage cash as emergency funds automatically.
+**Acceptance:** Scenario linking the same account through two sources counts it once; eligible investments and reserves remain separate; partial/stale account warnings; unplug providers without breaking manual/demo mode.
+**Dependencies:** W-013, W-014/W-015 fixture contracts, W-002 and W-004.
+
+### W-017 — Conditional live read-only account pilot and launch gates
+**Outcome:** Document provider access requirements and complete security/privacy/permission checklist. Only if provider approvals and user-isolation tests succeed, pilot read-only connections with explicitly consenting internal/early users; otherwise remain sandbox-only.
+**Acceptance:** Reviewed privacy notices, consent scopes, backend secret storage, authorization and revoke/delete paths, negative security tests, per-user separation, audited live pilot readiness. Never imply that access is live if not verified.
+**Dependencies:** W-014, W-015, W-016 and founder sign-off. This is conditional P2, not a blocker for YC core demo.
+
 ## High-value follow-on (P1)
 
 ### W-008 — Conversational discovery with guarded fact proposals
@@ -70,4 +97,4 @@
 
 ## Parallelization notes
 
-After W-001 establishes shared types, W-002 (freedom math) and W-004 (emergency math) can run in separate branches. UI for W-003/W-005 should wait for respective contracts to stabilize. W-008 and W-010 can proceed after the first demo route is usable. Avoid agents editing core types/contracts simultaneously without explicit ownership.
+After W-001 establishes shared types, W-002 (freedom math), W-004 (emergency math) and W-013 (read-only provider contracts) can run in **separate branches with explicit file ownership**. Begin provider developer-account and coverage checks while core math/UI proceeds. W-014 and W-015 can parallelize after W-013 contracts stabilize, with separate connectors; W-016 is the reconciliation/integration owner. UI for W-003/W-005 should wait for respective financial contracts. W-008 and W-010 can proceed after the demo route works. W-017 must never displace P0 stability or permit live access without its gates. Avoid agents editing shared core types/contracts simultaneously without explicit ownership.
