@@ -55,5 +55,3 @@ SnapTrade HMAC signing requires the **actual server-held** consumer key. A platf
 ## Transaction ledger
 
 `applyTransactionSync` stages immutable added/modified/removed pages and commits the cursor atomically. It validates user/connection/account ownership, duplicate IDs and cursor races; exact replay is idempotent. Pending transactions remain separate from posted history, and pending-to-posted replacement removes the previous record. `transactionLedgerView` marks stale or incomplete synchronization without treating old transaction dates as inherently stale. This pure helper has fixture tests; durable database persistence remains a real-account prerequisite.
-
-Scoped review stack: #8 contracts, #9 Plaid and atomic transaction ledger, #10 SnapTrade transport. Actual provider connectivity has not been validated with credentials. `npm test -- src/lib/integrations` runs all focused contract, Plaid, ledger and SnapTrade suites.

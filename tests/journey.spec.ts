@@ -57,6 +57,49 @@ test('all scenario choices remain proposals and completed action survives sessio
   await expect(page.getByTestId('action-status')).toHaveCount(0);
 });
 
+test('conversation requires consent and accepts, corrects and deletes source-labeled notes', async ({
+  page,
+}) => {
+  await navigate(page, 'Discover');
+  const send = page.getByRole('button', { name: 'Explore this thought' });
+  await expect(send).toBeDisabled();
+  await page
+    .getByRole('textbox', { name: 'What would you like your money to make possible?' })
+    .fill('I dined out more after a promotion');
+  await page.getByRole('checkbox', { name: /fictional details and consent/ }).check();
+  await send.click();
+  await expect(
+    page.getByText('DETERMINISTIC DEMO · NOT AN AI MODEL', { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('.claim blockquote')).toHaveText('I dined out more after a promotion');
+  await expect(
+    page.getByText('Source: user self-report · Confidence: self-report, not verified'),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Accept note', exact: true }).click();
+  await expect(page.locator('.claim.accepted')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Correct note', exact: true }).click();
+  await page
+    .getByRole('textbox', { name: 'What would you like your money to make possible?' })
+    .fill('I no longer spend more after my raise');
+  await send.click();
+  // Existing evidence stays until the proposed replacement is explicitly accepted.
+  await expect(page.locator('.claim.accepted blockquote')).toHaveText(
+    'I dined out more after a promotion',
+  );
+  await page.getByRole('button', { name: 'Accept note', exact: true }).click();
+  await expect(page.locator('.claim.accepted')).toHaveCount(1);
+  await expect(page.locator('.claim.accepted blockquote')).toHaveText(
+    'I no longer spend more after my raise',
+  );
+  await page.getByRole('button', { name: 'Delete note', exact: true }).click();
+  await expect(page.locator('.claim.accepted')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear conversation and notes' }).click();
+  await expect(send).toBeDisabled();
+  await expect(
+    page.getByRole('textbox', { name: 'What would you like your money to make possible?' }),
+  ).toBeEmpty();
+});
+
 test('fictional account review excludes unclassified and revoked data without adding holdings twice', async ({
   page,
 }) => {
@@ -166,4 +209,63 @@ test('critical views fit the viewport and remain keyboard navigable', async ({ p
   }
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+});
+
+test('clearing an in-flight conversation prevents late notes from reappearing', async ({
+  page,
+}) => {
+  await navigate(page, 'Discover');
+  let release: () => void = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/conversation', async (route) => {
+    await pending;
+    try {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          mode: 'demo',
+          reply: 'late response',
+          claims: [
+            {
+              id: 'claim-late',
+              field: 'goal',
+              value: 'Late note',
+              source: 'user_self_report',
+              sourceQuote: 'I want to retire',
+              confidence: 'self_report',
+              status: 'proposed',
+            },
+          ],
+          notice: 'demo',
+        }),
+      });
+    } catch {
+      /* Browser canceled the request. */
+    }
+  });
+  await page.getByRole('checkbox', { name: /fictional details and consent/ }).check();
+  const sent = page.waitForRequest('**/api/conversation');
+  await page.getByRole('button', { name: 'Explore this thought' }).click();
+  await sent;
+  await page.getByRole('button', { name: 'Clear conversation and notes' }).click();
+  release();
+  await expect(
+    page.getByRole('textbox', { name: 'What would you like your money to make possible?' }),
+  ).toBeEmpty();
+  await expect(page.locator('.claim')).toHaveCount(0);
+  await expect(page.getByText('late response', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Explore this thought' })).toBeDisabled();
+});
+
+test('demo data notice explains storage, model sharing and launch limits', async ({ page }) => {
+  await page.getByRole('link', { name: 'Demo data & limitations' }).click();
+  await expect(page.getByRole('heading', { name: 'A clear picture of this demo.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What a conversation sends' })).toBeVisible();
+  await expect(page.getByText(/Only topic labels/)).toBeVisible();
+  await expect(page.getByText(/No bank or brokerage is connected/)).toBeVisible();
+  await page.getByRole('link', { name: 'Back to the fictional demo', exact: false }).click();
+  await expect(page.getByTestId('funded-months')).toHaveText('2.0');
 });

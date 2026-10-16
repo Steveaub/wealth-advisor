@@ -20,7 +20,6 @@ export function FreedomDashboard({
   growth,
   setGrowth,
   onNavigate,
-  availableViews,
 }: {
   profile: FinancialProfile;
   dashboard: ReturnType<typeof calculateDashboard>;
@@ -32,7 +31,6 @@ export function FreedomDashboard({
   growth: number;
   setGrowth: (value: number) => void;
   onNavigate?: (view: 'discover' | 'pyramid' | 'plan') => void;
-  availableViews?: Array<'discover' | 'pyramid' | 'plan'>;
 }) {
   const projection = safeProjection(profile, inflation, growth);
   const freedom =
@@ -71,9 +69,8 @@ export function FreedomDashboard({
       </div>
       {frame === 'projected' && !projection && (
         <p className="error" role="alert">
-          This projection exceeds the supported numeric range. Showing your
-          desired lifestyle model instead. Reduce spending or growth
-          assumptions.
+          This projection exceeds the supported numeric range. Showing your desired lifestyle model
+          instead. Reduce spending or growth assumptions.
         </p>
       )}
       {frame === 'projected' && (
@@ -85,9 +82,7 @@ export function FreedomDashboard({
               min="0"
               max="20"
               value={inflation}
-              onChange={(e) =>
-                setInflation(Math.min(20, Math.max(0, Number(e.target.value))))
-              }
+              onChange={(e) => setInflation(Math.min(20, Math.max(0, Number(e.target.value))))}
             />
           </label>
           <label>
@@ -97,14 +92,12 @@ export function FreedomDashboard({
               min="0"
               max="20"
               value={growth}
-              onChange={(e) =>
-                setGrowth(Math.min(20, Math.max(0, Number(e.target.value))))
-              }
+              onChange={(e) => setGrowth(Math.min(20, Math.max(0, Number(e.target.value))))}
             />
           </label>
           <p className="muted small">
-            Spending compounds for 10 years; portfolio held constant. This is a
-            sensitivity scenario, not a forecast.
+            Spending compounds for 10 years; portfolio held constant. This is a sensitivity
+            scenario, not a forecast.
           </p>
         </div>
       )}
@@ -117,17 +110,13 @@ export function FreedomDashboard({
           <div className="freedom-content">
             <div>
               <p className="hero-number">
-                <span data-testid="funded-months">
-                  {freedom.fundedMonthsPerYear.toFixed(1)}
-                </span>
+                <span data-testid="funded-months">{freedom.fundedMonthsPerYear.toFixed(1)}</span>
                 <span className="hero-unit"> / 12</span>
               </p>
               <h3>funded months each year</h3>
               <p className="hero-description">
-                Your eligible investments could theoretically fund this much of
-                your annual lifestyle at a{' '}
-                {(profile.withdrawalRate * 100).toFixed(1)}% modeled withdrawal
-                rate.
+                Your eligible investments could theoretically fund this much of your annual
+                lifestyle at a {(profile.withdrawalRate * 100).toFixed(1)}% modeled withdrawal rate.
               </p>
             </div>
             <div
@@ -144,9 +133,7 @@ export function FreedomDashboard({
               }
             >
               <div>
-                <span>
-                  {Math.round((freedom.fundedMonthsPerYear / 12) * 100)}%
-                </span>
+                <span>{Math.round((freedom.fundedMonthsPerYear / 12) * 100)}%</span>
                 <small>of your lifestyle</small>
               </div>
             </div>
@@ -155,23 +142,15 @@ export function FreedomDashboard({
             {Array.from({ length: 12 }, (_, i) => (
               <div
                 key={i}
-                className={
-                  i < Math.floor(freedom.cappedFundedMonthsPerYear)
-                    ? 'funded'
-                    : ''
-                }
+                className={i < Math.floor(freedom.cappedFundedMonthsPerYear) ? 'funded' : ''}
               >
-                {
-                  ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'][
-                    i
-                  ]
-                }
+                {['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'][i]}
               </div>
             ))}
           </div>
           <p className="hero-footnote">
-            A recurring annual model, separate from emergency cash runway. No
-            guarantee of portfolio survival.
+            A recurring annual model, separate from emergency cash runway. No guarantee of portfolio
+            survival.
           </p>
         </section>
         <section className="card target-card">
@@ -183,8 +162,7 @@ export function FreedomDashboard({
             {money(freedom.targetPortfolioCents)}
           </p>
           <p className="muted">
-            Eligible portfolio modeled to fund 12 months of this lifestyle per
-            year.
+            Eligible portfolio modeled to fund 12 months of this lifestyle per year.
           </p>
           <div className="stat-row">
             <span>Annual lifestyle</span>
@@ -200,11 +178,7 @@ export function FreedomDashboard({
           </div>
           <button
             className="text-button"
-            disabled={
-              !onNavigate ||
-              (availableViews !== undefined &&
-                !availableViews.includes('discover'))
-            }
+            disabled={!onNavigate}
             onClick={() => onNavigate?.('discover')}
           >
             Explore your assumptions <span aria-hidden="true">→</span>
@@ -221,21 +195,15 @@ export function FreedomDashboard({
           </div>
           <h3>Room to breathe</h3>
           <p className="metric" data-testid="runway">
-            {dashboard.emergency.emergencyRunwayMonths.toFixed(1)}{' '}
-            <span>months</span>
+            {dashboard.emergency.emergencyRunwayMonths.toFixed(1)} <span>months</span>
           </p>
           <p className="muted">
             Emergency cash runway at a reduced{' '}
-            {money(dashboard.emergency.monthlyEmergencyBudgetCents)}/month
-            budget.
+            {money(dashboard.emergency.monthlyEmergencyBudgetCents)}/month budget.
           </p>
           <button
             className="text-button"
-            disabled={
-              !onNavigate ||
-              (availableViews !== undefined &&
-                !availableViews.includes('pyramid'))
-            }
+            disabled={!onNavigate}
             onClick={() => onNavigate?.('pyramid')}
           >
             See your safety net →
@@ -248,16 +216,12 @@ export function FreedomDashboard({
           <h3>A stronger foundation</h3>
           <p className="metric">{money(dashboard.emergency.shortfallCents)}</p>
           <p className="muted">
-            Reserve shortfall against your chosen{' '}
-            {profile.emergencyTargetMonths}-month target. Your target stays your
-            choice.
+            Reserve shortfall against your chosen {profile.emergencyTargetMonths}-month target. Your
+            target stays your choice.
           </p>
           <button
             className="text-button"
-            disabled={
-              !onNavigate ||
-              (availableViews !== undefined && !availableViews.includes('plan'))
-            }
+            disabled={!onNavigate}
             onClick={() => onNavigate?.('plan')}
           >
             Compare your options →
@@ -275,43 +239,32 @@ export function FreedomDashboard({
           </p>
           <button
             className="button primary"
-            disabled={
-              !onNavigate ||
-              (availableViews !== undefined && !availableViews.includes('plan'))
-            }
+            disabled={!onNavigate}
             onClick={() => onNavigate?.('plan')}
           >
             Make your plan <span aria-hidden="true">→</span>
           </button>
-          <span className="small muted">
-            A plan selection never moves money.
-          </span>
+          <span className="small muted">A plan selection never moves money.</span>
         </section>
       </div>
       <details className="assumptions">
         <summary>How the model works & what it leaves out</summary>
         <p>
-          Annual portfolio funding = eligible investments × modeled withdrawal
-          rate. Funded months = annual funding ÷ (annual lifestyle spending ÷
-          12). Emergency reserves are excluded from eligible investments.
+          Annual portfolio funding = eligible investments × modeled withdrawal rate. Funded months =
+          annual funding ÷ (annual lifestyle spending ÷ 12). Emergency reserves are excluded from
+          eligible investments.
         </p>
         <p>
-          4% is illustrative, not a promise of indefinite safety. Taxes,
-          withdrawal horizon, inflation, market risk, sequence of returns, fees
-          and account restrictions affect outcomes. Restricted assets and
-          emergency cash must be excluded manually. Projections are educational
-          scenarios.
+          4% is illustrative, not a promise of indefinite safety. Taxes, withdrawal horizon,
+          inflation, market risk, sequence of returns, fees and account restrictions affect
+          outcomes. Restricted assets and emergency cash must be excluded manually. Projections are
+          educational scenarios.
         </p>
         <p>
           Try rates:{' '}
           {[0.03, 0.04, 0.05].map((rate) => (
             <span className="sensitivity" key={rate}>
-              {rate * 100}% →{' '}
-              {safeSensitivity(
-                annualSpend,
-                profile.eligibleInvestmentsCents,
-                rate,
-              )}
+              {rate * 100}% → {safeSensitivity(annualSpend, profile.eligibleInvestmentsCents, rate)}
             </span>
           ))}
         </p>
@@ -320,11 +273,7 @@ export function FreedomDashboard({
   );
 }
 
-function safeProjection(
-  profile: FinancialProfile,
-  inflation: number,
-  growth: number,
-) {
+function safeProjection(profile: FinancialProfile, inflation: number, growth: number) {
   try {
     const spending = projectSpending({
       annualSpendingCents: profile.annualDesiredSpendingCents,
