@@ -18,3 +18,11 @@ it('bounds transaction pages and preserves final cursor/partial coverage', async
   const result = await lifecycle.syncTransactions('access-sandbox-fixture', undefined, 2);
   expect(result.pages).toHaveLength(2); expect(result.nextCursor).toBe('2'); expect(result.hasMore).toBe(true);
 });
+it('allows remote administrative cleanup after local revocation while blocking new links', async () => {
+  const d = createDemoImport(); d.connections[0].status = 'revoked'; d.connections[0].consent = [];
+  const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'));
+  const lifecycle = createPlaidSandboxLifecycle({ userId: d.userId, connection: d.connections[0], clientId: 'fixture', secret: 'fixture' }, transport);
+  await expect(lifecycle.createLinkToken()).rejects.toThrow('not authorized');
+  await expect(lifecycle.removeItem('access-sandbox-fixture')).resolves.toEqual({ removed: true });
+  expect(transport).toHaveBeenCalledTimes(1);
+});

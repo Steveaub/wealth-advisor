@@ -3,9 +3,11 @@ import { readPlaidSandboxTransactions } from './plaid.server';
 interface Configuration { userId: string; connection: Connection; clientId: string; secret: string }
 /** Server service methods only. Authenticated caller/vault and durable consent must wrap these before any route exposure. */
 export function createPlaidSandboxLifecycle(config: Configuration, transport: typeof fetch = fetch) {
-  async function post(path: string, body: Record<string, unknown>) {
+  async function post(path: string, body: Record<string, unknown>, revokeOnly = false) {
     if (typeof window !== 'undefined') throw new Error('Provider transport is server-only');
-    assertConsent(config.connection, config.userId, 'accounts:read');
+    if (revokeOnly) {
+      if (!config.userId || config.connection.userId !== config.userId) throw new Error('Not authorized');
+    } else assertConsent(config.connection, config.userId, 'accounts:read');
     if (config.connection.provider !== 'plaid' || !config.clientId || !config.secret) throw new Error('Plaid sandbox credentials required');
     try {
       const response = await transport(`https://sandbox.plaid.com${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: config.clientId, secret: config.secret, ...body }), cache: 'no-store', signal: AbortSignal.timeout(15000) });
@@ -34,8 +36,8 @@ export function createPlaidSandboxLifecycle(config: Configuration, transport: ty
     },
     async removeItem(accessToken: string) {
       if (!accessToken.startsWith('access-sandbox-')) throw new Error('Sandbox access token required');
-      await post('/item/remove', { access_token: accessToken });
-      return { removed: true as const }; // Persist local revoke/delete only after successful remote removal.
+      await post('/item/remove', { access_token: accessToken }, true);
+      return { removed: true as const }; // Block local reads immediately; retry remote removal if needed, then delete vault credential.
     },
     async syncTransactions(accessToken: string, cursor?: string, maxPages = 5) {
       if (!accessToken.startsWith('access-sandbox-') || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 20) throw new Error('Invalid sandbox synchronization request');
