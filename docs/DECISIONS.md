@@ -20,6 +20,8 @@
 - **F-14:** Emergency Mode responds to job loss/distress, runway, budget, hardship assistance and eventually provider negotiation; early detection from repeated/multiple signals.
 - **F-15:** Long-term authorized agent handles entire hardship workflows, escalating for necessary approval; future 'AI Life Advisor' potential, but start focused.
 - **F-16:** For development, use ChatGPT, Claude, Codex and one shared private GitHub source of truth; do not use the prior `context-ai-financial-planner` repo for the new company.
+- **F-17:** Build Wealth Advisor as an **intelligence and workflow orchestration layer over existing financial institutions and services**. Use external APIs rather than rebuilding bank/broker infrastructure. Customers keep existing brokerage accounts; requiring a new brokerage account is not the initial strategy.
+- **F-18:** Prioritize both banking/credit-card information and brokerage/investment holdings. Founder wants API connectivity explored and implemented early, not automatically postponed beyond the November 2 MVP. Read-only access comes before financial execution.
 
 ## Proposed engineering/product decisions (not founder-approved)
 
@@ -28,11 +30,16 @@
 - **P-03:** No real transfers, portfolio trades, or autonomous negotiations before robust security/integrations/compliance checks.
 - **P-04:** Freemium is a pricing hypothesis, not a set price. Avoid assuming universal free plan economics are sustainable.
 - **P-05:** Separate `ProfileClaim` and provenance from trusted numeric inputs; require source labels and correction mechanism.
+- **P-06:** Evaluate Plaid for initial bank/transaction aggregation and SnapTrade for existing brokerage holdings; validate coverage, availability, terms, pricing and alternatives before committing. Start sandbox adapter work in parallel with the core MVP.
+- **P-07:** Target narrow, consented, **read-only** real-account testing only if secure authentication, provider entitlement, privacy disclosures, per-user isolation, disconnection, deletion and error handling have been reviewed. No promise of production connectivity or automated trading for YC.
+- **P-08:** Use a minimal normalized financial-data interface, preserve manual/demo fallback, label imported account sources and sync freshness, and guard against duplicated accounts/incorrect classifications.
 
 ## Open
 
 - First customer segment; specific pain worth paying for; brand/product name; price and value metric.
 - Which portfolio assets count, after taxes, lockups and withdrawal constraints; horizon/rate/inflation settings.
 - Consent, alerts and personalization policies; precise MVP AI scope and model/provider.
+- Bank/broker API commercial terms, developer access, sandbox realism, cost per linked account, actual institution coverage, data freshness and overlapping provider data.
+- Authentication, privacy/legal sign-off, scopes/consent, user-owned token storage and whether a secure real-account pilot can qualify before November 2.
 - Regulatory scope and legal counsel/partner approach for advice, taxes, aggregation and future automation.
 - What first feature measurably changes follow-through; test with real users.
