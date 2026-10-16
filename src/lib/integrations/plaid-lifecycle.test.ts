@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { createDemoImport } from './index';
+import { createDemoImport } from './fixtures';
 import { createPlaidSandboxLifecycle } from './plaid-lifecycle.server';
 it('runs sandbox-only Link, exchange and revocation lifecycle with no payment product', async () => {
   const d = createDemoImport();

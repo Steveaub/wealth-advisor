@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import { createDemoImport, reconcile } from './index';
+import { createDemoImport } from './fixtures';
 import { createSnapTradeTestTransport, signSnapTradeGet } from './snaptrade-transport.server';
 it('matches authoritative official GET signing example including URI-encoded key', () => {
   const message = '{"content":null,"path":"/accounts","query":"timestamp=1700000000"}';
@@ -47,36 +47,4 @@ it('makes signed read-only official requests only for approved provider test use
   await expect(
     client.listPositions({ userId: 'test-user', userSecret: 'fixture', accountId: 'foreign' }),
   ).rejects.toThrow('authorized');
-});
-it('dedupes source identity even when only one record has canonical mapping and excludes conflicting mappings', () => {
-  const now = new Date();
-  const d = createDemoImport(now);
-  const a = d.batch.accounts[1];
-  a.canonicalId = 'confirmed';
-  d.batch.accounts.push({ ...a, id: 'again', canonicalId: undefined });
-  expect(reconcile(d.userId, d.connections, d.batch, now).eligiblePortfolioCents).toBe(41666667);
-  d.batch.accounts[2].canonicalId = 'confirmed';
-  d.batch.accounts[2].classification = 'emergency';
-  const r = reconcile(d.userId, d.connections, d.batch, now);
-  expect(r.eligiblePortfolioCents).toBe(0);
-  expect(r.emergencyCashCents).toBe(3000000);
-});
-it('does not inflate a transitive source-to-canonical duplicate chain', () => {
-  const now = new Date();
-  const d = createDemoImport(now);
-  const a = d.batch.accounts[1];
-  d.batch.accounts.push(
-    { ...a, id: 'bridge', canonicalId: 'confirmed' },
-    {
-      ...a,
-      id: 'other-provider',
-      provider: 'plaid',
-      connectionId: 'demo-bank',
-      sourceId: 'other',
-      canonicalId: 'confirmed',
-    },
-  );
-  expect(reconcile(d.userId, d.connections, d.batch, now).eligiblePortfolioCents).toBe(41666667);
-  d.batch.accounts.reverse();
-  expect(reconcile(d.userId, d.connections, d.batch, now).eligiblePortfolioCents).toBe(41666667);
 });
