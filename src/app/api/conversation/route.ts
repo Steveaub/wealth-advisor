@@ -7,32 +7,60 @@ const WINDOW_MS = 60_000;
 let windowStarted = 0;
 let requests = 0;
 function response(body: unknown, status = 200) {
-  return Response.json(body, {status, headers: {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
+  return Response.json(body, {
+    status,
+    headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+  });
 }
 export async function POST(request: Request): Promise<Response> {
   const origin = request.headers.get('origin');
-  if (!origin || origin !== new URL(request.url).origin) return response({error: 'Same-origin requests required.'}, 403);
-  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return response({error: 'JSON required.'}, 415);
+  if (!origin || origin !== new URL(request.url).origin)
+    return response({ error: 'Same-origin requests required.' }, 403);
+  if (
+    request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
+  )
+    return response({ error: 'JSON required.' }, 415);
   const now = Date.now();
-  if (now - windowStarted >= WINDOW_MS) {windowStarted = now; requests = 0;}
-  if (++requests > 60) return response({error: 'Demo conversation is busy. Try again in a minute.'}, 429);
-  if (Number(request.headers.get('content-length')) > MAX_BYTES) return response({error: 'Request too large.'}, 413);
+  if (now - windowStarted >= WINDOW_MS) {
+    windowStarted = now;
+    requests = 0;
+  }
+  if (++requests > 60)
+    return response({ error: 'Demo conversation is busy. Try again in a minute.' }, 429);
+  if (Number(request.headers.get('content-length')) > MAX_BYTES)
+    return response({ error: 'Request too large.' }, 413);
   // Limit actual bytes too; content-length is optional and untrusted.
   const reader = request.body?.getReader();
-  if (!reader) return response({error: 'Message required.'}, 400);
-  const chunks: Uint8Array[] = []; let size = 0;
+  if (!reader) return response({ error: 'Message required.' }, 400);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
   try {
     while (true) {
-      const {done, value} = await reader.read();
+      const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BYTES) {await reader.cancel(); return response({error: 'Request too large.'}, 413);}
+      if (size > MAX_BYTES) {
+        await reader.cancel();
+        return response({ error: 'Request too large.' }, 413);
+      }
       chunks.push(value);
     }
-    const bytes = new Uint8Array(size); let offset = 0;
-    for (const chunk of chunks) {bytes.set(chunk, offset); offset += chunk.byteLength;}
-    const input = conversationRequest.safeParse(JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)));
-    if (!input.success) return response({error: 'Provide a fictional message up to 1200 characters and explicit demo consent.'}, 400);
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const input = conversationRequest.safeParse(
+      JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+    );
+    if (!input.success)
+      return response(
+        { error: 'Provide a fictional message up to 1200 characters and explicit demo consent.' },
+        400,
+      );
     return response(await converse(input.data));
-  } catch {return response({error: 'Invalid request.'}, 400);}
+  } catch {
+    return response({ error: 'Invalid request.' }, 400);
+  }
 }
