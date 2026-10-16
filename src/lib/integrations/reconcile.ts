@@ -10,23 +10,29 @@ export function reconcile(userId: string, connections: Connection[], batch: Impo
   if (!userId || !Number.isFinite(now.getTime()) || !Number.isFinite(maxAgeDays) || maxAgeDays <= 0) throw new Error('Invalid reconciliation context');
   const ownedConnections = new Map(connections.filter(c => c.userId === userId).map(c => [c.id, c]));
   const seen = new Set<string>();
+  const canonicalClasses = new Map<string, Set<string>>();
+  for (const a of batch.accounts.filter(a => a.userId === userId && a.canonicalId)) {
+    const classes = canonicalClasses.get(a.canonicalId!) ?? new Set<string>();
+    classes.add(a.classification); canonicalClasses.set(a.canonicalId!, classes);
+  }
   for (const account of batch.accounts) {
     // Never expose another user's metadata through an exclusion list.
     if (account.userId !== userId) continue;
     const connection = ownedConnections.get(account.connectionId);
     const age = now.getTime() - new Date(account.asOf).getTime();
     let reason = '';
-    const identity = account.canonicalId ? `canonical:${account.canonicalId}` : `${account.provider}:${account.sourceId}`;
+    const identities = [`${account.provider}:${account.sourceId}`, ...(account.canonicalId ? [`canonical:${account.canonicalId}`] : [])];
     if (!connection || connection.provider !== account.provider || connection.status !== 'active' || connection.revokedAt || !connection.consent.includes('accounts:read')) reason = 'Disconnected or unauthorized';
     else if (!Number.isFinite(age) || age < 0 || age > maxAgeDays * 86400000) reason = 'Stale or invalid balance timestamp';
     else if (account.currency !== 'USD') reason = 'Currency conversion unavailable';
     else if (account.balanceCents === null || !Number.isSafeInteger(account.balanceCents)) reason = 'Missing or invalid balance';
     else if (!account.reviewed || account.classification === 'unreviewed') reason = 'Review account classification and cross-provider overlap';
     else if (account.restricted) reason = 'Restricted account';
-    else if (seen.has(identity)) reason = 'Duplicate account';
+    else if (account.canonicalId && canonicalClasses.get(account.canonicalId)!.size > 1) reason = 'Conflicting duplicate classifications';
+    else if (identities.some(id => seen.has(id))) reason = 'Duplicate account';
     else if (account.balanceCents < 0) reason = 'Negative balance requires review';
     if (!reason) {
-      seen.add(identity);
+      identities.forEach(id => seen.add(id));
       const value = account.balanceCents!;
       const key = account.classification === 'emergency' ? 'emergencyCashCents' : account.classification === 'investment' ? 'eligiblePortfolioCents' : 'liabilityCents';
       if (!Number.isSafeInteger(result[key] + value)) reason = 'Balance total exceeds supported range';
