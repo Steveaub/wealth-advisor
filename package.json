@@ -12,7 +12,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
-    "verify:plaid": "tsx scripts/verify-plaid.ts"
+    "verify:plaid": "tsx scripts/verify-plaid.ts",
+    "verify:snaptrade": "tsx scripts/verify-snaptrade.ts"
   },
   "dependencies": {
     "next": "^16.0.0",
