@@ -72,6 +72,27 @@ describe('contribution and lifestyle scenarios',()=>{
       expect(scenario.investmentContributionCents).toBe(profile.monthlySavingsCents);
     }
   });
+  it('reports an already funded reserve immediately while upcoming costs remain separately earmarked',()=>{
+    for (const scenario of compareReserveScenarios({...profile,emergencySavingsCents:3000000,upcomingCommitmentsCents:300000})) {
+      expect(scenario.refillMonths).toBe(0);
+      expect(scenario.earmarkMonths).toBe(2);
+      expect(scenario.reserveContributionCents).toBe(0);
+    }
+    const unfundable=compareReserveScenarios({...profile,emergencySavingsCents:3000000,upcomingCommitmentsCents:300000,monthlySavingsCents:0})[0];
+    expect(unfundable.refillMonths).toBe(0);
+    expect(unfundable.earmarkMonths).toBeNull();
+  });
+  it('conserves an odd cent surplus across split allocations without fractional money',()=>{
+    const scenario=compareReserveScenarios({...profile,monthlySavingsCents:1})[1];
+    expect(scenario.reserveContributionCents).toBe(1);
+    expect(scenario.investmentContributionCents).toBe(0);
+  });
+  it('keeps fractional emergency budget ratios precise and rounds monetary display only',()=>{
+    const result=calculateEmergency({...profile,monthlyEssentialsCents:1,monthlyCommittedCents:0,monthlyDiningEntertainmentCents:1,retainedDiningFraction:0.5,emergencySavingsCents:9,emergencyTargetMonths:6});
+    expect(result.monthlyEmergencyBudgetCents).toBe(2);
+    expect(result.reserveTargetCents).toBe(9);
+    expect(result.emergencyRunwayMonths).toBe(6);
+  });
   it('flags inconsistent surplus without silently treating it as verified cash flow',()=>{
     const result=calculateDashboard({...profile,monthlyIncomeCents:1});
     expect(result.cashflowWarnings[0]).toContain('required debt payments');
