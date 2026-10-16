@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { POST } from '../../app/api/conversation/route';
 function req(body: string, origin = 'https://example.test') {
   return new Request('https://example.test/api/conversation', {
@@ -38,6 +38,50 @@ describe('conversation API boundary', () => {
       mode: 'demo',
       claims: [{ source: 'user_self_report' }],
     });
+  });
+  it('accepts the browser Host when Next normalizes the internal URL, but rejects another origin', async () => {
+    const request = new Request('http://0.0.0.0:3000/api/conversation', {
+      method: 'POST',
+      headers: {
+        host: '127.0.0.1:3000',
+        origin: 'http://127.0.0.1:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ message: 'My income is variable', consent: true }),
+    });
+    expect((await POST(request)).status).toBe(200);
+    request.headers.set('origin', 'http://evil.test');
+    expect((await POST(request)).status).toBe(403);
+  });
+  it('honors the explicit public origin behind TLS termination', async () => {
+    vi.stubEnv('APP_ORIGIN', 'https://public.example.test');
+    try {
+      const request = req(
+        JSON.stringify({ message: 'Hello', consent: true }),
+        'https://public.example.test',
+      );
+      expect((await POST(request)).status).toBe(200);
+      expect((await POST(req('{}'))).status).toBe(403);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('bounds an unfinished request body without retaining its stream', async () => {
+    vi.useFakeTimers();
+    try {
+      const stream = new ReadableStream<Uint8Array>({ start() {} });
+      const request = new Request('https://example.test/api/conversation', {
+        method: 'POST',
+        headers: { origin: 'https://example.test', 'content-type': 'application/json' },
+        body: stream,
+        duplex: 'half',
+      } as RequestInit);
+      const pending = POST(request);
+      await vi.advanceTimersByTimeAsync(5001);
+      expect((await pending).status).toBe(408);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('enforces a bounded per-instance request window', async () => {
     let status = 0;

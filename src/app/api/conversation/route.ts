@@ -14,7 +14,12 @@ function response(body: unknown, status = 200) {
 }
 export async function POST(request: Request): Promise<Response> {
   const origin = request.headers.get('origin');
-  if (!origin || origin !== new URL(request.url).origin)
+  const url = new URL(request.url);
+  // Next may normalize request.url to its bind host. Host retains the browser destination.
+  // TLS-terminating deployments must set APP_ORIGIN; never trust arbitrary forwarded headers.
+  const expectedOrigin =
+    process.env.APP_ORIGIN || `${url.protocol}//${request.headers.get('host') || url.host}`;
+  if (!origin || origin !== expectedOrigin)
     return response({ error: 'Same-origin requests required.' }, 403);
   if (
     request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
@@ -32,11 +37,15 @@ export async function POST(request: Request): Promise<Response> {
   // Limit actual bytes too; content-length is optional and untrusted.
   const reader = request.body?.getReader();
   if (!reader) return response({ error: 'Message required.' }, 400);
+  let bodyTimer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    bodyTimer = setTimeout(() => reject(new Error('BODY_TIMEOUT')), 5000);
+  });
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await Promise.race([reader.read(), deadline]);
       if (done) break;
       size += value.byteLength;
       if (size > MAX_BYTES) {
@@ -59,8 +68,14 @@ export async function POST(request: Request): Promise<Response> {
         { error: 'Provide a fictional message up to 1200 characters and explicit demo consent.' },
         400,
       );
+    clearTimeout(bodyTimer);
     return response(await converse(input.data));
-  } catch {
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    if (error instanceof Error && error.message === 'BODY_TIMEOUT')
+      return response({ error: 'Request body timed out.' }, 408);
     return response({ error: 'Invalid request.' }, 400);
+  } finally {
+    clearTimeout(bodyTimer);
   }
 }

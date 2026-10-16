@@ -80,7 +80,18 @@ describe('bounded discovery', () => {
     expect(acceptClaim([old], replacement)).toEqual([replacement]);
     expect(discardClaim([replacement], replacement.id)).toEqual([]);
   });
+  it('never enables paid AI from a key alone without the operator flag', async () => {
+    vi.stubEnv('AI_API_KEY', 'fake');
+    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'false');
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    expect(
+      (await converse({ message: 'My income is variable', consent: true, aiConsent: true })).mode,
+    ).toBe('demo');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
   it('makes no model request without opt-in', async () => {
+    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'true');
     vi.stubEnv('AI_API_KEY', 'fake');
     const fetcher = vi.fn();
     vi.stubGlobal('fetch', fetcher);
@@ -94,10 +105,12 @@ describe('bounded discovery', () => {
     const input = { message: 'My income is variable', consent: true as const, aiConsent: true };
     expect((await converse(input)).mode).toBe('demo');
     expect(fetcher).not.toHaveBeenCalled();
+    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'true');
     vi.stubEnv('AI_API_KEY', 'fake');
     expect((await converse(input)).mode).toBe('demo');
   });
   it('sends categories only and validates model output', async () => {
+    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'true');
     vi.stubEnv('AI_API_KEY', 'fake');
     const fetcher = vi
       .fn()

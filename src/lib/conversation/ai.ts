@@ -13,7 +13,13 @@ export async function converse(
 ): Promise<ConversationResponse> {
   const baseline = discover(input);
   const key = process.env.AI_API_KEY;
-  if (!input.aiConsent || !key || !baseline.claims.length) return baseline;
+  if (
+    process.env.AI_FOLLOWUP_ENABLED !== 'true' ||
+    !input.aiConsent ||
+    !key ||
+    !baseline.claims.length
+  )
+    return baseline;
   try {
     // Only allowlisted categories leave the server, never the raw message or evidence quote.
     const response = await fetch('https://api.openai.com/v1/chat/completions', {

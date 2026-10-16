@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   acceptClaim,
   discardClaim,
@@ -18,13 +18,41 @@ export function Conversation() {
   const [accepted, setAccepted] = useState<Claim[]>([]);
   const [correction, setCorrection] = useState<string | undefined>();
   const [error, setError] = useState('');
+  const active = useRef<AbortController | null>(null);
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current++;
+      active.current?.abort();
+    },
+    [],
+  );
+  function cancelPending() {
+    generation.current++;
+    active.current?.abort();
+    setBusy(false);
+    setError('');
+  }
+  function clearConversation() {
+    cancelPending();
+    setResponse(null);
+    setAccepted([]);
+    setMessage('');
+    setCorrection(undefined);
+    setConsent(false);
+    setAiConsent(false);
+  }
   async function send(event: React.FormEvent) {
     event.preventDefault();
+    const requestGeneration = ++generation.current;
+    const controller = new AbortController();
+    active.current = controller;
     setBusy(true);
     setError('');
     try {
       const res = await fetch('/api/conversation', {
         method: 'POST',
+        signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message,
@@ -33,6 +61,7 @@ export function Conversation() {
           ...(correction ? { correctionOf: correction } : {}),
         }),
       });
+      if (requestGeneration !== generation.current) return;
       if (!res.ok) {
         setError(
           res.status === 429
@@ -41,12 +70,15 @@ export function Conversation() {
         );
         return;
       }
-      setResponse(await res.json());
+      const result = await res.json();
+      if (requestGeneration !== generation.current) return;
+      setResponse(result);
       setCorrection(undefined);
     } catch {
+      if (requestGeneration !== generation.current) return;
       setError('The conversation service is unavailable. Your financial form still works.');
     } finally {
-      setBusy(false);
+      if (requestGeneration === generation.current) setBusy(false);
     }
   }
   return (
@@ -77,14 +109,24 @@ export function Conversation() {
           onChange={(e) => setMessage(e.target.value)}
         />
         <label className="check">
-          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />{' '}
+          <input
+            type="checkbox"
+            checked={consent}
+            onChange={(e) => {
+              if (!e.target.checked) cancelPending();
+              setConsent(e.target.checked);
+            }}
+          />{' '}
           I’m using fictional details and consent to process this message.
         </label>
         <label className="check">
           <input
             type="checkbox"
             checked={aiConsent}
-            onChange={(e) => setAiConsent(e.target.checked)}
+            onChange={(e) => {
+              if (!e.target.checked) cancelPending();
+              setAiConsent(e.target.checked);
+            }}
           />{' '}
           Allow an optional AI follow-up using topic labels only. If unavailable, use the labeled
           demo fallback.
@@ -98,18 +140,7 @@ export function Conversation() {
         <button className="button primary" disabled={!consent || busy} type="submit">
           {busy ? 'Considering…' : 'Explore this thought'}
         </button>
-        <button
-          className="text-button"
-          type="button"
-          onClick={() => {
-            setResponse(null);
-            setAccepted([]);
-            setMessage('');
-            setCorrection(undefined);
-            setConsent(false);
-            setAiConsent(false);
-          }}
-        >
+        <button className="text-button" type="button" onClick={clearConversation}>
           Clear conversation and notes
         </button>
       </form>

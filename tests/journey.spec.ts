@@ -166,13 +166,12 @@ test('empty and zero positive inputs retain last valid financial model without c
   });
   await desired.fill('');
   await page.getByRole('button', { name: 'Save hypothetical profile' }).click();
-  await expect(desired).toHaveJSProperty('validity', expect.anything());
   expect(await desired.evaluate((element: HTMLInputElement) => element.validity.valueMissing)).toBe(
     true,
   );
   await desired.fill('0');
   await page.getByRole('button', { name: 'Save hypothetical profile' }).click();
-  await expect(page.getByRole('alert')).toContainText('Spending must be positive');
+  await expect(page.locator('main p[role=alert]')).toContainText('Spending must be positive');
   await navigate(page, 'Your Freedom');
   await expect(page.getByTestId('funded-months')).toHaveText('2.0');
 });
@@ -192,7 +191,7 @@ test('oversized projections report supported-range limits while retaining a usab
   await page
     .getByRole('spinbutton', { name: 'Annual lifestyle growth (%)', exact: true })
     .fill('20');
-  await expect(page.getByRole('alert')).toContainText(
+  await expect(page.locator('main p[role=alert]')).toContainText(
     'projection exceeds the supported numeric range',
   );
   await expect(page.getByTestId('funded-months')).toHaveText('0.0');
@@ -210,4 +209,53 @@ test('critical views fit the viewport and remain keyboard navigable', async ({ p
   }
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+});
+
+test('clearing an in-flight conversation prevents late notes from reappearing', async ({
+  page,
+}) => {
+  await navigate(page, 'Discover');
+  let release: () => void = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/conversation', async (route) => {
+    await pending;
+    try {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          mode: 'demo',
+          reply: 'late response',
+          claims: [
+            {
+              id: 'claim-late',
+              field: 'goal',
+              value: 'Late note',
+              source: 'user_self_report',
+              sourceQuote: 'I want to retire',
+              confidence: 'self_report',
+              status: 'proposed',
+            },
+          ],
+          notice: 'demo',
+        }),
+      });
+    } catch {
+      /* Browser canceled the request. */
+    }
+  });
+  await page.getByRole('checkbox', { name: /fictional details and consent/ }).check();
+  const sent = page.waitForRequest('**/api/conversation');
+  await page.getByRole('button', { name: 'Explore this thought' }).click();
+  await sent;
+  await page.getByRole('button', { name: 'Clear conversation and notes' }).click();
+  release();
+  await expect(
+    page.getByRole('textbox', { name: 'What would you like your money to make possible?' }),
+  ).toBeEmpty();
+  await expect(page.locator('.claim')).toHaveCount(0);
+  await expect(page.getByText('late response', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Explore this thought' })).toBeDisabled();
 });

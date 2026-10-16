@@ -59,22 +59,20 @@ describe('provider boundaries', () => {
     };
   }
   it('uses only Plaid sandbox and quarantines unreviewed imports', async () => {
-    const transport = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            accounts: [
-              {
-                account_id: '1',
-                name: 'Test',
-                balances: { current: 12.34, iso_currency_code: 'USD' },
-                type: 'depository',
-              },
-            ],
-          }),
-        ),
-      );
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          accounts: [
+            {
+              account_id: '1',
+              name: 'Test',
+              balances: { current: 12.34, iso_currency_code: 'USD' },
+              type: 'depository',
+            },
+          ],
+        }),
+      ),
+    );
     const batch = await readPlaidSandboxAccounts(plaid(), transport);
     expect(transport.mock.calls[0][0]).toBe('https://sandbox.plaid.com/accounts/get');
     expect(batch.accounts[0].balanceCents).toBe(1234);
@@ -126,28 +124,26 @@ describe('provider boundaries', () => {
 describe('Plaid cursor synchronization', () => {
   it('preserves added/modified/removed records and pagination without conflating pending spending', async () => {
     const d = createDemoImport(now);
-    const transport = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            added: [
-              {
-                transaction_id: 't',
-                account_id: 'a',
-                amount: -10,
-                iso_currency_code: 'USD',
-                date: '2026-10-16',
-                pending: true,
-              },
-            ],
-            modified: [],
-            removed: [{ transaction_id: 'old', account_id: 'a' }],
-            next_cursor: 'next',
-            has_more: true,
-          }),
-        ),
-      );
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          added: [
+            {
+              transaction_id: 't',
+              account_id: 'a',
+              amount: -10,
+              iso_currency_code: 'USD',
+              date: '2026-10-16',
+              pending: true,
+            },
+          ],
+          modified: [],
+          removed: [{ transaction_id: 'old', account_id: 'a' }],
+          next_cursor: 'next',
+          has_more: true,
+        }),
+      ),
+    );
     const page = await readPlaidSandboxTransactions(
       {
         userId: d.userId,
@@ -171,16 +167,33 @@ describe('Plaid cursor synchronization', () => {
 
 describe('transport and resolved-exclusion hardening', () => {
   it('sets request timeout and no-store and sanitizes underlying network failure', async () => {
-    const d = createDemoImport(); const input = { userId: d.userId, connection: d.connections[0], accessToken: 'fixture', clientId: 'fixture', secret: 'fixture' };
-    const failing = vi.fn<typeof fetch>().mockRejectedValue(new Error('sensitive-provider-details'));
-    await expect(readPlaidSandboxAccounts(input, failing)).rejects.toThrow('Plaid sandbox transport unavailable');
-    expect(failing.mock.calls[0][1]!.cache).toBe('no-store'); expect(failing.mock.calls[0][1]!.signal).toBeInstanceOf(AbortSignal);
-    await expect(readPlaidSandboxTransactions(input, failing)).rejects.toThrow('Plaid sandbox transport unavailable');
+    const d = createDemoImport();
+    const input = {
+      userId: d.userId,
+      connection: d.connections[0],
+      accessToken: 'fixture',
+      clientId: 'fixture',
+      secret: 'fixture',
+    };
+    const failing = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new Error('sensitive-provider-details'));
+    await expect(readPlaidSandboxAccounts(input, failing)).rejects.toThrow(
+      'Plaid sandbox transport unavailable',
+    );
+    expect(failing.mock.calls[0][1]!.cache).toBe('no-store');
+    expect(failing.mock.calls[0][1]!.signal).toBeInstanceOf(AbortSignal);
+    await expect(readPlaidSandboxTransactions(input, failing)).rejects.toThrow(
+      'Plaid sandbox transport unavailable',
+    );
   });
   it('permits a reviewed subset after disconnecting another source while preserving exclusion reasons', () => {
-    const d = createDemoImport(now); d.connections[1] = revokeConnection(d.connections[1], d.userId, now);
+    const d = createDemoImport(now);
+    d.connections[1] = revokeConnection(d.connections[1], d.userId, now);
     const r = reconcile(d.userId, d.connections, d.batch, now);
-    expect(r.requiresReview).toBe(false); expect(r.emergencyCashCents).toBe(3000000); expect(r.eligiblePortfolioCents).toBe(0);
+    expect(r.requiresReview).toBe(false);
+    expect(r.emergencyCashCents).toBe(3000000);
+    expect(r.eligiblePortfolioCents).toBe(0);
     expect(r.accounts[1].reason).toBe('Disconnected or unauthorized');
     d.connections[0] = revokeConnection(d.connections[0], d.userId, now);
     expect(reconcile(d.userId, d.connections, d.batch, now).requiresReview).toBe(true);

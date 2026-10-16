@@ -6,5 +6,5 @@ test('application responds with a fictional demo and secure headers', async ({ p
   await expect(
     page.getByRole('heading', { name: 'Your money, measured in freedom.' }),
   ).toBeVisible();
-  await expect(page.getByText(/fictional demo/i).first()).toBeVisible();
+  await expect(page.getByText('Fictional demo profile', { exact: false })).toBeVisible();
 });

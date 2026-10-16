@@ -19,6 +19,7 @@ type Action = {
   title: string;
   status: 'selected' | 'completed';
   profileId: string;
+  profileSource: FinancialProfile['source'];
 };
 const money = (cents: number) =>
   new Intl.NumberFormat('en-US', {
@@ -49,6 +50,8 @@ export function WealthApp() {
   const [growth, setGrowth] = useState(0);
   const storedAction = useSyncExternalStore(subscribeToActions, readAction, () => null);
   const action = parseAction(storedAction);
+  const actionMatchesProfile =
+    action?.profileId === profile.id && action?.profileSource === profile.source;
   const setAction = (next: Action | null) => {
     try {
       if (next) sessionStorage.setItem('wealth-action', JSON.stringify(next));
@@ -92,6 +95,7 @@ export function WealthApp() {
       title: scenarioTitles[id],
       status: 'selected',
       profileId: profile.id,
+      profileSource: profile.source,
     };
     setAction(next);
     setNotice('Action selected for this browser session. No money has moved.');
@@ -570,7 +574,7 @@ export function WealthApp() {
                 {dashboard.scenarios.map((s) => (
                   <section
                     key={s.id}
-                    className={`card scenario ${action?.scenario === s.id ? 'chosen' : ''}`}
+                    className={`card scenario ${actionMatchesProfile && action?.scenario === s.id ? 'chosen' : ''}`}
                   >
                     <span className="tag">
                       {s.id === 'split'
@@ -598,10 +602,12 @@ export function WealthApp() {
                       emergencies.
                     </p>
                     <button
-                      className={`button ${action?.scenario === s.id ? 'primary' : 'secondary'}`}
+                      className={`button ${actionMatchesProfile && action?.scenario === s.id ? 'primary' : 'secondary'}`}
                       onClick={() => selectAction(s.id)}
                     >
-                      {action?.scenario === s.id ? 'Selected' : 'Choose this plan'}
+                      {actionMatchesProfile && action?.scenario === s.id
+                        ? 'Selected'
+                        : 'Choose this plan'}
                     </button>
                   </section>
                 ))}
@@ -612,8 +618,11 @@ export function WealthApp() {
                   <>
                     <p>
                       <strong>{action.title}</strong> ·{' '}
-                      {action.profileId !== profile.id && (
-                        <span>Saved for a different persona — review before using. </span>
+                      {!actionMatchesProfile && (
+                        <span>
+                          Saved for other hypothetical inputs that were not retained — review before
+                          using.{' '}
+                        </span>
                       )}{' '}
                       <span data-testid="action-status">
                         {action.status === 'completed'
@@ -893,7 +902,8 @@ function parseAction(raw: string | null): Action | null {
       typeof v.title === 'string' &&
       v.title === scenarioTitles[v.scenario] &&
       (v.status === 'selected' || v.status === 'completed') &&
-      typeof v.profileId === 'string'
+      typeof v.profileId === 'string' &&
+      (v.profileSource === 'fictional' || v.profileSource === 'manual')
       ? v
       : null;
   } catch {

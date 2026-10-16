@@ -38,20 +38,18 @@ it('runs sandbox-only Link, exchange and revocation lifecycle with no payment pr
 it('bounds transaction pages and preserves final cursor/partial coverage', async () => {
   const d = createDemoImport();
   let page = 0;
-  const transport = vi
-    .fn<typeof fetch>()
-    .mockImplementation(
-      async () =>
-        new Response(
-          JSON.stringify({
-            added: [],
-            modified: [],
-            removed: [],
-            next_cursor: String(++page),
-            has_more: true,
-          }),
-        ),
-    );
+  const transport = vi.fn<typeof fetch>().mockImplementation(
+    async () =>
+      new Response(
+        JSON.stringify({
+          added: [],
+          modified: [],
+          removed: [],
+          next_cursor: String(++page),
+          has_more: true,
+        }),
+      ),
+  );
   const lifecycle = createPlaidSandboxLifecycle(
     { userId: d.userId, connection: d.connections[0], clientId: 'fixture', secret: 'fixture' },
     transport,

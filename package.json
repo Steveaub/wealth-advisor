@@ -12,8 +12,10 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "check": "npm run lint && npm run typecheck && npm test && npm run build",
-    "format": "prettier --write src tests *.ts *.mjs",
-    "format:check": "prettier --check src tests *.ts *.mjs"
+    "format": "prettier --write src tests scripts *.ts *.mjs",
+    "format:check": "prettier --check src tests scripts *.ts *.mjs",
+    "verify:plaid": "tsx scripts/verify-plaid.ts",
+    "verify:snaptrade": "tsx scripts/verify-snaptrade.ts"
   },
   "dependencies": {
     "next": "^16.0.0",
@@ -30,6 +32,7 @@
     "eslint": "^9.0.0",
     "eslint-config-next": "^16.0.0",
     "prettier": "^3.9.10",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.0",
     "vitest": "^4.0.0"
   },
