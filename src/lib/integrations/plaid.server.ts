@@ -1,12 +1,10 @@
 import { assertConsent, cents, type Connection, type ImportBatch } from './contracts';
-interface PlaidAccount {
-  account_id: string;
-  name: string;
-  balances: { current: number | null; iso_currency_code?: string | null };
-  type: string;
-}
-function serverOnly() {
-  if (typeof window !== 'undefined') throw new Error('Provider transport is server-only');
+interface PlaidAccount { account_id: string; name: string; balances: { current: number | null; iso_currency_code?: string | null }; type: string }
+function serverOnly() { if (typeof window !== 'undefined') throw new Error('Provider transport is server-only'); }
+async function sandboxPost(path: '/accounts/get' | '/transactions/sync', payload: Record<string, unknown>, transport: typeof fetch) {
+  try {
+    return await transport(`https://sandbox.plaid.com${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), cache: 'no-store', signal: AbortSignal.timeout(15000) });
+  } catch { throw new Error('Plaid sandbox transport unavailable'); }
 }
 /** Server only. Caller must resolve accessToken from a server-owned user-scoped vault. No route exposes this method. */
 export async function readPlaidSandboxAccounts(
@@ -22,17 +20,8 @@ export async function readPlaidSandboxAccounts(
   serverOnly();
   assertConsent(input.connection, input.userId, 'accounts:read');
   if (input.connection.provider !== 'plaid') throw new Error('Incorrect provider');
-  if (!input.accessToken || !input.clientId || !input.secret)
-    throw new Error('Plaid sandbox credentials required');
-  const response = await transport('https://sandbox.plaid.com/accounts/get', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      client_id: input.clientId,
-      secret: input.secret,
-      access_token: input.accessToken,
-    }),
-  });
+  if (!input.accessToken || !input.clientId || !input.secret) throw new Error('Plaid sandbox credentials required');
+  const response = await sandboxPost('/accounts/get', { client_id: input.clientId, secret: input.secret, access_token: input.accessToken }, transport);
   if (!response.ok) throw new Error(`Plaid sandbox unavailable (${response.status})`);
   const body = (await response.json()) as { accounts?: PlaidAccount[] };
   if (!Array.isArray(body.accounts)) throw new Error('Invalid Plaid response');
@@ -87,24 +76,8 @@ export async function readPlaidSandboxTransactions(
 ) {
   serverOnly();
   assertConsent(input.connection, input.userId, 'transactions:read');
-  if (
-    input.connection.provider !== 'plaid' ||
-    !input.accessToken ||
-    !input.clientId ||
-    !input.secret
-  )
-    throw new Error('Plaid sandbox credentials required');
-  const response = await transport('https://sandbox.plaid.com/transactions/sync', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      client_id: input.clientId,
-      secret: input.secret,
-      access_token: input.accessToken,
-      ...(input.cursor ? { cursor: input.cursor } : {}),
-      count: 100,
-    }),
-  });
+  if (input.connection.provider !== 'plaid' || !input.accessToken || !input.clientId || !input.secret) throw new Error('Plaid sandbox credentials required');
+  const response = await sandboxPost('/transactions/sync', { client_id: input.clientId, secret: input.secret, access_token: input.accessToken, ...(input.cursor ? { cursor: input.cursor } : {}), count: 100 }, transport);
   if (!response.ok) throw new Error(`Plaid sandbox unavailable (${response.status})`);
   const body = (await response.json()) as {
     added?: PlaidTransaction[];

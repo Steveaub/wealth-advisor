@@ -168,3 +168,21 @@ describe('Plaid cursor synchronization', () => {
     expect(JSON.parse(transport.mock.calls[0][1]!.body as string).cursor).toBe('previous');
   });
 });
+
+describe('transport and resolved-exclusion hardening', () => {
+  it('sets request timeout and no-store and sanitizes underlying network failure', async () => {
+    const d = createDemoImport(); const input = { userId: d.userId, connection: d.connections[0], accessToken: 'fixture', clientId: 'fixture', secret: 'fixture' };
+    const failing = vi.fn<typeof fetch>().mockRejectedValue(new Error('sensitive-provider-details'));
+    await expect(readPlaidSandboxAccounts(input, failing)).rejects.toThrow('Plaid sandbox transport unavailable');
+    expect(failing.mock.calls[0][1]!.cache).toBe('no-store'); expect(failing.mock.calls[0][1]!.signal).toBeInstanceOf(AbortSignal);
+    await expect(readPlaidSandboxTransactions(input, failing)).rejects.toThrow('Plaid sandbox transport unavailable');
+  });
+  it('permits a reviewed subset after disconnecting another source while preserving exclusion reasons', () => {
+    const d = createDemoImport(now); d.connections[1] = revokeConnection(d.connections[1], d.userId, now);
+    const r = reconcile(d.userId, d.connections, d.batch, now);
+    expect(r.requiresReview).toBe(false); expect(r.emergencyCashCents).toBe(3000000); expect(r.eligiblePortfolioCents).toBe(0);
+    expect(r.accounts[1].reason).toBe('Disconnected or unauthorized');
+    d.connections[0] = revokeConnection(d.connections[0], d.userId, now);
+    expect(reconcile(d.userId, d.connections, d.batch, now).requiresReview).toBe(true);
+  });
+});

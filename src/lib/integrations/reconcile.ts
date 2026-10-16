@@ -94,19 +94,11 @@ export function reconcile(
     }
     // Preserve identity bridges even when this row duplicates an earlier source.
     if (reason === 'Duplicate account') seen.add(identity);
-    result.accounts.push({
-      account,
-      included: !reason,
-      reason: reason || 'Reviewed USD account balance',
-    });
-    if (reason) result.requiresReview = true;
+    result.accounts.push({ account, included: !reason, reason: reason || 'Reviewed USD account balance' });
+    // Duplicates and disconnected rows have a resolved exclusion, not an unresolved classification.
+    if (reason && reason !== 'Duplicate account' && reason !== 'Disconnected or unauthorized') result.requiresReview = true;
   }
-  if (!result.accounts.length) {
-    result.requiresReview = true;
-    result.warnings.push('No authorized accounts available');
-  }
-  result.warnings.push(
-    'Holdings are included in account balances and are not added separately. Unknown cross-provider overlap requires user review.',
-  );
+  if (!result.accounts.some(row => row.included)) { result.requiresReview = true; result.warnings.push('No reviewed authorized accounts available; retain manual inputs.'); }
+  result.warnings.push('Holdings are included in account balances and are not added separately. Unknown cross-provider overlap requires user review.');
   return result;
 }
