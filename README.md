@@ -4,6 +4,8 @@ A responsive financial-planning MVP that translates hypothetical finances into l
 
 **Current implementation:** Next.js/React/TypeScript demo with three fictional personas, editable hypothetical profiles, deterministic calculators, freedom dashboard, financial pyramid, contribution comparisons, session action tracking, bounded conversational discovery, and reviewable fictional provider imports. No real bank/brokerage connection, trade, transfer, production deployment or regulated advice capability is implied.
 
+Current review target: **`release/fictional-demo-rc`**. See the [release-candidate report](docs/RELEASE_CANDIDATE.md) for integrated validation (91 unit/API and 24 browser checks), preserved PR order, known risks and preview prerequisites. No public deployment or main merge is implied.
+
 ## Develop
 
 Use Node.js 24 (CI uses 24; package minimum 22).

@@ -1,4 +1,6 @@
-# Reviewable PR drafts
+# Historical PR drafting notes
+
+For the current integrated founder-review candidate, use [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md). The descriptions below are retained as historical preparation notes, not current PR state or release approval.
 
 GitHub API access recovered. Foundation draft PR #15 exists with green CI. These descriptions are the starting point for focused dependency-stacked draft PRs after review of Issues #1–#12. No merge is authorized by their preparation.
 

@@ -1,6 +1,6 @@
 # Fictional demo validation — W-007
 
-This slice adds repeatable end-to-end checks for the existing account-review demo. It does not enable real accounts, AI conversation, billing, notifications or money movement. The draft depends on the earlier application, calculator, onboarding and snapshot PRs.
+The integrated RC validates the existing core demo plus bounded conversation and the factual data notice. Default conversation is an explicitly labeled deterministic fallback; optional external AI remains disabled/unverified. No real accounts, billing, notifications or money movement are enabled. See [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md) for current results and dependency provenance.
 
 ## Reproduce from a clean checkout
 
@@ -25,6 +25,8 @@ npm run test:e2e
 6. In Connections, loading fixtures requires consent. Unreviewed brokerage classification blocks applying balances. After explicit review, holdings are not added to account balances a second time. Disconnecting a source removes it from the preview; deleting the import clears the fixture rows and consent.
 7. Reclassifying the fictional $30,000 emergency account as investments produces about **2.1 funded months** and **0.0 cash runway**, never both. Reset returns to **2.0/6.0**.
 8. Repeat on desktop and mobile widths. All five views must fit the viewport, retain the page heading, and expose focusable controls. This basic keyboard/layout check is not a complete accessibility audit; manually review focus order, contrast and assistive-technology behavior before release.
+
+Also verify conversation consent, accepted/corrected/deleted self-report evidence, clearing an in-flight request, and the `/privacy` demo-data notice. The RC has 24 desktop/mobile browser checks; the original #27 validation slice had 18.
 
 The unit suites remain the source of numerical edge-case coverage. Browser checks verify that users see and can operate the integrated workflow.
 
