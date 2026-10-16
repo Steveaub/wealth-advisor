@@ -4,6 +4,8 @@ The application is production-buildable locally. No external deployment has been
 
 ## Reviewed preview
 
+For a **private founder preview**, follow [FOUNDER_PREVIEW.md](FOUNDER_PREVIEW.md). Host-level authentication/access protection is required: the application has no login, and an unlisted URL is not private. Confirm protection covers every deployment alias, `/privacy`, assets and `/api/conversation`. If the existing host cannot enforce this without buying services, use a local-only evaluation until an approved option is available. Do not publish an unprotected preview.
+
 1. Review the development branch and checks before merging. A preview can use the branch directly if repository/host permissions allow it.
 2. Import this GitHub repository into a Vercel project (Next.js preset, repository root) or an equivalent Node.js 24 host. Install with `npm ci`, build with `npm run build`, start with `npm run start` on a Node host. Do not use a static-only export: the conversation route needs the Node runtime.
 3. Set `APP_ORIGIN` to the exact public HTTPS origin, without trailing slash. Redeploy after configuring a changed preview hostname; the API fails closed if origins differ.
