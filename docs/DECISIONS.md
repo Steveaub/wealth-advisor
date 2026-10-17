@@ -52,3 +52,12 @@
 - **P-09 (Proposed):** Enforce staged demo, real-account and paid-launch release gates in `docs/RELEASE_GATES.md`; require evidence and qualified professional review when applicable rather than an AI's claim of compliance.
 - **P-10 (Proposed):** Have Gemini provide read-only reviews by default using `GEMINI.md`, without overlapping Codex development or automatically refactoring.
 - **Open:** Exact scope of US state/federal privacy, investment-adviser and consumer subscription laws; provider contracts and regulatory status need qualified case-specific assessment before live operations. Confirm identity, contact channel and legal entity details before publishing consumer policies.
+
+## Founder decisions — conversational financial planning, October 16, 2026
+
+- **F-22 (Founder direction):** Define Wealth Advisor's financial planning workflow around user needs, financial judgment, practical follow-through and real-world validation rather than a borrowed institutional sequence. Keep product design independent while separately satisfying applicable laws, regulatory requirements and professional obligations where relevant.
+- **F-23 (Founder direction):** Prioritize a natural, interruptible back-and-forth conversation. Lead with the person's circumstances and ambitions; offer optional financial account connections after initial conversational context, while allowing manual entry.
+- **F-24 (Founder direction):** Offer brief useful observations throughout discovery, then deliver a comprehensive financial plan via guided conversational walkthrough with the complete plan accessible at any time.
+- **F-25 (Founder direction):** Support multiple life goals while preserving Today, Safety and Work Optional as the main financial picture. For retirement, start from desired **monthly lifestyle spending**, not a demanded lifetime lump-sum cost.
+- **F-26 (Founder direction):** Financial follow-through and eventual authorized automation are the differentiator. Make suggested actions understandable and trackable; live execution is future scope subject to separate authorization, provider, security and legal gates.
+- **P-11 (Proposed):** Use [the AI-native planning framework](WEALTH_ADVISOR_PLANNING_FRAMEWORK.md) for founder review and the next small conversational-intake implementation slice, without investing further in disposable prototype styling.
