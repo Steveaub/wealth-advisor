@@ -191,8 +191,9 @@ describe('server-only Gemini transport', () => {
     expect(config.body).not.toContain('test-only-gemini-key');
     const body = JSON.parse(config.body);
     expect(body.model).toBeUndefined();
-    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
-    expect(GEMINI_ENDPOINT).toContain('/gemini-3.8-flash:generateContent');
+    expect(body.generationConfig.thinkingConfig).toBeUndefined();
+    expect(body.generationConfig.responseJsonSchema.properties.facts.type).toBe('array');
+    expect(GEMINI_ENDPOINT).toContain('/gemini-3.5-flash-lite:generateContent');
   });
   it('extracts proposals, not confirmations, and rejects unsupported numeric claims', async () => {
     enable();
