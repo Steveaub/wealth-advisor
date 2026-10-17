@@ -55,7 +55,7 @@
 
 ## Founder decisions — conversational financial planning, October 16, 2026
 
-- **F-22 (Founder direction):** CFP Board and leading wealth-management planning practices are useful **references**, not a mandatory or prescriptive Wealth Advisor workflow. Challenge tradition and test an AI-native approach. Independently comply with applicable laws and regulatory requirements; citing CFP guidance does not establish approval or certification.
+- **F-22 (Founder direction):** Define Wealth Advisor's financial planning workflow around user needs, financial judgment, practical follow-through and real-world validation rather than a borrowed institutional sequence. Keep product design independent while separately satisfying applicable laws, regulatory requirements and professional obligations where relevant.
 - **F-23 (Founder direction):** Prioritize a natural, interruptible back-and-forth conversation. Lead with the person's circumstances and ambitions; offer optional financial account connections after initial conversational context, while allowing manual entry.
 - **F-24 (Founder direction):** Offer brief useful observations throughout discovery, then deliver a comprehensive financial plan via guided conversational walkthrough with the complete plan accessible at any time.
 - **F-25 (Founder direction):** Support multiple life goals while preserving Today, Safety and Work Optional as the main financial picture. For retirement, start from desired **monthly lifestyle spending**, not a demanded lifetime lump-sum cost.
