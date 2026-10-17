@@ -1,0 +1,242 @@
+import { randomUUID } from 'node:crypto';
+import {
+  confirmed,
+  validValue,
+  type Field,
+  type IntakeRequest,
+  type IntakeResponse,
+  type Fact,
+  type IntakeGoal,
+} from './contracts';
+export const questions: Record<Field | 'goals', string> = {
+  householdNote: 'Who shares your finances or relies on your income?',
+  dependents: 'How many people rely on your income?',
+  incomeType: 'Does your income stay fairly steady, or does it change month to month?',
+  monthlyIncomeCents: 'About how much does your household take home each month, after tax?',
+  monthlyEssentialsCents:
+    'About how much goes to necessities each month, such as housing, groceries and necessary travel?',
+  monthlyCommittedCents:
+    'What other must-pay bills, including minimum debt payments, are not in that amount?',
+  monthlyDiningEntertainmentCents: 'About how much goes to meals out and fun each month?',
+  monthlyDiscretionaryTravelCents: 'How much do you set aside for optional travel each month?',
+  monthlySavingsCents: 'How much do you usually set aside each month?',
+  emergencySavingsCents: 'How much cash is set aside just for emergencies?',
+  eligibleInvestmentsCents:
+    'How much is invested and usable for your future, separate from emergency cash?',
+  debtCents:
+    'What debts would you like us to account for, including a zero balance if there are none?',
+  debtRatePercent: 'What interest rate applies to that debt?',
+  monthlyRetirementSpendingCents:
+    'What monthly lifestyle spending would you like retirement to cover, in today’s dollars?',
+  emergencyTargetMonths: 'How many months of backup cash would feel right for your household?',
+  goals: 'What would you like your money to help you do?',
+};
+export function nextField(input: IntakeRequest): Field | 'goals' {
+  const c = confirmed(input.state);
+  const retirement =
+    /retir|work optional/i.test(input.message) ||
+    input.state.goals.some(
+      (g) => g.kind === 'retirement' && !['discarded', 'superseded'].includes(g.status),
+    );
+  if (
+    retirement &&
+    c.monthlyRetirementSpendingCents === undefined &&
+    !input.state.facts.some(
+      (f) =>
+        f.field === 'monthlyRetirementSpendingCents' &&
+        ['proposed', 'estimated'].includes(f.status),
+    )
+  )
+    return 'monthlyRetirementSpendingCents';
+  const order: Field[] = [
+    'householdNote',
+    'monthlyIncomeCents',
+    'incomeType',
+    'monthlyEssentialsCents',
+    'monthlyCommittedCents',
+    'monthlyDiningEntertainmentCents',
+    'emergencySavingsCents',
+    'eligibleInvestmentsCents',
+    'debtCents',
+    'monthlySavingsCents',
+    'emergencyTargetMonths',
+  ];
+  return (
+    order.find(
+      (f) =>
+        c[f] === undefined &&
+        !input.state.facts.some(
+          (p) => p.field === f && ['proposed', 'estimated'].includes(p.status),
+        ),
+    ) ?? 'goals'
+  );
+}
+export function numericToken(value: string): number | undefined {
+  const v = value.trim().replace(/^\$/, '').replaceAll(',', '');
+  if (!/^\d+(?:\.\d{1,2})?[kKmM]?$/.test(v)) return;
+  const scale = /k$/i.test(v) ? 1000 : /m$/i.test(v) ? 1000000 : 1;
+  const n = Number(v.replace(/[km]$/i, '')) * scale;
+  return Number.isFinite(n) && n >= 0 && n <= 100000000 ? n : undefined;
+}
+export function proposedFact(
+  input: IntakeRequest,
+  field: Field,
+  raw: string,
+  evidence: string,
+  estimated = false,
+): Fact | null {
+  if (!input.message.includes(evidence) || !evidence.trim()) return null;
+  if (
+    field.startsWith('monthly') &&
+    /annual|yearly|per year|weekly|per week|fortnight|every two weeks/i.test(evidence)
+  )
+    return null;
+  let value: number | string;
+  if (field === 'householdNote') {
+    value = evidence.slice(0, 300);
+  } else if (field === 'incomeType') {
+    if (!['salary', 'variable', 'seasonal', 'mixed'].includes(raw)) return null;
+    value = raw;
+  } else {
+    const n = numericToken(raw);
+    if (n === undefined) return null;
+    const tokens = evidence.match(/\$?\d[\d,]*(?:\.\d{1,2})?[kKmM]?\b/g) ?? [];
+    if (!tokens.some((t) => numericToken(t) === n)) return null;
+    value = field.endsWith('Cents') ? Math.round(n * 100) : n;
+  }
+  if (!validValue(field, value)) return null;
+  const estimate = estimated || /about|around|roughly|estimate|approximately/i.test(evidence);
+  return {
+    id: randomUUID(),
+    field,
+    value,
+    evidence,
+    turnId: input.turnId,
+    status: estimate ? 'estimated' : 'proposed',
+    estimated: estimate,
+    source: 'user_report',
+  };
+}
+export function proposedGoal(
+  input: IntakeRequest,
+  kind: IntakeGoal['kind'],
+  name: string,
+  evidence: string,
+  target: string | null = null,
+  estimated = false,
+): IntakeGoal | null {
+  if (!input.message.includes(evidence) || !evidence.trim()) return null;
+  if (
+    input.state.goals.some(
+      (g) =>
+        g.kind === kind &&
+        g.name.toLowerCase() === name.toLowerCase() &&
+        !['discarded', 'superseded'].includes(g.status),
+    ) &&
+    target === null
+  )
+    return null;
+  let targetCents: number | null = null;
+  if (target !== null && kind !== 'retirement') {
+    const n = numericToken(target);
+    const tokens = evidence.match(/\$?\d[\d,]*(?:\.\d{1,2})?[kKmM]?\b/g) ?? [];
+    if (n === undefined || !tokens.some((t) => numericToken(t) === n)) return null;
+    targetCents = Math.round(n * 100);
+  }
+  return {
+    id: randomUUID(),
+    kind,
+    name,
+    evidence,
+    targetCents,
+    turnId: input.turnId,
+    status: estimated ? 'estimated' : 'proposed',
+    estimated,
+    source: 'user_report',
+  };
+}
+export function localDiscovery(
+  input: IntakeRequest,
+  reason = 'Gemini is off or unavailable. No new message was sent to Google.',
+): IntakeResponse {
+  const facts: Fact[] = [];
+  const goals: IntakeGoal[] = [];
+  const patterns: Partial<Record<Field, RegExp>> = {
+    monthlyIncomeCents:
+      /(?:take home|bring home|after.tax income|net income|monthly income|income (?:is|to))[^\d$]{0,30}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    dependents: /(\d+) (?:kids|children|dependents)/i,
+    monthlyEssentialsCents:
+      /(?:necessities|essentials|essential bills)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    monthlyCommittedCents:
+      /(?:other must.pay bills|other commitments|minimum debt payments)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    monthlyDiningEntertainmentCents:
+      /(?:meals out|dining|fun spending)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    emergencySavingsCents:
+      /(?:emergency savings|emergency cash|emergency fund)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    eligibleInvestmentsCents:
+      /(?:usable investments|investments|invested)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    debtCents:
+      /(?:debt balance|debts? (?:is|are|of|to))[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    monthlySavingsCents: /(?:set aside|save monthly)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    monthlyRetirementSpendingCents:
+      /(?:retirement spending|retire on|retirement lifestyle)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)\s*(?:a |per |each )?month/i,
+  };
+  for (const [field, pattern] of Object.entries(patterns)) {
+    if (
+      field === 'monthlyIncomeCents' &&
+      (/gross|before.tax|annual|year|weekly|per week/i.test(input.message) ||
+        !/month|take home|bring home|net income/i.test(input.message))
+    )
+      continue;
+    const m = input.message.match(pattern);
+    if (m) {
+      const fact = proposedFact(input, field as Field, m[1], m[0]);
+      if (fact) facts.push(fact);
+    }
+  }
+  if (/married|partner|single parent/i.test(input.message)) {
+    const f = proposedFact(input, 'householdNote', '', input.message);
+    if (f) facts.push(f);
+  }
+  for (const [kind, pattern, name] of [
+    ['home', /\bhome purchase|buy a (?:home|house)\b/i, 'Home purchase'],
+    ['retirement', /\bretire(?:ment)?\b/i, 'Retirement'],
+    ['education', /\beducation|college\b/i, 'Education'],
+    ['travel', /\btravel|vacation\b/i, 'Travel'],
+    ['vehicle', /\bvehicle|buy a car\b/i, 'Vehicle'],
+  ] as const) {
+    const m = input.message.match(pattern);
+    if (m) {
+      const g = proposedGoal(input, kind, name, m[0]);
+      if (g) goals.push(g);
+    }
+  }
+  const next = {
+    ...input,
+    state: { facts: [...input.state.facts, ...facts], goals: [...input.state.goals, ...goals] },
+  };
+  if (
+    /home|house/i.test(input.message) &&
+    /talk about|focus on|what about|tell me|switch|instead/i.test(input.message)
+  )
+    return {
+      mode: 'local',
+      notice: reason,
+      reply:
+        'We can focus on the home goal and come back to the other questions. What timing do you have in mind for the purchase?',
+      facts,
+      goals,
+    };
+  const prefix = /emergency.*\?|what.*emergency|how.*emergency/i.test(input.message)
+    ? 'Emergency savings are cash for unexpected costs or a stretch without income. Keep them separate from investments and planned purchases. We can come back to the rest. '
+    : facts.length || goals.length
+      ? 'I’ve made notes for you to review. Nothing changes your calculations until you confirm it. '
+      : 'This local fallback has limited language understanding. You can rephrase or return to this topic when Gemini is available. ';
+  return {
+    mode: 'local',
+    notice: reason,
+    reply: prefix + questions[nextField(next)],
+    facts,
+    goals,
+  };
+}

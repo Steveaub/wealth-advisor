@@ -15,11 +15,12 @@ export default function Privacy() {
         </p>
         <h2>What stays in your browser</h2>
         <p>
-          Hypothetical financial inputs and accepted conversation notes remain in page memory. They
-          are not sent with chat requests. Changing pages or refreshing can clear them. Only a
-          selected action and your self-reported completion are stored in browser session storage;
-          Delete action or Reset demo removes that saved action. A saved action does not execute
-          anything.
+          Hypothetical financial inputs and accepted conversation notes remain in page memory. In
+          the original demo, they are not sent with chat requests. The separate Gemini intake shares
+          active notes only with its additional consent, as described below. Changing pages or
+          refreshing can clear them. Only a selected action and your self-reported completion are
+          stored in browser session storage; Delete action or Reset demo removes that saved action.
+          A saved action does not execute anything.
         </p>
         <h2>What a conversation sends</h2>
         <p>
@@ -28,13 +29,31 @@ export default function Privacy() {
           notes in a database and does not log their contents. Clear conversation cancels its
           pending display and removes its local notes.
         </p>
-        <h2>Optional AI</h2>
+        <h2>Optional AI in the original demo</h2>
         <p>
           AI follow-ups require both operator enablement and your separate opt-in. Only topic labels
           such as income, goal or spending are sent to OpenAI to select an approved question. Your
           typed message, evidence quote, profile amounts and provider data are not sent to that
           model. Without access, the interface explicitly labels its deterministic fallback.
           Third-party processing remains subject to the provider’s terms.
+        </p>
+        <h2>Gemini conversational intake</h2>
+        <p>
+          The separate /intake experience sends your fictional message, recent conversation and
+          active structured profile to this application’s server. Only after your separate Google
+          opt-in, and operator enablement with free-tier verification, are those messages and notes
+          sent to Google’s Gemini API. Google’s unpaid-service terms may permit product improvement
+          and human review; do not send real financial or personal details. Provider processing and
+          retention follow Google’s terms. Clearing this page cancels pending display and clears
+          local notes, but cannot recall data already sent to Google. This intake has no server
+          profile database or request-body logging. Confirming a note accepts a self-report; it does
+          not verify it with an institution.
+        </p>
+        <p>
+          <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
+            Read Google’s Gemini API terms
+          </a>
+          . Local fallback is explicitly labeled and never uses a paid model as a substitute.
         </p>
         <h2>No real accounts or monitoring</h2>
         <p>
