@@ -413,8 +413,11 @@ describe('safe fallback diagnostics', () => {
     expect(r.mode).toBe('local');
     expect(r.fallbackReason).toBe(reason);
     const logged = warn.mock.calls.flat().join(' ');
-    expect(logged).toBe(`[intake] local fallback: ${reason}`);
-    expect(JSON.stringify(r)).not.toMatch(/test-only-gemini-key|secret body/);
+    // Category, plus allowlisted provider tokens for HTTP errors; never bodies or keys.
+    expect(logged).toMatch(
+      new RegExp(`^\\[intake\\] local fallback: ${reason}( http=\\d{3}( [a-z]+=[A-Za-z_|]+)*)?$`),
+    );
+    expect(logged + JSON.stringify(r)).not.toMatch(/test-only-gemini-key|secret body/);
   });
   it('withholds explicit trading instructions as unsafe advice', async () => {
     enable();

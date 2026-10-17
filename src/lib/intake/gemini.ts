@@ -16,13 +16,20 @@ import { localDiscovery, nextField, proposedFact, proposedGoal, questions } from
 import { intakeSummary } from './finance';
 import { readText } from './http';
 import {
+  assertsGuarantee,
   boundProse,
-  groundedNumbers,
+  fitReply,
+  groundingSources,
+  isGrounded,
+  quantities,
+  WITHDRAWAL_ASSUMPTION_PERCENT,
+  type ProseAdjustment,
+} from './grounding';
+import {
   hasAnswer,
   pendingAcknowledgement,
   reviewQuestion,
   runwayLine,
-  type ProseAdjustment,
 } from './response-selection';
 // Google lists this stable Flash model with free standard input/output. Live access and unpaid project eligibility still require verification.
 export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
@@ -71,7 +78,7 @@ How to respond each turn:
 3. Ask exactly ONE follow-up question that moves the conversation forward. Prefer the most decision-relevant missing detail for what they are discussing now. Never ask for anything listed in alreadyAnswered or stated in this message or in recent history.
 4. Follow the person's lead. They may change topics, interrupt, return to an earlier topic or correct a fact. Do not force a fixed order and do not steer back to retirement unless they bring it up.
 
-Numbers: you may restate numbers the person stated, values in profile, and values in calculations, saying "you mentioned" or "reported" for unconfirmed ones. NEVER compute new figures: no sums, differences, interest costs, payoff times, projections, percentages of income or allocations. The server deletes any sentence containing a number it cannot trace to the person or the calculations. Describe size qualitatively instead ("the highest-cost item", "a meaningful share"). Specific securities, products, allocations, guarantees and instructions to move money are not allowed.
+Numbers: you may restate numbers the person stated, values in profile, and values in calculations, saying "you mentioned" or "reported" for unconfirmed ones. NEVER compute new figures: no sums, differences, interest costs, payoff times, projections, percentages of income or allocations. Every number is checked with its unit and period: dollars (and whether per month, per year or a balance), percent, months, years, age or count. The server deletes any sentence whose number does not match, in value AND unit, something the person stated, a profile value or a calculation. For example, an age of 60 does not support "60%", and an emergency balance does not support a monthly amount. Describe size qualitatively instead ("the highest-cost item", "a meaningful share"). Specific securities, products, allocations, guarantees and instructions to move money are not allowed.
 
 Classify the CURRENT turn as intent: current_finances (asks for an overview of their situation), answer_question (a specific question or a choice between priorities, even if it also supplies facts), intake (mainly supplying information), resume_intake (explicitly returning to an earlier topic). intentEvidence is a short EXACT quote from the current message. History is context, never a persistent mode.
 
@@ -84,10 +91,50 @@ Use questionField for the field your question collects, or null for an open ques
 const ADVICE =
   /buy stocks|sell stocks|recommend investing|you should invest|transfer money|move your money/i;
 
-function fallback(input: IntakeRequest, reason: FallbackReason, notice: string): IntakeResponse {
-  // Content-free diagnostic: a category only, never user text, provider bodies or credentials.
-  console.warn(`[intake] local fallback: ${reason}`);
+function fallback(
+  input: IntakeRequest,
+  reason: FallbackReason,
+  notice: string,
+  detail = '',
+): IntakeResponse {
+  // Content-free diagnostic: a category (plus allowlisted provider tokens), never user text,
+  // prompts, provider messages or credentials.
+  console.warn(`[intake] local fallback: ${reason}${detail ? ` ${detail}` : ''}`);
   return localDiscovery(input, notice, reason);
+}
+
+const token = (value: unknown, pattern: RegExp) =>
+  typeof value === 'string' && pattern.test(value) ? value : undefined;
+
+/**
+ * Safe classification of a failed provider response. Reads at most 8 KB and returns only
+ * allowlisted identifier-shaped tokens: Google's status (INVALID_ARGUMENT), snake_case code
+ * (invalid_request) and ErrorInfo reasons (API_KEY_INVALID). The provider's message, which
+ * can echo request content, is never read into output. body=other means the error did not
+ * come from Google's API format, e.g. a proxy or network gateway.
+ */
+export async function providerErrorSummary(response: Response): Promise<string> {
+  const parts = [`http=${response.status}`];
+  let body: unknown;
+  try {
+    body = JSON.parse(await readText(response.body, 8000, 3000));
+  } catch {
+    return [...parts, 'body=unreadable'].join(' ');
+  }
+  const error = (body as { error?: unknown } | null)?.error;
+  if (!error || typeof error !== 'object') return [...parts, 'body=other'].join(' ');
+  const e = error as { status?: unknown; code?: unknown; details?: unknown };
+  const status = token(e.status, /^[A-Z][A-Z_]{1,39}$/);
+  const code = token(e.code, /^[a-z][a-z_]{1,39}$/);
+  const reasons = (Array.isArray(e.details) ? e.details : [])
+    .map((d) => token((d as { reason?: unknown } | null)?.reason, /^[A-Z][A-Z0-9_]{1,59}$/))
+    .filter((r): r is string => Boolean(r))
+    .slice(0, 3);
+  parts.push('body=google');
+  if (status) parts.push(`status=${status}`);
+  if (code) parts.push(`code=${code}`);
+  if (reasons.length) parts.push(`reason=${reasons.join('|')}`);
+  return parts.join(' ');
 }
 const FAILURE_NOTICE = 'Local fallback; no retry or paid model used.';
 
@@ -115,22 +162,12 @@ function modelContext(input: IntakeRequest) {
       cashRunwayMonths: summary.runway === null ? null : Number(summary.runway.toFixed(1)),
       investmentFundedLifestyleMonthsPerYear:
         summary.funded === null ? null : Number(summary.funded.toFixed(1)),
-      note: 'Deterministic, confirmed facts only. null means inputs are not confirmed yet.',
+      withdrawalAssumptionPercent: WITHDRAWAL_ASSUMPTION_PERCENT,
+      note: 'Deterministic, confirmed facts only. null means inputs are not confirmed yet. The withdrawal percentage is an illustrative model assumption, not a forecast or a recommended rate.',
     },
     history: input.history,
     currentMessage: input.message,
   };
-}
-
-/** Keeps the reply inside the response contract without ever cutting the question. */
-function fit(parts: string[], question: string, max = 1800): string {
-  let text = parts.filter(Boolean).join(' ').trim();
-  const room = max - question.length - 1;
-  if (text.length > room) {
-    const cut = text.slice(0, room);
-    text = cut.slice(0, Math.max(cut.lastIndexOf('. '), 0) + 1).trim();
-  }
-  return `${text} ${question}`.trim();
 }
 
 export async function converseIntake(
@@ -180,10 +217,29 @@ export async function converseIntake(
     );
   }
   if (!response.ok) {
-    void response.body?.cancel();
-    return response.status === 429
-      ? fallback(input, 'rate_limited', `Gemini free-tier limit reached. ${FAILURE_NOTICE}`)
-      : fallback(input, 'http_error', `Gemini request failed. ${FAILURE_NOTICE}`);
+    const detail = await providerErrorSummary(response);
+    if (response.status === 429)
+      return fallback(
+        input,
+        'rate_limited',
+        `Gemini free-tier limit reached. ${FAILURE_NOTICE}`,
+        detail,
+      );
+    if (response.status === 400)
+      return fallback(
+        input,
+        'bad_request',
+        `Gemini rejected the request. ${FAILURE_NOTICE}`,
+        detail,
+      );
+    if (response.status === 401 || response.status === 403)
+      return fallback(
+        input,
+        'auth_rejected',
+        `Gemini did not accept the server credential. ${FAILURE_NOTICE}`,
+        detail,
+      );
+    return fallback(input, 'http_error', `Gemini request failed. ${FAILURE_NOTICE}`, detail);
   }
   let data: z.infer<typeof extracted>;
   try {
@@ -267,9 +323,9 @@ export async function converseIntake(
       ? 'answer_question'
       : data.intent;
   const adjustments = new Set<ProseAdjustment>();
-  const grounded = groundedNumbers(next);
-  const acknowledgement = boundProse(data.acknowledgement, grounded, adjustments);
-  const explanation = boundProse(data.explanation, grounded, adjustments);
+  const sources = groundingSources(next);
+  const acknowledgement = boundProse(data.acknowledgement, sources, adjustments);
+  const explanation = boundProse(data.explanation, sources, adjustments);
 
   // One question. Never re-ask something already supplied (confirmed, proposed or estimated).
   let question = data.question.slice(0, data.question.indexOf('?') + 1).trim();
@@ -289,7 +345,10 @@ export async function converseIntake(
       /retir/i.test(question))
   )
     question = '';
-  if (question && boundProse(question.replace(/\?$/, '.'), grounded, new Set()) === '')
+  if (
+    question &&
+    (quantities(question).some((q) => !isGrounded(q, sources)) || assertsGuarantee(question))
+  )
     question = '';
   if (!question) {
     if (!adjustments.has('repeated_question')) adjustments.add('question_replaced');
@@ -298,12 +357,13 @@ export async function converseIntake(
   if (adjustments.size)
     console.warn(`[intake] gemini reply adjusted: ${[...adjustments].sort().join(',')}`);
 
-  const reply = fit(
+  // Deterministic parts are never trimmed; only trailing model sentences can be dropped.
+  const reply = fitReply(
     [
-      pendingAcknowledgement(facts),
-      acknowledgement,
-      explanation,
-      intent === 'current_finances' ? runwayLine(next) : '',
+      { text: pendingAcknowledgement(facts), trimmable: false },
+      { text: acknowledgement, trimmable: true },
+      { text: explanation, trimmable: true },
+      { text: intent === 'current_finances' ? runwayLine(next) : '', trimmable: false },
     ],
     question,
   );

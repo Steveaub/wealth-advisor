@@ -122,6 +122,8 @@ export const fallbackReasonSchema = z.enum([
   'busy',
   'call_cap',
   'rate_limited',
+  'bad_request',
+  'auth_rejected',
   'http_error',
   'timeout',
   'network',

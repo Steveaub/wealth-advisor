@@ -208,7 +208,7 @@ Independent review of `4f6a325` found that most fallbacks and scripted-feeling r
 
 **Changes (proposal pending founder review).**
 
-- *Grounded-number rule (FINANCIAL_RULES rule 10).* Model prose may restate a number only if it appears in the person's messages, the active profile or the deterministic engine results. A sentence containing any other number (sums, interest costs, payoff times, projections) is removed. A sentence with an affirmative guarantee or an embedded question is also removed; the rest of the answer is kept. Explicit trading or money-movement instructions still withhold the whole turn (`unsafe_advice`).
+- *Typed grounding rule (FINANCIAL_RULES rule 10), `src/lib/intake/grounding.ts`.* See "Typed financial output validation" below. Explicit trading or money-movement instructions still withhold the whole turn (`unsafe_advice`).
 - *Overrides removed.*
   - The model's answer is never replaced.
   - On `current_finances` the engine's confirmed runway sentence is appended. A model question that steers that review back to retirement is replaced with a review-relevant question.
@@ -219,7 +219,7 @@ Independent review of `4f6a325` found that most fallbacks and scripted-feeling r
 - *New profile field `retirementAge`* (detail only, reviewable, never used by calculators). This is the one profile addition, made so "retire at 60" is not forgotten once history scrolls.
 - *Client history* now sends 12 turns, matching the server bound.
 - *Local fallback* recognizes retirement-spending phrasing in either order and retirement age, and only prioritizes retirement when that message is about retirement and the spending is still unanswered.
-- *Safe fallback categories.* Responses carry `fallbackReason` and the server logs one line with only a category: `no_provider_consent`, `not_configured`, `busy`, `call_cap`, `rate_limited`, `http_error`, `timeout`, `network`, `incomplete`, `invalid_json`, `schema_mismatch` or `unsafe_advice`. Sentence-level adjustments log category names only. Neither logs messages, figures, model bodies or keys.
+- *Safe fallback categories.* Responses carry `fallbackReason` and the server logs one line with only a category: `no_provider_consent`, `not_configured`, `busy`, `call_cap`, `rate_limited`, `bad_request`, `auth_rejected`, `http_error`, `timeout`, `network`, `incomplete`, `invalid_json`, `schema_mismatch` or `unsafe_advice`. Sentence-level adjustments log category names only. Neither logs messages, figures, model bodies or keys.
 
 **Unchanged:**
 
@@ -244,6 +244,43 @@ It also replays the conversation under rate limiting and covers each fallback ca
 
 **Known limits:**
 
-- The grounded-number rule can remove harmless sentences. Examples: a model writing "3 years" when the person typed "three", or "401(k)".
+- The typed grounding rule is strict. A model that rounds an engine figure ("about 5 months" for 4.9), or restates a figure in a unit we do not read, loses that sentence.
 - Intent and semantic question choice still depend on the model.
 - The local fallback remains a limited parser.
+
+### Typed financial output validation (Codex review of PR #33)
+
+Codex found three defects in the first version of the grounding rule:
+
+1. A regex sentence splitter cut "1.5" at the decimal point, turning a correct 1.5-month figure into a standalone "5 months" claim.
+2. Grounding compared bare values, so an age of 60 justified an invented 60% withdrawal rate.
+3. Any negation anywhere in a sentence excused a guarantee ("Don't worry, this is guaranteed").
+
+They were replaced with one structural model rather than per-case patterns:
+
+- **Typed quantities.** Every number (digits or spelled out, e.g. "three years", "two thousand dollars") is read as value + unit + period. Units are dollars, percent, months, years, age, count or none; periods are per month, per year or none (a balance). An amount per month or per year with no other unit is dollars. Plan labels such as 401(k) are names, not amounts. A bare spelled-out word with no unit ("one option") is not a figure.
+- **Typed sources.** A model figure must match, in value AND unit, one of three sources. A claimed period must also match the source's period.
+  - The person's own messages, read with the same reader.
+  - An active profile fact, typed by its field: `*Cents` fields are dollars, monthly if the field is monthly; `debtRatePercent` is percent; `retirementAge` is age; `dependents` is count; `emergencyTargetMonths` is months.
+  - A deterministic engine result: runway months, investment-funded lifestyle months per year, and the illustrative 4% withdrawal assumption, which is now also disclosed to the model as a labeled assumption. Engine results use confirmed facts only.
+
+  Discarded and superseded facts are not sources.
+- **Atomic numbers and sentence-local context.** Sentences come from the standard `Intl.Segmenter` (ICU). A boundary that would fall inside a number merges the sentences. Unit context is read only within the number's own sentence, so dropping a neighbouring sentence cannot retype a figure.
+- **No-alteration invariant.** Processing only keeps or drops whole, verbatim sentences. The final text is re-read, and its figures must be an exact subset of the original's and grounded. Otherwise all model prose for that part is withheld (`invariant_failed`). Reply length fitting drops only trailing model sentences; the pending-notes acknowledgement, the deterministic runway line and the question are never cut.
+- **Guarantee scope.** A guarantee word is excused only when a negator is among the three preceding words in the same clause, and that clause has exactly one negation. Clauses are split on punctuation and conjunctions. Double negatives are treated as claims.
+
+Regression tests: `src/lib/intake/grounding.test.ts`. Reintroducing each old behavior fails 4, 5 and 6 of those tests respectively.
+
+Remaining limits:
+- Concept binding is at the unit level. A 24% card rate could still ground a misattributed "24% of income".
+- A figure the person typed can be restated with a different meaning in the same unit.
+- Fractions in words ("half") and guarantee synonyms ("risk-free") are not checked.
+
+### HTTP 400 on the first live request (diagnosis, no live calls made)
+
+- **Request structure ruled out as a regression.** Comparing offline-captured request bodies (no network) of the live-verified `4f6a325` and PR #33 shows the same endpoint, header, top-level keys, `generationConfig` keys and JSON Schema keyword set (`$schema`, `type`, `properties`, `required`, `additionalProperties`, `enum`, `anyOf`, `items`, `maxItems`, `maxLength`), and a body of about 7.4 KB. PR #33 only removed `minLength` and added the `retirementAge` enum value.
+- **Documented 400 causes.** Google's docs list malformed requests and unmet prerequisites (e.g. billing) as 400 causes, and the troubleshooting page also names invalid API keys among the "client errors". In Google's classic error format an invalid key is a 400 `INVALID_ARGUMENT` with reason `API_KEY_INVALID`. An unbound proxy placeholder reaching Google as the key would fit this; that is unconfirmed.
+- **Errors are now classified.** Failed provider responses are classified by `providerErrorSummary`. It reads at most 8 KB and logs only allowlisted identifier-shaped tokens: HTTP status, Google `status`, snake_case `code`, `ErrorInfo.reason`, and `body=google|other|unreadable`, which separates a gateway or proxy 400 from Google. The provider message, prompts and credentials are never output.
+  - 400 maps to `bad_request`; 401/403 to `auth_rejected`.
+  - `verify-gemini.ts` uses the same summary for its metadata check; both live scripts print the fallback category.
+- **Next step.** One authorized run of `verify-gemini.ts` will identify the cause, e.g. `http=400 body=google status=INVALID_ARGUMENT reason=API_KEY_INVALID`. If `body=other`, the request was rejected before reaching Google.

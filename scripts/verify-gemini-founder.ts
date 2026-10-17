@@ -40,7 +40,10 @@ if (
           providerConsent: true,
         }),
       );
-      check(result.mode === 'gemini', 'Expected real Gemini, received fallback');
+      check(
+        result.mode === 'gemini',
+        `Expected real Gemini, received fallback (${result.fallbackReason ?? 'unknown'})`,
+      );
       history.push({ role: 'user', text: message }, { role: 'model', text: result.reply });
       return result;
     }
