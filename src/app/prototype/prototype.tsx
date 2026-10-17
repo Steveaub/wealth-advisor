@@ -1,10 +1,15 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
-import { projectSpending } from '@/lib/finance';
+import { calculateEmergency, projectSpending } from '@/lib/finance';
 import { money, months } from '@/components/format';
 import { initialProfile, picture, propose, questions, type AnswerKey } from './model';
 import styles from './prototype.module.css';
+import { GoalDiscovery } from './goal-discovery';
+import { FlowPyramid } from './flow-pyramid';
+import { AllocationEditor } from './allocation-editor';
+import { recommend, allocationTotal, type Goal, type Allocation } from './goals';
+import { capacity } from './model';
 
 export function ConversationPrototype() {
   const [profile, setProfile] = useState(initialProfile);
@@ -16,9 +21,18 @@ export function ConversationPrototype() {
   const [layer, setLayer] = useState('today');
   const [plan, setPlan] = useState('reserve-first');
   const [reached, setReached] = useState(false);
-  const [goal, setGoal] = useState('More breathing room');
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [discovering, setDiscovering] = useState(true);
+  const [custom, setCustom] = useState<Allocation | null>(null);
   const [inflation, setInflation] = useState(3);
-  const { dashboard: d, scenario: s, unallocated, deficit } = picture(profile, plan, reached);
+  const { dashboard: d, deficit } = picture(profile, plan, reached);
+  const allocation = custom ?? recommend(profile, plan, reached, goals);
+  const unallocated = capacity(profile) - allocationTotal(allocation);
+  const refill = calculateEmergency({
+    ...profile,
+    emergencySavingsCents: reached ? d.emergency.reserveTargetCents : profile.emergencySavingsCents,
+    monthlySavingsCents: allocation.reserve,
+  }).refillMonths;
   const q = questions[step];
   const complete = confirmed.length === questions.length;
   const futureSpending = projectSpending({
@@ -36,7 +50,9 @@ export function ConversationPrototype() {
     setError('');
     setReached(false);
     setPlan('reserve-first');
-    setGoal('More breathing room');
+    setGoals([]);
+    setDiscovering(true);
+    setCustom(null);
     setInflation(3);
   }
   return (
@@ -66,162 +82,194 @@ export function ConversationPrototype() {
             <br />
             One question at a time.
           </h1>
-          <label className={styles.goal}>
-            What matters most right now?
-            <select value={goal} onChange={(e) => setGoal(e.target.value)}>
-              <option>More breathing room</option>
-              <option>Work becoming optional</option>
-              <option>A bit of both</option>
-            </select>
-          </label>
-          <p>
-            We’ll start with an imaginary person, Alex. Each answer is a proposal until you confirm
-            it. The picture alongside uses labeled example amounts while we fill in the gaps.
-          </p>
-          <div className={styles.advisor} aria-live="polite">
-            <strong>Wealth Advisor</strong>
-            <p>
-              {q
-                ? q.label
-                : 'Here’s a starting point. You can change any answer or explore a different split.'}
-            </p>
-            <small>
-              {q
-                ? q.hint
-                : 'All eight amounts confirmed by you for this fictional example—not independently verified.'}
-            </small>
-          </div>
-          {q ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                try {
-                  setDraft(propose(profile, q.key, raw));
-                  setError('');
-                } catch {
-                  setDraft(null);
-                  setError(
-                    'Check your answer: bills and yearly lifestyle must be above zero; backup months must be above 0 and at most 120. Use a number within the supported range.',
-                  );
-                }
+          {discovering ? (
+            <GoalDiscovery
+              goals={goals}
+              onConfirm={(g) => {
+                setGoals([...goals, g]);
+                setCustom(null);
               }}
-            >
-              <label htmlFor="answer">
-                {q.key === 'emergencyTargetMonths'
-                  ? 'Months of backup'
-                  : 'Hypothetical amount in USD'}
-                <input
-                  id="answer"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  value={raw}
-                  onChange={(e) => {
-                    setRaw(e.target.value);
-                    setDraft(null);
-                    setError('');
-                  }}
-                />
-              </label>
-              <button type="submit" className={styles.primary}>
-                Review answer →
-              </button>
-            </form>
-          ) : null}
-          {error && <p role="alert">{error}</p>}
-          {draft && (
-            <div className={styles.confirm}>
-              <p>
-                Use{' '}
-                <strong>
-                  {q.key === 'emergencyTargetMonths'
-                    ? `${draft[q.key]} months`
-                    : money(draft[q.key])}
-                </strong>{' '}
-                for this answer?
-              </p>
-              {draft.monthlySavingsCents !== profile.monthlySavingsCents && (
-                <p>
-                  Monthly money set aside also changes to {money(draft.monthlySavingsCents)} so it
-                  fits the amount left after spending.
-                </p>
-              )}
-              <button
-                className={styles.primary}
-                onClick={() => {
-                  const next = [...new Set([...confirmed, q.key])];
-                  setProfile(draft);
-                  setConfirmed(next);
-                  setDraft(null);
-                  setRaw('');
-                  setReached(false);
-                  const index = questions.findIndex((item) => !next.includes(item.key));
-                  setStep(index < 0 ? questions.length : index);
-                }}
-              >
-                Confirm hypothetical answer
-              </button>
-              <button onClick={() => setDraft(null)}>Keep editing</button>
-            </div>
+              onRemove={(index) => {
+                setGoals(goals.filter((_, i) => i !== index));
+                setCustom(null);
+              }}
+              onContinue={() => setDiscovering(false)}
+            />
+          ) : (
+            <p>
+              {goals.length
+                ? `Making room for: ${goals.map((g) => g.name).join(', ')}.`
+                : 'Let’s start with a little breathing room.'}{' '}
+              <button onClick={() => setDiscovering(true)}>Explore goals</button>
+            </p>
           )}
-          <details className={styles.answers}>
-            <summary>Your answers · {confirmed.length}/8 confirmed</summary>
-            {questions.map((item, index) => (
-              <div key={item.key}>
-                <span>
-                  {item.label}
-                  <br />
-                  <strong>
-                    {item.key === 'emergencyTargetMonths'
-                      ? `${profile[item.key]} months`
-                      : money(profile[item.key])}
-                  </strong>{' '}
-                  ·{' '}
-                  {confirmed.includes(item.key)
-                    ? 'Confirmed fictional answer'
-                    : 'Example assumption'}
-                </span>
-                <button
-                  onClick={() => {
-                    setStep(index);
-                    setDraft(null);
-                    setError('');
-                    setRaw(
-                      String(
-                        item.key === 'emergencyTargetMonths'
-                          ? profile[item.key]
-                          : profile[item.key] / 100,
-                      ),
-                    );
+          {!discovering && (
+            <>
+              <p>
+                We’ll start with an imaginary person, Alex. Each answer is a proposal until you
+                confirm it. The picture alongside uses labeled example amounts while we fill in the
+                gaps.
+              </p>
+              <div className={styles.advisor} aria-live="polite">
+                <strong>Wealth Advisor</strong>
+                <p>
+                  {q
+                    ? q.label
+                    : 'Here’s a starting point. You can change any answer or explore a different split.'}
+                </p>
+                <small>
+                  {q
+                    ? q.hint
+                    : 'All eight amounts confirmed by you for this fictional example—not independently verified.'}
+                </small>
+              </div>
+              {q ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    try {
+                      setDraft(propose(profile, q.key, raw));
+                      setError('');
+                    } catch {
+                      setDraft(null);
+                      setError(
+                        'Check your answer: bills and yearly lifestyle must be above zero; backup months must be above 0 and at most 120. Use a number within the supported range.',
+                      );
+                    }
                   }}
                 >
-                  Edit
-                </button>
-              </div>
-            ))}
-          </details>
-          <section className={styles.guidance}>
-            <h2>{complete ? 'A next step, with a reason.' : 'An example to think about.'}</h2>
-            <p>
-              {deficit > 0
-                ? `Spending is ${money(deficit)} above monthly income. There is no room for contributions in this example; review bills and income before choosing a saving plan.`
-                : d.emergency.shortfallCents > 0
-                  ? `Your goal is “${goal.toLowerCase()}.” The cash buffer is ${money(d.emergency.shortfallCents)} below your chosen target. Buffer first closes that gap faster; a split keeps some investing going. You choose the trade-off.`
-                  : 'The chosen cash target is covered in this scenario. Future money set aside can go to investments; the emergency cash itself stays put.'}
-            </p>
-            <label>
-              Explore a hypothetical split
-              <select value={plan} onChange={(e) => setPlan(e.target.value)}>
-                <option value="reserve-first">Buffer first</option>
-                <option value="split">Half to each</option>
-                <option value="invest-first">Invest first</option>
-              </select>
-            </label>
-            <p>
-              Buffer refill: {months(s.refillMonths)}. Fixed contributions, no returns or new
-              emergencies assumed. Debt rates, future bills and income changes still need
-              discussion; this is not a complete financial plan.
-            </p>
-          </section>
+                  <label htmlFor="answer">
+                    {q.key === 'emergencyTargetMonths'
+                      ? 'Months of backup'
+                      : 'Hypothetical amount in USD'}
+                    <input
+                      id="answer"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      value={raw}
+                      onChange={(e) => {
+                        setRaw(e.target.value);
+                        setDraft(null);
+                        setError('');
+                      }}
+                    />
+                  </label>
+                  <button type="submit" className={styles.primary}>
+                    Review answer →
+                  </button>
+                </form>
+              ) : null}
+              {error && <p role="alert">{error}</p>}
+              {draft && (
+                <div className={styles.confirm}>
+                  <p>
+                    Use{' '}
+                    <strong>
+                      {q.key === 'emergencyTargetMonths'
+                        ? `${draft[q.key]} months`
+                        : money(draft[q.key])}
+                    </strong>{' '}
+                    for this answer?
+                  </p>
+                  {draft.monthlySavingsCents !== profile.monthlySavingsCents && (
+                    <p>
+                      Monthly money set aside also changes to {money(draft.monthlySavingsCents)} so
+                      it fits the amount left after spending.
+                    </p>
+                  )}
+                  <button
+                    className={styles.primary}
+                    onClick={() => {
+                      const next = [...new Set([...confirmed, q.key])];
+                      setProfile(draft);
+                      setConfirmed(next);
+                      setDraft(null);
+                      setRaw('');
+                      setReached(false);
+                      const index = questions.findIndex((item) => !next.includes(item.key));
+                      setStep(index < 0 ? questions.length : index);
+                    }}
+                  >
+                    Confirm hypothetical answer
+                  </button>
+                  <button onClick={() => setDraft(null)}>Keep editing</button>
+                </div>
+              )}
+              <details className={styles.answers}>
+                <summary>Your answers · {confirmed.length}/8 confirmed</summary>
+                {questions.map((item, index) => (
+                  <div key={item.key}>
+                    <span>
+                      {item.label}
+                      <br />
+                      <strong>
+                        {item.key === 'emergencyTargetMonths'
+                          ? `${profile[item.key]} months`
+                          : money(profile[item.key])}
+                      </strong>{' '}
+                      ·{' '}
+                      {confirmed.includes(item.key)
+                        ? 'Confirmed fictional answer'
+                        : 'Example assumption'}
+                    </span>
+                    <button
+                      onClick={() => {
+                        setStep(index);
+                        setDraft(null);
+                        setError('');
+                        setRaw(
+                          String(
+                            item.key === 'emergencyTargetMonths'
+                              ? profile[item.key]
+                              : profile[item.key] / 100,
+                          ),
+                        );
+                      }}
+                    >
+                      Edit
+                    </button>
+                  </div>
+                ))}
+              </details>
+              <details className={styles.guidance}>
+                <summary>Explore a monthly plan</summary>
+                <h2>{complete ? 'A next step, with a reason.' : 'An example to think about.'}</h2>
+                <p>
+                  {deficit > 0
+                    ? `Spending is ${money(deficit)} above monthly income. There is no room for contributions in this example; review bills and income before choosing a saving plan.`
+                    : d.emergency.shortfallCents > 0
+                      ? `Your backup cash is ${money(d.emergency.shortfallCents)} below the goal you chose. Buffer first fills that gap sooner. Splitting the money leaves room for your other goals and investing.`
+                      : 'The chosen cash target is covered in this scenario. Future money set aside can go to investments; the emergency cash itself stays put.'}
+                </p>
+                <label>
+                  Explore a hypothetical split
+                  <select
+                    value={plan}
+                    onChange={(e) => {
+                      setPlan(e.target.value);
+                      setCustom(null);
+                    }}
+                  >
+                    <option value="reserve-first">Buffer first</option>
+                    <option value="split">Half to each</option>
+                    <option value="invest-first">Invest first</option>
+                  </select>
+                </label>
+                <p>
+                  Time to fill your backup cash: {months(refill)}. Assumes steady monthly saving,
+                  with no growth or new emergencies. Leave room for changing income, future bills
+                  and debt costs.
+                </p>
+                <AllocationEditor
+                  profile={profile}
+                  goals={goals}
+                  allocation={allocation}
+                  onChange={setCustom}
+                  onRecommend={() => setCustom(null)}
+                />
+              </details>
+            </>
+          )}
         </section>
         <aside id="picture" className={styles.picture} aria-label="Interactive financial pyramid">
           <a className={styles.mobileJump} href="#conversation">
@@ -237,104 +285,72 @@ export function ConversationPrototype() {
               {reached ? ' · target-reached scenario' : ''}
             </p>
           </div>
-          <div className={styles.income}>
-            Monthly take-home income <strong>{money(profile.monthlyIncomeCents)}</strong>
-          </div>
-          <div className={styles.arrows} aria-label="Monthly hypothetical allocations">
-            <p>
-              ↓ Spending{' '}
-              <strong>
-                {money(profile.monthlyEssentialsCents + profile.monthlyDiningEntertainmentCents)}
-              </strong>
-            </p>
-            <p>
-              ↓ Emergency savings <strong>{money(s.reserveContributionCents)}</strong>
-            </p>
-            <p>
-              ↓ Investments <strong>{money(s.investmentContributionCents)}</strong>
-            </p>
-          </div>
-          <p className={styles.unallocated}>
-            Not assigned yet: <strong>{money(unallocated)}</strong> / month
-            {deficit > 0 && ` · Spending gap: ${money(deficit)}/month`}
+          <p className={styles.caption}>
+            Current balances; proposed monthly flows. Example amounts until confirmed.
           </p>
-          <div className={styles.layerLayout}>
-            <div className={styles.pyramid}>
-              {[
-                [
-                  'today',
-                  '01',
-                  'Today',
-                  `${money(profile.monthlyEssentialsCents + profile.monthlyDiningEntertainmentCents)} / month`,
-                ],
-                [
-                  'safety',
-                  '02',
-                  'Safety',
-                  `${d.emergency.emergencyRunwayMonths.toFixed(1)} months of backup`,
-                ],
-                [
-                  'optional',
-                  '03',
-                  'Work Optional',
-                  `${d.desired.fundedMonthsPerYear.toFixed(1)} lifestyle months / year`,
-                ],
-              ].map(([id, number, title, value]) => (
-                <button
-                  key={id}
-                  className={styles[id]}
-                  aria-pressed={layer === id}
-                  aria-controls="layer-detail"
-                  onMouseEnter={() => setLayer(id)}
-                  onFocus={() => setLayer(id)}
-                  onClick={() => setLayer(id)}
-                >
-                  <small>{number}</small>
-                  <strong>{title}</strong>
-                  <span>{value}</span>
-                </button>
-              ))}
-            </div>
-            <section id="layer-detail" className={styles.detail} aria-live="polite">
-              <h3>
-                {layer === 'today'
-                  ? 'What life costs today'
-                  : layer === 'safety'
-                    ? 'Cash for a difficult stretch'
-                    : 'More choice about working'}
-              </h3>
-              {layer === 'today' ? (
-                <p>
-                  Bills and necessities: {money(profile.monthlyEssentialsCents)}/month. Meals out
-                  and other lifestyle spending: {money(profile.monthlyDiningEntertainmentCents)}
-                  /month. Money set aside: {money(profile.monthlySavingsCents)}/month. Unassigned
-                  money is not automatically savings.
-                </p>
-              ) : layer === 'safety' ? (
-                <p>
-                  {reached ? 'Hypothetical target cash' : 'Emergency cash'}:{' '}
-                  {money(reached ? d.emergency.reserveTargetCents : profile.emergencySavingsCents)}.
-                  A reduced budget of {money(d.emergency.monthlyEmergencyBudgetCents)}/month covers
-                  all bills plus half of lifestyle spending. Your {profile.emergencyTargetMonths}
-                  -month goal is {money(d.emergency.reserveTargetCents)}. This cash is separate from
-                  investments.
-                </p>
-              ) : (
-                <p>
-                  {money(profile.eligibleInvestmentsCents)} invested could cover about{' '}
-                  {d.desired.fundedMonthsPerYear.toFixed(1)} months of your chosen{' '}
-                  {money(profile.annualDesiredSpendingCents)} yearly lifestyle each year, using a{' '}
-                  {(profile.withdrawalRate * 100).toFixed(1)}% withdrawal assumption. This is not
-                  how long your savings last and is not guaranteed.
-                </p>
-              )}
-            </section>
-          </div>
+          <FlowPyramid
+            income={profile.monthlyIncomeCents}
+            spending={profile.monthlyEssentialsCents + profile.monthlyDiningEntertainmentCents}
+            allocation={allocation}
+            runway={d.emergency.emergencyRunwayMonths}
+            funded={d.desired.fundedMonthsPerYear}
+            layer={layer}
+            onLayer={setLayer}
+          />
+          <p className={styles.unallocated}>
+            Not assigned yet: <strong>{money(unallocated)}</strong> / month. This stays available
+            for costs or choices we have not covered.
+            {deficit > 0 && ` Spending exceeds income by ${money(deficit)}/month.`}
+          </p>
+          {goals.length > 0 && (
+            <p className={styles.caption}>
+              ↳ To other goals, outside the pyramid:{' '}
+              {goals.map((g, i) => `${g.name} ${money(allocation.goals[i])}/month`).join(' · ')}.
+              Proposed, not transferred.
+            </p>
+          )}
+          <section id="layer-detail" className={styles.detail} aria-live="polite">
+            <h3>
+              {layer === 'today'
+                ? 'What life costs today'
+                : layer === 'safety'
+                  ? 'Cash for a difficult stretch'
+                  : 'More choice about working'}
+            </h3>
+            {layer === 'today' ? (
+              <p>
+                Bills and necessities: {money(profile.monthlyEssentialsCents)}/month. Meals out and
+                other lifestyle spending: {money(profile.monthlyDiningEntertainmentCents)}
+                /month. Proposed money set aside: {money(allocationTotal(allocation))}/month.
+                Unassigned money is not automatically savings.
+              </p>
+            ) : layer === 'safety' ? (
+              <p>
+                {reached ? 'Hypothetical target cash' : 'Emergency cash'}:{' '}
+                {money(reached ? d.emergency.reserveTargetCents : profile.emergencySavingsCents)}. A
+                reduced budget of {money(d.emergency.monthlyEmergencyBudgetCents)}/month covers all
+                bills plus half of lifestyle spending. Your {profile.emergencyTargetMonths}
+                -month goal is {money(d.emergency.reserveTargetCents)}. This cash is separate from
+                investments.
+              </p>
+            ) : (
+              <p>
+                {money(profile.eligibleInvestmentsCents)} invested could cover about{' '}
+                {d.desired.fundedMonthsPerYear.toFixed(1)} months of your chosen{' '}
+                {money(profile.annualDesiredSpendingCents)} yearly lifestyle each year, using a{' '}
+                {(profile.withdrawalRate * 100).toFixed(1)}% withdrawal assumption. This is not how
+                long your savings last and is not guaranteed.
+              </p>
+            )}
+          </section>
           <label className={styles.toggle}>
             <input
               type="checkbox"
               checked={reached}
-              onChange={(e) => setReached(e.target.checked)}
+              onChange={(e) => {
+                setReached(e.target.checked);
+                setCustom(null);
+              }}
             />
             What if my emergency savings reached the goal?
           </label>

@@ -346,3 +346,34 @@
     margin: 10px 0 20px;
   }
 }
+.flowDiagram {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  margin-top: 10px;
+}
+.flowLabels {
+  font-size: 19px;
+}
+.svgLayer {
+  cursor: pointer;
+  outline: none;
+}
+.svgLayer:focus-visible polygon {
+  stroke: #a33b25;
+  stroke-width: 5px;
+}
+.goalDiscovery {
+  padding: 20px 0;
+  border-top: 1px solid #c8c0b4;
+}
+.goalDiscovery button {
+  margin: 10px 8px 10px 0;
+}
+@media (min-width: 761px) {
+  .layout {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    gap: 4vw;
+  }
+}
