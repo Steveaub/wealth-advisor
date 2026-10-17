@@ -300,3 +300,109 @@ it('bounds slow streams without accepting partial JSON', async () => {
   const { readText } = await import('./http');
   await expect(readText(new ReadableStream({ start() {} }), 100, 5)).rejects.toThrow('TIMEOUT');
 });
+
+describe('founder current-finances interruption regression', () => {
+  const interruption =
+    "Before we talk about retirement, can we focus on my current financial situation? I just told you about my income, expenses, savings, investments, and credit card debt. Based on that information, what can you tell me about how we're managing our money? What concerns you, and what additional information would you need before making recommendations?";
+  const repeated =
+    'I understand you would like to review your current financial situation, savings, and debts before discussing retirement. What monthly lifestyle spending would you like retirement to cover, in today’s dollars?';
+  const history = [
+    {
+      role: 'user' as const,
+      text: 'We take home $8500 monthly, necessities $4000, other must-pay bills $500, meals out $1000, emergency savings $30000, investments $100000, debt balance $8000. Are we managing our money well?',
+    },
+    {
+      role: 'model' as const,
+      text: 'What monthly lifestyle spending would you like retirement to cover, in today’s dollars?',
+    },
+    { role: 'user' as const, text: interruption },
+    { role: 'model' as const, text: repeated },
+  ];
+  const state = {
+    facts: [
+      accept('Monthly income $8500', 'monthlyIncomeCents', '8500'),
+      accept('Necessities $4000', 'monthlyEssentialsCents', '4000'),
+      accept('Other must-pay bills $500', 'monthlyCommittedCents', '500'),
+      accept('Meals out $1000', 'monthlyDiningEntertainmentCents', '1000'),
+      accept('Emergency savings $30000', 'emergencySavingsCents', '30000'),
+      accept('Investments $100000', 'eligibleInvestmentsCents', '100000'),
+      accept('Debt balance $8000', 'debtCents', '8000'),
+    ],
+    goals: [proposedGoal(request('I want retirement'), 'retirement', 'Retirement', 'retirement')!],
+  };
+  function assessment(reply: string) {
+    expect(reply).toContain('6.0 months');
+    expect(reply).toContain('Investments are separate');
+    expect(reply).toContain('Credit card debt may be costly');
+    expect(reply).toContain('interest rates');
+    expect(reply).toContain('minimum payments');
+    expect(reply).toContain('repayment obligations');
+    expect(reply).toContain('cash needed soon');
+    expect(reply).toContain('savings commitments');
+    expect(reply).toContain('not a full recommendation');
+    expect(reply).not.toContain('What monthly lifestyle spending');
+    expect(reply.match(/\?/g)).toHaveLength(1);
+    expect(reply.length).toBeLessThanOrEqual(1800);
+  }
+  it('answers the exact interruption in local mode, without mistaking household for a house purchase', () => {
+    const r = localDiscovery({ ...request(interruption, state), history });
+    assessment(r.reply);
+    expect(r.reply).not.toContain('purchase');
+    expect(r.goals).toEqual([]);
+  });
+  it.each([
+    'What interest rate applies to that debt?',
+    'What monthly lifestyle spending would you like retirement to cover, in today’s dollars?',
+  ])('selects a useful assessment even when Gemini asks: %s', async (question) => {
+    enable();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope({ ...output, question })));
+    const r = await converseIntake({ ...request(interruption, state), history });
+    expect(r.mode).toBe('gemini');
+    assessment(r.reply);
+    expect(r.facts).toEqual([]);
+  });
+  it('keeps the deferred question for later across a follow-up and provider rate limit, then resumes on request', async () => {
+    enable();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 429 })));
+    const r = await converseIntake({ ...request('Please answer that first.', state), history });
+    expect(r.mode).toBe('local');
+    assessment(r.reply);
+    const resumed = localDiscovery({ ...request('Let’s return to retirement.', state), history });
+    expect(resumed.reply).toContain('What monthly lifestyle spending');
+    expect(state.goals).toHaveLength(1);
+  });
+  it('respects a subsequent emergency-savings question rather than trapping the user in the assessment', () => {
+    const r = localDiscovery({ ...request('What are emergency savings?', state), history });
+    expect(r.reply).toContain('cash for unexpected costs');
+    expect(r.reply).not.toContain('Let’s look at today first');
+  });
+  it('flags supported overspending but does not call a positive difference freely spendable', () => {
+    const travel = accept('Optional travel $0', 'monthlyDiscretionaryTravelCents', '0');
+    const negative = {
+      ...state,
+      facts: [
+        ...state.facts.filter((f) => f.field !== 'monthlyIncomeCents'),
+        accept('Monthly income $5000', 'monthlyIncomeCents', '5000'),
+        travel,
+      ],
+    };
+    expect(localDiscovery(request(interruption, negative)).reply).toContain(
+      'spending exceeds take-home income',
+    );
+    expect(
+      localDiscovery(request(interruption, { ...state, facts: [...state.facts, travel] })).reply,
+    ).toContain('does not show money is free to spend');
+  });
+  it('does not calculate from unconfirmed amounts or promote proposals during an assessment', () => {
+    const pending = {
+      ...state,
+      facts: state.facts.map((f) => ({ ...f, status: 'proposed' as const })),
+    };
+    const before = structuredClone(pending);
+    const r = localDiscovery({ ...request(interruption, pending), history });
+    expect(r.reply).not.toContain('6.0');
+    expect(r.reply).toContain('cannot yet judge');
+    expect(r.reply).toContain('Only notes you confirm');
+    expect(pending).toEqual(before);
+  });
+});

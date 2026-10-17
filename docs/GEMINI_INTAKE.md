@@ -91,3 +91,50 @@ Record exact fictional inputs, browser/device, response mode, expected versus ob
 Local results: **128 unit/API tests and 40 desktop/mobile Chromium browser tests passed, zero skips/failures in the final run**. Lint, TypeScript, production build, formatting, Gitleaks and production dependency audit passed; the browser bundle contained no Gemini credential/header/destination markers. The initial connectivity preflight exited 2 before secure prerequisites were present. After secure binding and the founder’s free-tier confirmation, live connectivity passed. A four-turn real-model fixture covered household/income + home/retirement goals, emergency interruption, an income correction, then monthly retirement spending and cash/investment facts. All four responses used Gemini; review actions were explicitly simulated for known fictional fixture answers. Before correction confirmation the old income remained $8,500; afterward it became $9,000. Confirmed inputs produced 6.0 cash months and about 2.8 investment-funded lifestyle months/year. No provider bodies, credentials or real personal data were logged. The browser acceptance remains mocked; this live check used the production server adapter and deterministic engines, not a claim of a hosted release. An initial browser rate-limit assertion matched Next’s hidden route announcer as well as the visible message; it was scoped to the visible message, with no assertion disabled.
 
 Focused tests cover review/supersession, estimates/missing values, source evidence, multiple goals, interruptions, monthly retirement, bounded numbers, malformed/oversized responses, timeout/HTTP errors, consent/free-tier gates, fixed destination/header/redirects, safe fallback, quota controls and the mocked conversation on desktop/mobile Chromium. Original RC/prototype tests remain enabled. Production dependency audit and secret scans run; development advisory #24 remains unchanged. Model prose is untrusted, schema-bounded and screened for numeric claims and explicit investment instructions; this is not a proof against every semantic hallucination. Numerical observations are separately deterministic. No public deployment, authentication/tenant storage, comprehensive accessibility, physical-device, Safari/Firefox or certified security/legal review is claimed.
+
+### Founder interruption regression (PR #32 follow-up)
+
+The server previously treated any occurrence of “retirement” as a request to ask
+for retirement spending. This overrode Gemini's selected question even when the
+user said “Before we talk about retirement.” The fallback also prioritized an
+existing retirement goal and matched “household” as “house”. The structured
+response contract allowed only a short acknowledgement and one question, while
+calculated observations appeared separately; acknowledgement alone did not answer
+the requested assessment.
+
+Response selection now recognizes a current-finances review before either path
+returns a reply. It gives bounded observations from **confirmed** notes using the
+existing summary/financial engines, explains incomplete cash-flow information,
+and asks one relevant follow-up about debt rates, required payments, savings
+commitments or near-term cash needs. Proposals and corrections remain unused
+until confirmation. Gemini receives explicit interruption/topic-priority guidance;
+its numeric/advice screening and extraction validation are unchanged. Retirement
+is not forced merely because the word appears. The original unanswered retirement
+question remains derivable from the unchanged profile and is offered when the
+user asks to return to retirement.
+
+Topic preference is inferred only from recent user turns (never assistant text),
+not persisted as a financial fact. This is a narrow prototype response policy,
+not general intent understanding or a comprehensive advisory plan. Recent history
+is bounded; long conversations can lose earlier topic preferences. Local fallback
+still has limited extraction. Required-payment totals do not establish individual
+credit-card terms or whether reported bills overlap; clarify before recommendations.
+
+Repeatable founder check: enter fictional income, necessities, other bills,
+meals out, emergency cash, investments and credit-card debt; confirm the notes.
+Ask how the household is managing money, then say “Before we talk about retirement,
+can we focus on my current financial situation?” Expect a preliminary assessment,
+missing debt/cash/savings details and one current-finances question, not retirement
+spending. Repeat with unconfirmed notes: no calculated runway should appear.
+Say “Let’s return to retirement” to resume the deferred monthly-spending question.
+Automated regressions include the founder's full verbatim interruption, the
+previous repeated retirement reply, wrong model question selection, provider rate
+limits, confirmation safeguards and desktop/mobile rendering. Provider responses
+are mocked for these regressions; no claim of universal live-model behavior.
+
+Validation for this follow-up: 135 unit/API tests and 42 desktop/mobile Chromium
+browser tests passed, plus lint, TypeScript, production build, formatting, diff
+checks, Gitleaks history/source scanning and a zero-finding production dependency
+audit. The existing development-only dependency advisory tracked in #24 remains.
+No new live-provider call was needed for this deterministic response-selection
+fix; live transport evidence above predates this follow-up.

@@ -8,6 +8,7 @@ import {
   type Fact,
   type IntakeGoal,
 } from './contracts';
+import { currentFinancesRequested, currentFinancesReply } from './response-selection';
 export const questions: Record<Field | 'goals', string> = {
   householdNote: 'Who shares your finances or relies on your income?',
   dependents: 'How many people rely on your income?',
@@ -40,6 +41,7 @@ export function nextField(input: IntakeRequest): Field | 'goals' {
     );
   if (
     retirement &&
+    !currentFinancesRequested(input) &&
     c.monthlyRetirementSpendingCents === undefined &&
     !input.state.facts.some(
       (f) =>
@@ -206,7 +208,7 @@ export function localDiscovery(
     ['vehicle', /\bvehicle|buy a car\b/i, 'Vehicle'],
   ] as const) {
     const m = input.message.match(pattern);
-    if (m) {
+    if (m && !(kind === 'retirement' && currentFinancesRequested(input))) {
       const g = proposedGoal(input, kind, name, m[0]);
       if (g) goals.push(g);
     }
@@ -215,8 +217,10 @@ export function localDiscovery(
     ...input,
     state: { facts: [...input.state.facts, ...facts], goals: [...input.state.goals, ...goals] },
   };
+  if (currentFinancesRequested(input))
+    return { mode: 'local', notice: reason, reply: currentFinancesReply(input), facts, goals };
   if (
-    /home|house/i.test(input.message) &&
+    /\b(?:home|house)\b/i.test(input.message) &&
     /talk about|focus on|what about|tell me|switch|instead/i.test(input.message)
   )
     return {

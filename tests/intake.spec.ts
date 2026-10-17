@@ -134,3 +134,40 @@ test('HTTP rate limits preserve the profile and allow retry', async ({ page }) =
   await page.getByLabel('Your fictional message').fill('Try again');
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
 });
+
+test('founder current-finances interruption answers before returning to retirement', async ({
+  page,
+}) => {
+  await page.route('**/api/intake', async (route) => {
+    const input = requestSchema.parse(route.request().postDataJSON());
+    await route.fulfill({ json: localDiscovery(input) });
+  });
+  await page.goto('/intake');
+  await consent(page);
+  await send(
+    page,
+    'I take home $8500 monthly. Essentials $4000, other must-pay bills $500, meals out $1000, emergency savings $30000, investments $100000 and debt balance $8000. I want to retire.',
+  );
+  await expect(page.getByRole('log')).toContainText('What monthly lifestyle spending');
+  for (const label of [
+    'Monthly take-home income',
+    'Monthly necessities',
+    'Other monthly must-pay bills',
+    'Monthly meals out and fun',
+    'Emergency cash',
+    'Usable investments',
+    'Debt balance',
+  ])
+    await page.getByRole('button', { name: `Confirm ${label}`, exact: true }).click();
+  await send(
+    page,
+    "Before we talk about retirement, can we focus on my current financial situation? I just told you about my income, expenses, savings, investments, and credit card debt. Based on that information, what can you tell me about how we're managing our money? What concerns you, and what additional information would you need before making recommendations?",
+  );
+  const log = page.getByRole('log');
+  await expect(log).toContainText('6.0 months');
+  await expect(log).toContainText('repayment obligations');
+  await expect(log).toContainText('What interest rates apply to your credit cards?');
+  await expect(log.locator('p').last()).not.toContainText('What monthly lifestyle spending');
+  await send(page, 'Let’s return to retirement.');
+  await expect(log.locator('p').last()).toContainText('What monthly lifestyle spending');
+});
