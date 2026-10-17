@@ -1,4 +1,4 @@
-# Wealth Advisor Planning Framework — Professional Foundations, AI-Native Execution
+# Wealth Advisor Planning Framework — Conversation, Judgment, Follow-Through
 
 **Status:** Proposed product/workflow specification for founder review; not implemented or validated with users.  
 **Date:** 2026-10-16  
@@ -6,25 +6,25 @@
 
 ## 1. Product philosophy and decision boundary
 
-**Founder direction:** Established financial planning practice is a **source of ideas and quality checks—not a constitution, certification claim, or prescribed user journey**. Use CFP Board material and leading wealth-management practices to understand what a sound assessment considers. Wealth Advisor owns the actual workflow and must challenge conventions through customer evidence.
+**Founder direction:** Wealth Advisor owns its financial planning experience. Design around what people need to understand, decide and act—not someone else's prescribed steps. Keep the workflow adaptive, test its usefulness with customers, and refine it based on evidence.
 
 **Founder direction:** Conversation is primary; the financial picture and complete plan support the conversation. The user can interrupt, ask questions, correct facts, change goals or explore a scenario at any time. Useful observations can appear during discovery; the comprehensive plan is presented in a guided walkthrough and remains accessible afterward. The long-term differentiation is helping users follow through, ultimately with safe, authorized automation.
 
 **Product hypothesis to test:** A continuous, conversational and progressively automated workflow can increase user comprehension, appropriate action completion and sustained progress relative to conventional planning experiences. This is **not yet demonstrated** by our product or established by citing research about automatic enrollment in other contexts.
 
-### What we borrow, adapt and reject
+### Product principles
 
-| Established practice / reference | Proposed Wealth Advisor treatment |
+| Principle | Wealth Advisor behavior |
 | --- | --- |
-| Explore qualitative and quantitative client circumstances | Retain; learn organically and capture only information relevant to the user's requested scope. |
-| Establish and prioritize goals | Retain; users can mention goals immediately, but amounts, priorities and trade-offs are refined as context arrives. |
-| Assess current and alternative courses | Retain; compare realistic paths using deterministic, versioned calculations. |
-| Develop and explain recommendations | Retain; recommend a grounded path, disclose assumptions and allow alternatives. |
-| Implementation and monitoring | Make follow-through central, including tracking, check-ins and eventual authorized execution. |
-| Seven prescribed client-facing stages or long static intake forms | **Do not adopt.** Internal planning tasks may overlap, repeat or be resumed. |
-| Automatically equate an early observation with personalized investment advice | **Do not adopt.** Use narrow calculation/readiness checks and legal boundaries. |
+| Understand the person | Learn about circumstances, values and financial realities naturally; ask only what's relevant. |
+| Make goals concrete | Capture aspirations early, then help clarify amounts, priorities, horizons and trade-offs. |
+| Ground financial analysis | Compare possible courses using transparent, deterministic and versioned calculations. |
+| Recommend with judgment | Explain a preferred path, its assumptions and meaningful alternatives without pretending certainty. |
+| Make follow-through central | Turn selected actions into trackable steps, check progress and eventually support safe, authorized execution. |
+| Keep conversations flexible | No rigid sequence of screens or intake questions; the user can interrupt, revisit and correct information. |
+| Respect recommendation boundaries | An early observation is not automatically a complete financial assessment or permission to give regulated advice. |
 
-CFP Board's seven-step process is one professional reference, **not Wealth Advisor's product architecture**. CFP Board requirements concern CFP professionals when applicable; they do not independently authorize Wealth Advisor's services. Actual US regulatory, privacy, investment-advice, payments and consumer-protection duties require separate analysis and qualified review before release.
+This is Wealth Advisor's own product workflow, not a certification claim or a determination of regulatory status. Applicable US financial, privacy, investment-advice, payments and consumer-protection requirements require separate review before release.
 
 ## 2. AI-native conversation, not a questionnaire
 
@@ -121,8 +121,12 @@ Acceptance checks:
 - What one follow-through intervention should be tested first, and against what baseline.
 - Which fields and interactions belong in the first build versus the later production UX system.
 
-## References (inputs, not governance)
+## Related project documents
 
-- [CFP Board Code of Ethics and Standards of Conduct](https://www.cfp.net/ethics/code-of-ethics-and-standards-of-conduct) — established professional process and obligations applicable to CFP professionals.
-- [CFP Board Guide to the Financial Planning Process](https://www.cfp.net/-/media/files/cfp-board/standards-and-ethics/compliance-resources/guide-to-financial-planning-process.pdf) — expressly illustrative; acknowledges multiple possible ways to exercise professional judgment.
-- Repository context: `docs/MASTER_PRD.md`, `docs/MVP_SPEC.md`, `docs/FINANCIAL_RULES.md`, `docs/CONVERSATION.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/RELEASE_GATES.md`.
+- `docs/MASTER_PRD.md`
+- `docs/MVP_SPEC.md`
+- `docs/FINANCIAL_RULES.md`
+- `docs/CONVERSATION.md`
+- `docs/ARCHITECTURE.md`
+- `docs/DECISIONS.md`
+- `docs/RELEASE_GATES.md`
