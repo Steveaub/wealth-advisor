@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { fieldSchema, type IntakeRequest, type IntakeResponse } from './contracts';
 import { localDiscovery, proposedFact, proposedGoal, questions } from './discovery';
 import { readText } from './http';
-// Fixed candidate: live use stays disabled until current pricing/model access and project tier are verified.
-export const GEMINI_MODEL = 'gemini-2.5-flash';
+// Google lists this stable Flash model with free standard input/output. Live access and unpaid project eligibility still require verification.
+export const GEMINI_MODEL = 'gemini-3.8-flash';
 export const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const extracted = z
   .object({
@@ -80,7 +80,7 @@ export async function converseIntake(
           temperature: 0.2,
           maxOutputTokens: 2048,
           responseMimeType: 'application/json',
-          thinkingConfig: { thinkingBudget: 0 },
+          thinkingConfig: { thinkingLevel: 'low' },
         },
       }),
     });
