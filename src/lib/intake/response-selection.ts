@@ -1,33 +1,15 @@
-import { confirmed, type IntakeRequest } from './contracts';
+import { formatFact, labels, type Fact, type Field, type IntakeRequest } from './contracts';
 import { intakeSummary } from './finance';
 
 // Topic preferences affect conversation only, never the confirmed financial profile.
 export function currentFinancesRequested(input: IntakeRequest): boolean {
-  const messages = [
-    ...input.history.filter((t) => t.role === 'user').map((t) => t.text),
+  // Local fallback recognizes only this turn. Gemini supplies a structured per-turn intent.
+  return /current financial (?:situation|picture)|managing (?:our|my) money|how (?:are we|am I) doing financially|before (?:we |you )?(?:talk about|discuss).*retirement/i.test(
     input.message,
-  ];
-  let current = false;
-  for (const text of messages) {
-    if (
-      /\b(?:resume|return to|back to|focus on|talk about|discuss)\s+(?:my |our |the )?(?:retirement|home|house|education|travel|vehicle|emergency)|(?:what|how).*emergency.*\?|retirement (?:spending|lifestyle).*month/i.test(
-        text,
-      )
-    )
-      current = false;
-    if (
-      /current financial (?:situation|picture)|managing (?:our|my) money|how (?:are we|am I) doing financially/i.test(
-        text,
-      ) ||
-      /before (?:we |you )?(?:talk about|discuss).*retirement/i.test(text)
-    )
-      current = true;
-  }
-  return current;
+  );
 }
 
 export function currentFinancesReply(input: IntakeRequest): string {
-  const c = confirmed(input.state);
   const summary = intakeSummary(input.state);
   const parts = [
     'Let’s look at today first; retirement can wait. This is a preliminary look, not a full recommendation. Only notes you confirm are used in calculations; confirmed estimates are still estimates.',
@@ -50,16 +32,39 @@ export function currentFinancesReply(input: IntakeRequest): string {
     parts.push(
       'I cannot yet judge whether spending fits your income: I need confirmed take-home income and a complete spending breakdown, without counting bills twice.',
     );
+  const missing = [
+    ...(!hasAnswer(input, 'debtRatePercent') ? ['credit card interest rates'] : []),
+    'minimum payments and repayment obligations',
+    'cash needed soon',
+    ...(!hasAnswer(input, 'monthlySavingsCents') ? ['existing savings commitments'] : []),
+  ];
   parts.push(
-    'Credit card debt may be costly; the balance alone does not tell us how urgent it is. Before suggesting changes, I need credit card interest rates, minimum payments and repayment obligations, cash needed soon, and existing savings commitments.',
+    `Credit card debt may be costly; the balance alone does not tell us how urgent it is. Before suggesting changes, I need to clarify ${missing.join(', ')}.`,
   );
-  const question =
-    c.debtRatePercent === undefined
-      ? 'What interest rates apply to your credit cards?'
-      : c.monthlyCommittedCents === undefined
-        ? 'What minimum debt payments and other must-pay bills are not already counted?'
-        : c.monthlySavingsCents === undefined
-          ? 'How much are you already committed to saving each month?'
-          : 'What upcoming costs will you need cash for?';
+  const question = !hasAnswer(input, 'debtRatePercent')
+    ? 'What interest rates apply to your credit cards?'
+    : !hasAnswer(input, 'monthlyCommittedCents')
+      ? 'What minimum debt payments and other must-pay bills are not already counted?'
+      : !hasAnswer(input, 'monthlySavingsCents')
+        ? 'How much are you already committed to saving each month?'
+        : 'What upcoming costs will you need cash for?';
   return [...parts, question].join(' ');
+}
+
+// Conversation may acknowledge proposals. Calculators still receive confirmed() only.
+export function hasAnswer(input: IntakeRequest, field: Field): boolean {
+  return input.state.facts.some(
+    (f) => f.field === field && ['confirmed', 'proposed', 'estimated'].includes(f.status),
+  );
+}
+export function pendingAcknowledgement(facts: Fact[]): string {
+  const pending = facts.filter((f) => ['proposed', 'estimated'].includes(f.status));
+  if (!pending.length) return '';
+  const details = pending.filter((f) =>
+    ['debtRatePercent', 'monthlyDebtPaymentCents', 'debtPaymentTreatment'].includes(f.field),
+  );
+  return `New notes awaiting your confirmation${details.length ? ': ' + details.map((f) => `${labels[f.field]}: ${formatFact(f)}`).join('; ') : ''}. They are not calculation inputs yet. `;
+}
+export function debtGoalTradeoff(): string {
+  return 'If the reported card terms make this costly debt, reducing it is a strong priority to compare with saving for the house: it can reduce interest costs. Keep essential bills, required payments and emergency cash protected. Saving everything for the down payment could prolong expensive debt; paying debt faster could delay the purchase or mean a smaller down payment. This is a preliminary trade-off, not a payoff schedule or a final allocation. What down payment would you like to have by your house-purchase date?';
 }

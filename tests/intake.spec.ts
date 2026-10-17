@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { localDiscovery } from '../src/lib/intake/discovery';
+import { founderIntake } from './fixtures/founder-intake';
 import { requestSchema } from '../src/lib/intake/contracts';
 async function send(page: Page, text: string) {
   await page.getByLabel('Your fictional message').fill(text);
@@ -168,6 +169,19 @@ test('founder current-finances interruption answers before returning to retireme
   await expect(log).toContainText('repayment obligations');
   await expect(log).toContainText('What interest rates apply to your credit cards?');
   await expect(log.locator('p').last()).not.toContainText('What monthly lifestyle spending');
+  await send(page, founderIntake.followup);
+  await expect(log.locator('p').last()).toContainText('24%');
+  await expect(log.locator('p').last()).toContainText('$350.00');
+  await expect(log.locator('p').last()).toContainText('not added to your bills again');
+  await expect(log.locator('p').last()).toContainText('down payment');
+  await expect(log.locator('p').last()).not.toContainText('Let’s look at today first');
+  await expect(log.locator('p').last()).not.toContainText('What interest rates');
+  for (const label of [
+    'Debt interest rate',
+    'Monthly debt payment (detail only)',
+    'Debt payment within other bills',
+  ])
+    await expect(page.getByRole('button', { name: `Confirm ${label}`, exact: true })).toBeVisible();
   await send(page, 'Let’s return to retirement.');
   await expect(log.locator('p').last()).toContainText('What monthly lifestyle spending');
 });

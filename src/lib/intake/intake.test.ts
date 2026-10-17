@@ -28,6 +28,10 @@ function enable() {
   vi.stubEnv('GEMINI_API_KEY', 'test-only-gemini-key');
 }
 const output = {
+  intent: 'intake',
+  intentEvidence: 'I',
+  explanation: '',
+  questionField: null,
   acknowledgement: 'We can keep both goals in view.',
   question: 'Who shares your finances?',
   facts: [],
@@ -250,6 +254,7 @@ describe('server-only Gemini transport', () => {
               ? new Response(JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS' }] }))
               : envelope({
                   ...output,
+                  intentEvidence: 'Hello',
                   acknowledgement:
                     kind === 'arithmetic' ? 'You have $123000.' : 'You should invest in stocks.',
                 });
@@ -270,11 +275,13 @@ it('does not force retirement follow-up after a home-topic interruption', async 
   const goal = proposedGoal(request('I want to retire'), 'retirement', 'Retirement', 'retire')!;
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        envelope({ ...output, question: 'What timing matters most for the home purchase?' }),
-      ),
+    vi.fn().mockResolvedValue(
+      envelope({
+        ...output,
+        intentEvidence: 'home purchase',
+        question: 'What timing matters most for the home purchase?',
+      }),
+    ),
   );
   const r = await converseIntake(
     request('Let us focus on the home purchase instead.', {
@@ -355,16 +362,19 @@ describe('founder current-finances interruption regression', () => {
     'What monthly lifestyle spending would you like retirement to cover, in today’s dollars?',
   ])('selects a useful assessment even when Gemini asks: %s', async (question) => {
     enable();
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope({ ...output, question })));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(envelope({ ...output, intent: 'current_finances', question })),
+    );
     const r = await converseIntake({ ...request(interruption, state), history });
     expect(r.mode).toBe('gemini');
     assessment(r.reply);
     expect(r.facts).toEqual([]);
   });
-  it('keeps the deferred question for later across a follow-up and provider rate limit, then resumes on request', async () => {
+  it('answers an explicit review during rate limits and retains the retirement goal for an explicit return', async () => {
     enable();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 429 })));
-    const r = await converseIntake({ ...request('Please answer that first.', state), history });
+    const r = await converseIntake({ ...request(interruption, state), history });
     expect(r.mode).toBe('local');
     assessment(r.reply);
     const resumed = localDiscovery({ ...request('Let’s return to retirement.', state), history });

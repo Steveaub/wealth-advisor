@@ -8,7 +8,13 @@ import {
   type Fact,
   type IntakeGoal,
 } from './contracts';
-import { currentFinancesRequested, currentFinancesReply } from './response-selection';
+import {
+  currentFinancesRequested,
+  currentFinancesReply,
+  pendingAcknowledgement,
+  debtGoalTradeoff,
+  hasAnswer,
+} from './response-selection';
 export const questions: Record<Field | 'goals', string> = {
   householdNote: 'Who shares your finances or relies on your income?',
   dependents: 'How many people rely on your income?',
@@ -27,6 +33,8 @@ export const questions: Record<Field | 'goals', string> = {
   debtCents:
     'What debts would you like us to account for, including a zero balance if there are none?',
   debtRatePercent: 'What interest rate applies to that debt?',
+  monthlyDebtPaymentCents: 'How much are you paying toward that debt each month?',
+  debtPaymentTreatment: 'Is that debt payment already included in your other bills?',
   monthlyRetirementSpendingCents:
     'What monthly lifestyle spending would you like retirement to cover, in today’s dollars?',
   emergencyTargetMonths: 'How many months of backup cash would feel right for your household?',
@@ -34,11 +42,7 @@ export const questions: Record<Field | 'goals', string> = {
 };
 export function nextField(input: IntakeRequest): Field | 'goals' {
   const c = confirmed(input.state);
-  const retirement =
-    /retir|work optional/i.test(input.message) ||
-    input.state.goals.some(
-      (g) => g.kind === 'retirement' && !['discarded', 'superseded'].includes(g.status),
-    );
+  const retirement = /retir|work optional/i.test(input.message);
   if (
     retirement &&
     !currentFinancesRequested(input) &&
@@ -96,6 +100,9 @@ export function proposedFact(
   let value: number | string;
   if (field === 'householdNote') {
     value = evidence.slice(0, 300);
+  } else if (field === 'debtPaymentTreatment') {
+    if (!['included', 'separate', 'unknown'].includes(raw)) return null;
+    value = raw;
   } else if (field === 'incomeType') {
     if (!['salary', 'variable', 'seasonal', 'mixed'].includes(raw)) return null;
     value = raw;
@@ -179,6 +186,9 @@ export function localDiscovery(
       /(?:usable investments|investments|invested)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
     debtCents:
       /(?:debt balance|debts? (?:is|are|of|to))[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    debtRatePercent: /(?:interest rate|APR)[^\d]{0,15}(\d+(?:\.\d{1,2})?)\s*%/i,
+    monthlyDebtPaymentCents:
+      /(?:paying|payment(?: is| of)?)[^\d$]{0,15}(\$?\d[\d,]*(?:\.\d{1,2})?)\s*(?:a |per |each )month/i,
     monthlySavingsCents: /(?:set aside|save monthly)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
     monthlyRetirementSpendingCents:
       /(?:retirement spending|retire on|retirement lifestyle)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)\s*(?:a |per |each )?month/i,
@@ -196,12 +206,17 @@ export function localDiscovery(
       if (fact) facts.push(fact);
     }
   }
+  const inclusion = input.message.match(/[^.!?]*already included in[^.!?]*/i);
+  if (inclusion && facts.some((f) => f.field === 'monthlyDebtPaymentCents')) {
+    const detail = proposedFact(input, 'debtPaymentTreatment', 'included', inclusion[0]);
+    if (detail) facts.push(detail);
+  }
   if (/married|partner|single parent/i.test(input.message)) {
     const f = proposedFact(input, 'householdNote', '', input.message);
     if (f) facts.push(f);
   }
   for (const [kind, pattern, name] of [
-    ['home', /\bhome purchase|buy a (?:home|house)\b/i, 'Home purchase'],
+    ['home', /\bhome purchase|buy a (?:bigger )?(?:home|house)\b/i, 'Home purchase'],
     ['retirement', /\bretire(?:ment)?\b/i, 'Retirement'],
     ['education', /\beducation|college\b/i, 'Education'],
     ['travel', /\btravel|vacation\b/i, 'Travel'],
@@ -218,7 +233,33 @@ export function localDiscovery(
     state: { facts: [...input.state.facts, ...facts], goals: [...input.state.goals, ...goals] },
   };
   if (currentFinancesRequested(input))
-    return { mode: 'local', notice: reason, reply: currentFinancesReply(input), facts, goals };
+    return {
+      mode: 'local',
+      notice: reason,
+      reply: currentFinancesReply(next),
+      intent: 'current_finances',
+      facts,
+      goals,
+    };
+  if (
+    facts.some((f) => f.field === 'debtRatePercent') &&
+    next.state.goals.some(
+      (g) => g.kind === 'home' && !['discarded', 'superseded'].includes(g.status),
+    )
+  )
+    return {
+      mode: 'local',
+      intent: 'answer_question',
+      notice: reason,
+      reply:
+        pendingAcknowledgement(facts) +
+        (hasAnswer(next, 'debtPaymentTreatment')
+          ? 'The payment detail is not added to your bills again. '
+          : '') +
+        debtGoalTradeoff(),
+      facts,
+      goals,
+    };
   if (
     /\b(?:home|house)\b/i.test(input.message) &&
     /talk about|focus on|what about|tell me|switch|instead/i.test(input.message)

@@ -13,6 +13,8 @@ export const fields = [
   'eligibleInvestmentsCents',
   'debtCents',
   'debtRatePercent',
+  'monthlyDebtPaymentCents',
+  'debtPaymentTreatment',
   'monthlyRetirementSpendingCents',
   'emergencyTargetMonths',
 ] as const;
@@ -31,6 +33,8 @@ export const labels: Record<Field, string> = {
   eligibleInvestmentsCents: 'Usable investments',
   debtCents: 'Debt balance',
   debtRatePercent: 'Debt interest rate',
+  monthlyDebtPaymentCents: 'Monthly debt payment (detail only)',
+  debtPaymentTreatment: 'Debt payment within other bills',
   monthlyRetirementSpendingCents: 'Retirement lifestyle per month',
   emergencyTargetMonths: 'Chosen backup months',
 };
@@ -40,6 +44,8 @@ const valueSchema = z.union([
   z.string().min(1).max(300),
 ]);
 export function validValue(field: Field, value: number | string) {
+  if (field === 'debtPaymentTreatment')
+    return typeof value === 'string' && ['included', 'separate', 'unknown'].includes(value);
   if (field === 'householdNote') return typeof value === 'string';
   if (field === 'incomeType')
     return typeof value === 'string' && ['salary', 'variable', 'seasonal', 'mixed'].includes(value);
@@ -99,9 +105,17 @@ export const requestSchema = z
   })
   .strict();
 export type IntakeRequest = z.infer<typeof requestSchema>;
+export const intentSchema = z.enum([
+  'intake',
+  'current_finances',
+  'answer_question',
+  'resume_intake',
+]);
+export type TurnIntent = z.infer<typeof intentSchema>;
 export const responseSchema = z
   .object({
     mode: z.enum(['gemini', 'local']),
+    intent: intentSchema.optional(),
     notice: z.string().max(500),
     reply: z.string().max(1800),
     facts: z.array(factSchema).max(15),
