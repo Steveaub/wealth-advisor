@@ -73,6 +73,16 @@ test('custom goals stay outside the pyramid and adjustable proposals respect cap
   await page.getByRole('button', { name: '02 Safety' }).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#layer-detail')).toContainText('$30,000');
+  await page.getByText('Your answers · 0/8 confirmed').click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await page.locator('#answer').fill('1000');
+  await page.getByRole('button', { name: 'Review answer' }).click();
+  await page.getByRole('button', { name: 'Confirm hypothetical answer' }).click();
+  await expect(page.getByTestId('proposed-total')).toHaveText('$0');
+  await expect(page.getByTestId('reserve-flow')).toHaveText('$0/mo');
+  await expect(page.getByText('Not assigned yet:')).toContainText(
+    'Spending exceeds income by $4,500',
+  );
 });
 
 test('common goals can be confirmed and removed without adding pyramid levels', async ({
@@ -88,5 +98,10 @@ test('common goals can be confirmed and removed without adding pyramid levels', 
   await expect(page.getByText('Confirmed fictional goal:')).toContainText('Travel');
   await page.getByRole('button', { name: 'Remove Travel' }).click();
   await expect(page.getByText('Confirmed fictional goal:')).toHaveCount(0);
+  await page.getByLabel('Goal answer').fill('Unfinished goal');
+  await page.getByRole('button', { name: 'Next question' }).click();
+  await page.getByRole('button', { name: 'Start over' }).click();
+  await expect(page.getByLabel('Goal answer')).toHaveValue('');
+  await expect(page.getByText('What would you like your money to help you do?')).toBeVisible();
   await expect(page.locator('svg [role=button]')).toHaveCount(3);
 });

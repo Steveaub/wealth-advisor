@@ -21,6 +21,7 @@ export function ConversationPrototype() {
   const [layer, setLayer] = useState('today');
   const [plan, setPlan] = useState('reserve-first');
   const [reached, setReached] = useState(false);
+  const [discoveryVersion, setDiscoveryVersion] = useState(0);
   const [goals, setGoals] = useState<Goal[]>([]);
   const [discovering, setDiscovering] = useState(true);
   const [custom, setCustom] = useState<Allocation | null>(null);
@@ -50,6 +51,7 @@ export function ConversationPrototype() {
     setError('');
     setReached(false);
     setPlan('reserve-first');
+    setDiscoveryVersion((v) => v + 1);
     setGoals([]);
     setDiscovering(true);
     setCustom(null);
@@ -84,6 +86,7 @@ export function ConversationPrototype() {
           </h1>
           {discovering ? (
             <GoalDiscovery
+              key={discoveryVersion}
               goals={goals}
               onConfirm={(g) => {
                 setGoals([...goals, g]);
@@ -182,6 +185,7 @@ export function ConversationPrototype() {
                     onClick={() => {
                       const next = [...new Set([...confirmed, q.key])];
                       setProfile(draft);
+                      setCustom(null);
                       setConfirmed(next);
                       setDraft(null);
                       setRaw('');
@@ -251,8 +255,8 @@ export function ConversationPrototype() {
                     }}
                   >
                     <option value="reserve-first">Buffer first</option>
-                    <option value="split">Half to each</option>
-                    <option value="invest-first">Invest first</option>
+                    <option value="split">Half to Safety, half to other goals</option>
+                    <option value="invest-first">Other goals and investing first</option>
                   </select>
                 </label>
                 <p>
