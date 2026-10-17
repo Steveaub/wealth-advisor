@@ -187,8 +187,11 @@ describe('complete founder conversation with per-turn intent', () => {
     const r = await converseIntake(
       request(fixture.followup, state, [{ role: 'user', text: fixture.interruption }]),
     );
-    expect(r.mode).toBe('local');
+    // Stale evidence downgrades the intent rather than discarding Gemini's answer.
+    expect(r.mode).toBe('gemini');
+    expect(r.intent).toBe('answer_question');
     expect(r.reply).not.toContain('Let’s look at today first');
+    expect(r.reply).not.toContain('emergency cash covers about');
   });
   it.each(['proposed', 'estimated', 'confirmed'] as const)(
     'does not repeat a previously supplied rate with %s status when the user asks a new question',

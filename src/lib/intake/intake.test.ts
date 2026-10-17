@@ -186,7 +186,9 @@ describe('server-only Gemini transport', () => {
     const r = await converseIntake(request('I want to buy a home and retire.'));
     expect(r.mode).toBe('gemini');
     expect(r.goals).toHaveLength(2);
-    expect(r.reply).toContain('monthly lifestyle spending');
+    // The model's own follow-up is kept; retirement is not forced and never a lump sum.
+    expect(r.reply).toContain('Who shares your finances?');
+    expect(r.reply).not.toMatch(/nest egg|lump sum/i);
     expect(fetch.mock.calls[0][0]).toBe(GEMINI_ENDPOINT);
     const config = fetch.mock.calls[0][1];
     expect(config.headers['x-goog-api-key']).toBe('test-only-gemini-key');
@@ -241,7 +243,22 @@ describe('server-only Gemini transport', () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     },
   );
-  it.each(['invalid', 'arithmetic', 'advice', 'incomplete', 'huge'])(
+  it('removes only the ungrounded arithmetic sentence instead of discarding the turn', async () => {
+    enable();
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          envelope({ ...output, acknowledgement: 'Thanks. You have $123000 in total.' }),
+        ),
+    );
+    const r = await converseIntake(request('Hello'));
+    expect(r.mode).toBe('gemini');
+    expect(r.reply).not.toContain('123000');
+    expect(r.reply).toContain('Thanks.');
+  });
+  it.each(['invalid', 'advice', 'incomplete', 'huge'])(
     'rejects %s provider output safely',
     async (kind) => {
       enable();
@@ -360,15 +377,24 @@ describe('founder current-finances interruption regression', () => {
   it.each([
     'What interest rate applies to that debt?',
     'What monthly lifestyle spending would you like retirement to cover, in today’s dollars?',
-  ])('selects a useful assessment even when Gemini asks: %s', async (question) => {
+  ])('keeps the review on today even when Gemini asks: %s', async (question) => {
     enable();
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(envelope({ ...output, intent: 'current_finances', question })),
+      vi
+        .fn()
+        .mockResolvedValue(
+          envelope({ ...output, intent: 'current_finances', intentEvidence: 'current', question }),
+        ),
     );
     const r = await converseIntake({ ...request(interruption, state), history });
     expect(r.mode).toBe('gemini');
-    assessment(r.reply);
+    // Gemini's answer is kept; the engine adds the confirmed runway; retirement stays deferred.
+    expect(r.reply).toContain('We can keep both goals in view.');
+    expect(r.reply).toContain('6.0 months');
+    expect(r.reply).not.toContain('What monthly lifestyle spending');
+    expect(r.reply).toContain('interest rate');
+    expect(r.reply.match(/\?/g)).toHaveLength(1);
     expect(r.facts).toEqual([]);
   });
   it('answers an explicit review during rate limits and retains the retirement goal for an explicit return', async () => {

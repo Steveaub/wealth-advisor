@@ -41,14 +41,19 @@ export function currentFinancesReply(input: IntakeRequest): string {
   parts.push(
     `Credit card debt may be costly; the balance alone does not tell us how urgent it is. Before suggesting changes, I need to clarify ${missing.join(', ')}.`,
   );
-  const question = !hasAnswer(input, 'debtRatePercent')
+  const question = reviewQuestion(input);
+  return [...parts, question].join(' ');
+}
+
+/** Review-relevant next question: debt cost, required payments, savings, upcoming cash. */
+export function reviewQuestion(input: IntakeRequest): string {
+  return !hasAnswer(input, 'debtRatePercent')
     ? 'What interest rates apply to your credit cards?'
     : !hasAnswer(input, 'monthlyCommittedCents')
       ? 'What minimum debt payments and other must-pay bills are not already counted?'
       : !hasAnswer(input, 'monthlySavingsCents')
         ? 'How much are you already committed to saving each month?'
         : 'What upcoming costs will you need cash for?';
-  return [...parts, question].join(' ');
 }
 
 // Conversation may acknowledge proposals. Calculators still receive confirmed() only.
@@ -67,4 +72,88 @@ export function pendingAcknowledgement(facts: Fact[]): string {
 }
 export function debtGoalTradeoff(): string {
   return 'If the reported card terms make this costly debt, reducing it is a strong priority to compare with saving for the house: it can reduce interest costs. Keep essential bills, required payments and emergency cash protected. Saving everything for the down payment could prolong expensive debt; paying debt faster could delay the purchase or mean a smaller down payment. This is a preliminary trade-off, not a payoff schedule or a final allocation. What down payment would you like to have by your house-purchase date?';
+}
+
+// ---------------------------------------------------------------------------
+// Model prose bounding. Instead of discarding a whole Gemini turn, remove only the
+// sentences that break a rule, so the rest of a natural answer survives.
+// ---------------------------------------------------------------------------
+
+const NUMBER = /\$?\d[\d,]*(?:\.\d+)?\s*(?:%|percent\b|[kKmM]\b)?/g;
+function numberValue(token: string): number | undefined {
+  const t = token.trim().replace(/^\$/, '').replaceAll(',', '');
+  const scale = /k$/i.test(t) ? 1000 : /m$/i.test(t) ? 1000000 : 1;
+  const n = Number(t.replace(/\s*(?:%|percent|[kKmM])$/i, '')) * scale;
+  return Number.isFinite(n) ? n : undefined;
+}
+const same = (a: number, b: number) => Math.abs(a - b) < 0.005;
+
+/**
+ * Numbers the model may restate: anything the user typed (current or earlier turns),
+ * values in the active profile, and the deterministic engine's results. Anything else
+ * (sums, interest costs, payoff times, projections) is treated as a hallucinated claim.
+ */
+export function groundedNumbers(input: IntakeRequest): number[] {
+  const text = [
+    input.message,
+    ...input.history.filter((h) => h.role === 'user').map((h) => h.text),
+  ];
+  const values: number[] = [];
+  for (const t of text)
+    for (const token of t.match(NUMBER) ?? []) {
+      const n = numberValue(token);
+      if (n !== undefined) values.push(n);
+    }
+  for (const f of input.state.facts)
+    if (!['discarded', 'superseded'].includes(f.status) && typeof f.value === 'number')
+      values.push(f.field.endsWith('Cents') ? f.value / 100 : f.value);
+  for (const g of input.state.goals) if (g.targetCents !== null) values.push(g.targetCents / 100);
+  const summary = intakeSummary(input.state);
+  for (const n of [summary.runway, summary.funded])
+    if (n !== null) values.push(n, Number(n.toFixed(1)));
+  return values;
+}
+
+const ADVICE_SENTENCE = /\bguarantee/i;
+const NEGATION = /\b(?:no|not|never|cannot|can't|isn't|aren't|without)\b/i;
+export type ProseAdjustment =
+  | 'ungrounded_number'
+  | 'embedded_question'
+  | 'guarantee_claim'
+  | 'repeated_question'
+  | 'question_replaced';
+
+/** Keeps sentences that are free of ungrounded numbers, extra questions and guarantees. */
+export function boundProse(
+  text: string,
+  grounded: number[],
+  adjustments: Set<ProseAdjustment>,
+): string {
+  const sentences = text.match(/[^.!?]+(?:[.!?]+|$)/g) ?? [];
+  return sentences
+    .filter((s) => {
+      const problem: ProseAdjustment | null = /\?/.test(s)
+        ? 'embedded_question'
+        : ADVICE_SENTENCE.test(s) && !NEGATION.test(s)
+          ? 'guarantee_claim'
+          : (s.match(NUMBER) ?? []).some((token) => {
+                const n = numberValue(token);
+                return n === undefined || !grounded.some((g) => same(g, n));
+              })
+            ? 'ungrounded_number'
+            : null;
+      if (problem) adjustments.add(problem);
+      return problem === null;
+    })
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The one deterministic figure worth repeating in a current-finances answer. */
+export function runwayLine(input: IntakeRequest): string {
+  const { runway } = intakeSummary(input.state);
+  return runway === null
+    ? ''
+    : `From the notes you confirmed, emergency cash covers about ${runway.toFixed(1)} months of necessities, other must-pay bills and half of meals out and fun.`;
 }

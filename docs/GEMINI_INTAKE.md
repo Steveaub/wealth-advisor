@@ -187,3 +187,63 @@ for credential/header/provider markers. Production audit found zero vulnerabilit
 The full audit retains five high-severity development dependency entries from the
 existing braces advisory GHSA-vfj7-8cjw-p6xm, tracked in #24. No dependency upgrades,
 suppressions or unrelated fixes were introduced.
+
+### Conversation reliability review (follow-up to PR #32)
+
+Independent review of `4f6a325` found that most fallbacks and scripted-feeling replies came from application post-processing, not the model.
+
+**Root causes established in code.** Not confirmed against live traffic: earlier fallbacks were never categorized.
+
+1. *All-or-nothing prose validation.* Any digit, `$`, `%` or `?` in the acknowledgement or explanation, any digit in the question, a question-mark count other than one, a non-exact `intentEvidence` quote, or the word "guarantee" (including "not a guarantee") discarded the entire Gemini turn and switched to local fallback. Natural answers to "24% card vs house deposit" or "retire at 60 on $7,000 a month" restate numbers, so they failed. The mocked tests passed only because their scripted explanations contained no digits. Empty `intentEvidence`, question or evidence strings also failed the whole schema.
+2. *Deterministic overrides of model replies.*
+   - A retirement-spending question was forced whenever intent was `intake` and a retirement goal existed.
+   - The entire reply was replaced by a canned overview on `current_finances`.
+   - A canned house question replaced repeated questions.
+3. *Fallback re-asking supplied facts.* The local parser missed "spend $7,000 monthly in retirement", and `nextField` forced the spending question whenever the message mentioned retirement.
+4. *Lost context.*
+   - There was no field for retirement age.
+   - The client sent 8 history turns while the server accepts 12.
+   - Exact-character evidence matching dropped facts over curly versus straight apostrophes; a dropped fact then looked missing and was re-asked.
+5. *No diagnostics.* One catch-all hid timeouts, schema errors, prose rejections, `MAX_TOKENS` and the 30-call process cap behind the same message.
+
+**Changes (proposal pending founder review).**
+
+- *Grounded-number rule (FINANCIAL_RULES rule 10).* Model prose may restate a number only if it appears in the person's messages, the active profile or the deterministic engine results. A sentence containing any other number (sums, interest costs, payoff times, projections) is removed. A sentence with an affirmative guarantee or an embedded question is also removed; the rest of the answer is kept. Explicit trading or money-movement instructions still withhold the whole turn (`unsafe_advice`).
+- *Overrides removed.*
+  - The model's answer is never replaced.
+  - On `current_finances` the engine's confirmed runway sentence is appended. A model question that steers that review back to retirement is replaced with a review-relevant question.
+  - A question for an already-supplied field (confirmed, proposed or estimated) is replaced with the next missing field's question.
+- *Richer model context.* Compact profile (labels, formatted values, status), `alreadyAnswered`, `stillMissing` and confirmed-only `calculations` replace the raw fact objects. The prompt now leads with answering the person's question, then one follow-up.
+- *Schema tolerance.* Empty evidence or question strings drop only that item; the server supplies a question when needed.
+- *Evidence matching* tolerates curly/straight quotes but stores the person's exact original text.
+- *New profile field `retirementAge`* (detail only, reviewable, never used by calculators). This is the one profile addition, made so "retire at 60" is not forgotten once history scrolls.
+- *Client history* now sends 12 turns, matching the server bound.
+- *Local fallback* recognizes retirement-spending phrasing in either order and retirement age, and only prioritizes retirement when that message is about retirement and the spending is still unanswered.
+- *Safe fallback categories.* Responses carry `fallbackReason` and the server logs one line with only a category: `no_provider_consent`, `not_configured`, `busy`, `call_cap`, `rate_limited`, `http_error`, `timeout`, `network`, `incomplete`, `invalid_json`, `schema_mismatch` or `unsafe_advice`. Sentence-level adjustments log category names only. Neither logs messages, figures, model bodies or keys.
+
+**Unchanged:**
+
+- Confirmation before calculation.
+- Exact-quote and numeric-token evidence for facts.
+- No annual-to-monthly conversion.
+- The included-payment double-count guard.
+- Transport, size, origin and credential limits.
+- No retry, no alternate or paid model.
+- The 30-call process cap, now reported as `call_cap`. Restart the server between long founder sessions.
+
+**Validation (mocked).** `conversation-regression.test.ts` runs one continuous conversation with realistic model mistakes:
+
+1. Household and two goals.
+2. A current-finances interruption that drifts to retirement and adds an invented sum.
+3. The 24% card versus house question with an invented savings figure, a repeated rate question and a double-count proposal.
+4. The $350 payment already inside bills.
+5. Returning to retirement with a repeated spending question.
+6. An investment correction.
+
+It also replays the conversation under rate limiting and covers each fallback category. These tests verify our pipeline, not live model quality. Live behavior still needs `scripts/verify-gemini-founder.ts` and a founder conversation.
+
+**Known limits:**
+
+- The grounded-number rule can remove harmless sentences. Examples: a model writing "3 years" when the person typed "three", or "401(k)".
+- Intent and semantic question choice still depend on the model.
+- The local fallback remains a limited parser.

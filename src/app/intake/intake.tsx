@@ -79,7 +79,7 @@ export function FinancialIntake() {
         body: JSON.stringify({
           message: text,
           turnId,
-          history: turns.slice(-8).map((t) => ({ role: t.role, text: t.text })),
+          history: turns.slice(-12).map((t) => ({ role: t.role, text: t.text })),
           state: {
             facts: state.facts
               .filter((f) => ['confirmed', 'proposed', 'estimated'].includes(f.status))
