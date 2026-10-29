@@ -1,4 +1,4 @@
-import { WealthApp } from '@/components/wealth-app';
+import { AdvisorShell } from '@/components/advisor/advisor-shell';
 export default function Home() {
-  return <WealthApp />;
+  return <AdvisorShell />;
 }

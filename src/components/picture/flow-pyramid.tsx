@@ -1,57 +1,61 @@
-import { money } from '@/components/format';
-import type { Allocation } from './goals';
-import styles from './prototype.module.css';
+import styles from './picture.module.css';
+
+export interface PyramidLayer {
+  id: string;
+  /** Short name shown inside the layer, e.g. "Safety". */
+  title: string;
+  /** One line under the title; callers pass engine figures or a "Needs: …" state. */
+  detail: string;
+  /** Accessible name; defaults to the title and detail. */
+  ariaLabel?: string;
+}
+
+/**
+ * The whiteboard triangle: income flows in on the left, spending leaves on the right, and three
+ * layers stack from Today (top) to the long-term layer (base). Purely presentational: every
+ * string is formatted by the caller from engine results, so missing values never render as $0.
+ */
 export function FlowPyramid({
   income,
   spending,
-  allocation,
-  runway,
-  funded,
+  toSafety,
+  toLongTerm,
+  longTermFlowLabel = 'To investments',
+  layers,
   layer,
   onLayer,
 }: {
-  income: number | null;
-  spending: number | null;
-  allocation: Allocation | null;
-  runway: number | null;
-  funded: number | null;
+  income: string;
+  spending: string;
+  toSafety: string;
+  toLongTerm: string;
+  longTermFlowLabel?: string;
+  layers: readonly [PyramidLayer, PyramidLayer, PyramidLayer];
   layer: string;
   onLayer: (id: string) => void;
 }) {
-  const layers = [
+  const geometry = [
+    { points: '320,25 260,155 380,155', y: 113, fill: '#e7d1a8', ink: '#242424', size: [24, 14] },
     {
-      id: 'today',
-      name: '01 Today',
-      points: '320,25 260,155 380,155',
-      y: 113,
-      detail: 'Bills & lifestyle',
-      fill: '#e7d1a8',
-    },
-    {
-      id: 'safety',
-      name: '02 Safety',
       points: '257,163 197,300 443,300 383,163',
       y: 218,
-      detail: runway === null ? 'Confirm cash and budget' : `${runway.toFixed(1)} months of backup`,
       fill: '#c7d2d9',
+      ink: '#242424',
+      size: [25, 18],
     },
     {
-      id: 'optional',
-      name: '03 Work Optional',
       points: '194,308 132,448 508,448 446,308',
       y: 362,
-      detail:
-        funded === null
-          ? 'Confirm lifestyle and investments'
-          : `${funded.toFixed(1)} lifestyle months / year`,
       fill: '#343f52',
+      ink: 'white',
+      size: [25, 18],
     },
   ];
   return (
     <svg
       className={styles.flowDiagram}
       viewBox="0 0 640 475"
-      aria-label="Monthly income flows from the left into Today, Safety and Work Optional; spending leaves on the right"
+      aria-label={`Monthly income flows from the left into ${layers.map((l) => l.title).join(', ')}; spending leaves on the right`}
     >
       <defs>
         <marker
@@ -77,36 +81,36 @@ export function FlowPyramid({
           Monthly income
         </text>
         <text x="8" y="66" data-testid="monthly-income">
-          {income === null ? 'Not confirmed' : money(income)}
+          {income}
         </text>
         <text x="495" y="38">
           Spending out
         </text>
         <text x="495" y="66">
-          {spending === null ? 'Not confirmed' : money(spending)}
+          {spending}
         </text>
         <text x="90" y="121">
-          Today {spending === null ? 'Not confirmed' : money(spending)}
+          {layers[0].title} {spending}
         </text>
         <text x="20" y="202">
           To Safety
         </text>
         <text x="20" y="226" data-testid="reserve-flow">
-          {allocation === null ? 'Not proposed' : `${money(allocation.reserve)}/mo`}
+          {toSafety}
         </text>
         <text x="20" y="350">
-          To investments
+          {longTermFlowLabel}
         </text>
         <text x="20" y="374" data-testid="investment-flow">
-          {allocation === null ? 'Not proposed' : `${money(allocation.investments)}/mo`}
+          {toLongTerm}
         </text>
       </g>
-      {layers.map((l) => (
+      {layers.map((l, i) => (
         <g
           key={l.id}
           role="button"
           tabIndex={0}
-          aria-label={l.name}
+          aria-label={l.ariaLabel ?? `${l.title}: ${l.detail}`}
           aria-pressed={layer === l.id}
           aria-controls="layer-detail"
           onMouseEnter={() => onLayer(l.id)}
@@ -121,20 +125,16 @@ export function FlowPyramid({
           className={styles.svgLayer}
         >
           <polygon
-            points={l.points}
-            fill={l.fill}
+            points={geometry[i].points}
+            fill={geometry[i].fill}
             stroke={layer === l.id ? '#a33b25' : '#faf7f0'}
             strokeWidth={layer === l.id ? 3 : 1}
           />
-          <g
-            pointerEvents="none"
-            fill={l.id === 'optional' ? 'white' : '#242424'}
-            textAnchor="middle"
-          >
-            <text x="320" y={l.y} fontSize={l.id === 'today' ? 24 : 25}>
-              {l.name.slice(3)}
+          <g pointerEvents="none" fill={geometry[i].ink} textAnchor="middle">
+            <text x="320" y={geometry[i].y} fontSize={geometry[i].size[0]}>
+              {l.title}
             </text>
-            <text x="320" y={l.y + 27} fontSize={l.id === 'today' ? 14 : 18}>
+            <text x="320" y={geometry[i].y + 27} fontSize={geometry[i].size[1]}>
               {l.detail}
             </text>
           </g>
