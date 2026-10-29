@@ -102,3 +102,37 @@ test('PR #39 P2: a home already funded plans only the post-purchase top-up', asy
   await expect(action(page, 'A:reserve')).toHaveCount(0);
   await expect(action(page, 'A:topup')).toContainText('$1,400');
 });
+
+test('PR #39 follow-up: a reserve shortfall with no room is flagged, never complete', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByTestId(T.fictionalConsent).check();
+  await page.getByTestId(T.loadDemoHousehold).click();
+  await show(page, 'Picture');
+  await page.getByRole('button', { name: 'Edit goal details' }).click();
+  await page.locator('input[name="saved"]').fill('60000');
+  await page.getByRole('button', { name: 'Save goal' }).click();
+  await show(page, 'Plan');
+  await page.getByTestId(T.compareOpen).click();
+  await page
+    .locator(`[data-testid="${T.scenarioCard}"][data-scenario="A"]`)
+    .getByTestId(T.scenarioChoose)
+    .click();
+  await action(page, 'A:topup').getByTestId(T.actionAccept).click();
+
+  await show(page, 'Chat');
+  await page.getByText('Enter quick numbers instead').click();
+  const field = (f: string) =>
+    page.locator(`[data-testid="${T.quickNumbersField}"][data-field="${f}"]`);
+  await field('takeHomeIncome').fill('7100');
+  await field('savingsContribution').fill('900');
+  await page.getByTestId(T.quickNumbersSave).click();
+
+  await show(page, 'Plan');
+  const flagged = page.locator('[data-plan-status="infeasible"]');
+  await expect(flagged).toBeVisible();
+  await expect(flagged).toContainText('$23,400');
+  await expect(page.locator('[data-plan-status="complete"]')).toHaveCount(0);
+  await expect(action(page, 'A:topup')).toBeVisible();
+});

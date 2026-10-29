@@ -58,7 +58,17 @@ export function planStatus(
       text: 'This plan could not be rechecked against your numbers. Your accepted steps are kept.',
     };
   }
-  if (!fresh.some((a) => a.kind === 'contribution'))
+  // A shortfall the post-purchase room can never close is infeasible, never complete.
+  const after = o.result.postPurchase;
+  if (after && after.topUpCents > 0 && after.topUpMonths === null)
+    return {
+      status: 'infeasible',
+      text: `This plan no longer fits your numbers: emergency cash still needs ${money(after.topUpCents)} after the purchase, and there is ${money(Math.max(0, after.roomCents))} of monthly room to add it. Your accepted steps are kept until you choose a plan that fits.`,
+    };
+  // Complete only when every target is funded: the home now and no reserve shortfall.
+  const funded =
+    o.result.goalImpacts.every((g) => g.reachedMonth === 0) && (after?.topUpCents ?? 0) === 0;
+  if (funded && !fresh.some((a) => a.kind === 'contribution'))
     return {
       status: 'complete',
       text: 'Every savings target in this plan is reached, based on what you reported.',

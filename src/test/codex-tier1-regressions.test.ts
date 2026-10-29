@@ -520,3 +520,36 @@ describe('PR #39 review of 869076f', () => {
     expect(out.result.spendingChangeWindows[0].throughMonth).toBe(35);
   });
 });
+
+describe('PR #39 review of 758b32f', () => {
+  it('P2: a funded home with no post-purchase room is not complete while the reserve is short', () => {
+    const st = demo();
+    st.run({ type: 'updateGoal', id: HOME, patch: { savedCents: 6_000_000 } });
+    acceptPlan(st, 'A');
+    expect(st.get().app.actions.find((a) => a.id === 'A:topup')?.decision).toBe('accepted');
+    const app = st.run({
+      type: 'recordManual',
+      entries: [
+        { field: 'takeHomeIncome', value: 710_000, period: 'monthly' },
+        { field: 'savingsContribution', value: 90_000, period: 'monthly' },
+      ],
+    }).app;
+    const d = derive(app);
+    const comparison = compareHome(d.inputs, d.engine, app.goals)!;
+    const a = comparison.rows.find((r) => r.scenario.id === 'A')!;
+    if (a.outcome.status !== 'ready') throw new Error('A not ready');
+    // The reproduction: the reserve still needs $23,400 and the top-up can never finish.
+    expect(a.outcome.result.postPurchase).toMatchObject({
+      topUpCents: 2_340_000,
+      roomCents: 0,
+      topUpMonths: null,
+    });
+    expect(
+      buildPlan(a.scenario, a.outcome.result, d.findings).some((x) => x.kind === 'contribution'),
+    ).toBe(false);
+    const status = planStatus(app, comparison, d.findings);
+    expect(status.status).toBe('infeasible');
+    expect(status.status !== 'current' && status.text).toMatch(/\$23,400/);
+    expect(view(app, 'A:topup').progress).not.toBe('target_reached_reported');
+  });
+});
