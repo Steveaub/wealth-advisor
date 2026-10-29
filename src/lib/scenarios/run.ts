@@ -83,10 +83,16 @@ export function runHomeScenario(
     }));
   const open = resolve(Infinity, Infinity);
   const preSetAside = (m: number) => setAside - Math.min(0, sumActive(m, open));
-  const pre = simulateGoals({ monthlyCents: preSetAside, buckets, horizonMonths: horizon });
-  const purchase = pre.reachedMonth[goalId];
+  const simulated = simulateGoals({ monthlyCents: preSetAside, buckets, horizonMonths: horizon });
+  const purchase = simulated.reachedMonth[goalId];
   // Month 0 means the home cash is already there; only null (not within the horizon) blocks.
   if (purchase === null || purchase === undefined) return { status: 'blocked', missing: [] };
+  // Purchase in month 0 has no pre-purchase period: no rows, no contributions. Reserve funding
+  // happens after purchase, under the post-purchase budget and target.
+  const pre =
+    purchase === 0
+      ? simulateGoals({ monthlyCents: preSetAside, buckets, horizonMonths: 0 })
+      : simulated;
   for (let m = 1; m <= purchase; m++) {
     const room = room0 - sumActive(m, open);
     if (preSetAside(m) > room) return { status: 'invalid', month: m, limitCents: room };
@@ -123,7 +129,11 @@ export function runHomeScenario(
   });
   const topUpDone = topUp.reachedMonth.reserve;
   const topUpMonths = topUpDone ? { from: purchase + 1, through: purchase + topUpDone } : null;
-  const windows = resolve(purchase, topUpMonths?.through ?? purchase);
+  // A window that ends before it starts (for example "through the top-up" when no top-up is
+  // needed and the purchase is month 0) changes nothing and is dropped.
+  const windows = resolve(purchase, topUpMonths?.through ?? purchase).filter(
+    (w) => w.throughMonth >= w.fromMonth,
+  );
 
   const baseline = simulateGoals({
     monthlyCents: () => inputs.setAsideCents ?? 0,

@@ -56,7 +56,10 @@ export function buildPlan(
   const make = (a: Omit<Action, 'decision' | 'history' | 'optional'> & { optional?: boolean }) =>
     actions.push(actionSchema.parse({ optional: false, decision: 'proposed', history: [], ...a }));
 
-  const cuts = result.spendingChangeWindows.filter((w) => w.deltaCents < 0);
+  // An empty window (ends before it starts) schedules nothing and is never an action.
+  const cuts = result.spendingChangeWindows.filter(
+    (w) => w.deltaCents < 0 && w.throughMonth >= w.fromMonth,
+  );
   for (const w of cuts)
     make({
       id: `${p}:cut:${w.field}`,

@@ -403,3 +403,120 @@ describe('Finding 8 — credentials never reach Gemini', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+describe('PR #39 review of 869076f', () => {
+  it('P1: a fully completed plan C rechecks safely and shows as complete', () => {
+    const st = demo();
+    acceptPlan(st);
+    const report = (id: string, amountCents: number, operationId: string): AppAction => ({
+      type: 'reportContribution',
+      id,
+      amountCents,
+      operationId,
+    });
+    const app = st.run(
+      report('C:reserve', 1_800_000, 'opreserve'),
+      report(`C:goal:${HOME}`, 4_500_000, 'ophome'),
+      report('C:topup', 540_000, 'optopup'),
+    ).app;
+    expect(reserveOf(app)).toBe(3_540_000);
+    const d = derive(app);
+    const comparison = compareHome(d.inputs, d.engine, app.goals)!;
+    const c = comparison.rows.find((r) => r.scenario.id === 'C')!;
+    expect(c.outcome.status).toBe('ready');
+    if (c.outcome.status !== 'ready') return;
+    // No zero-month travel-cut window survives, so the rebuild cannot produce an invalid action.
+    expect(c.outcome.result.spendingChangeWindows).toEqual([]);
+    const result = c.outcome.result;
+    expect(() => buildPlan(c.scenario, result, d.findings)).not.toThrow();
+    expect(planStatus(app, comparison, d.findings)).toMatchObject({ status: 'complete' });
+    expect(view(app, 'C:topup').progress).toBe('target_reached_reported');
+    expect(planModel(app, d).done.map((i) => i.action.id)).toEqual(
+      expect.arrayContaining(['C:reserve', `C:goal:${HOME}`, 'C:topup']),
+    );
+  });
+
+  it('P1: a rebuild that throws is reported, never thrown, by the status check', () => {
+    const st = demo();
+    acceptPlan(st);
+    const app = st.get().app;
+    const d = derive(app);
+    const comparison = compareHome(d.inputs, d.engine, app.goals)!;
+    const row = comparison.rows.find((r) => r.scenario.id === 'C')!;
+    if (row.outcome.status !== 'ready') throw new Error('C not ready');
+    const broken = {
+      ...comparison,
+      rows: comparison.rows.map((r) =>
+        r === row && r.outcome.status === 'ready'
+          ? {
+              ...r,
+              outcome: {
+                ...r.outcome,
+                result: {
+                  ...r.outcome.result,
+                  spendingChangeWindows: [
+                    { ...r.outcome.result.spendingChangeWindows[0], throughMonth: -1 },
+                  ],
+                  postPurchase: { ...r.outcome.result.postPurchase!, roomCents: -1 },
+                },
+              },
+            }
+          : r,
+      ),
+    };
+    expect(() => planStatus(app, broken, d.findings)).not.toThrow();
+  });
+
+  it('P2: a home already funded has no pre-purchase rows; reserve funding starts after purchase', () => {
+    const st = demo();
+    const app = st.run({ type: 'updateGoal', id: HOME, patch: { savedCents: 6_000_000 } }).app;
+    const d = derive(app);
+    const scenarios = homeScenarios(d.inputs, HOME);
+    const a = scenarios.find((s) => s.id === 'A')!;
+    const outA = runHomeScenario(d.inputs, a, HOME);
+    if (outA.status !== 'ready') throw new Error('A not ready');
+    expect(outA.result.result.goals?.months).toEqual([]);
+    expect(outA.result.contributions).toEqual({
+      contributedCents: 0,
+      allocatedCents: { reserve: 0, [HOME]: 0 },
+      unallocatedCents: 0,
+    });
+    expect(outA.result.postPurchase).toMatchObject({
+      topUpCents: 2_340_000,
+      reserveTargetCents: 3_540_000,
+      roomCents: 140_000,
+      topUpMonths: { from: 1, through: 17 },
+    });
+    const planA = buildPlan(a, outA.result, d.findings);
+    expect(planA.map((x) => x.id)).toEqual(['A:info:debtInterestRate', 'A:topup']);
+    expect(planA.find((x) => x.id === 'A:topup')?.dependsOn).toEqual([]);
+
+    const c = scenarios.find((s) => s.id === 'C')!;
+    const outC = runHomeScenario(d.inputs, c, HOME);
+    if (outC.status !== 'ready') throw new Error('C not ready');
+    const planC = buildPlan(c, outC.result, d.findings);
+    expect(planC.map((x) => x.id)).toEqual([
+      'C:cut:discretionaryTravelSpending',
+      'C:info:debtInterestRate',
+      'C:topup',
+    ]);
+    expect(planC.find((x) => x.id === 'C:topup')).toMatchObject({
+      amountCents: 190_000,
+      fromMonth: 1,
+      throughMonth: 13,
+      targetCents: 3_540_000,
+    });
+    expect(planC.find((x) => x.id === 'C:cut:discretionaryTravelSpending')?.throughMonth).toBe(13);
+  });
+
+  it('the normal Jordan golden scenario is unchanged', () => {
+    const d = derive(demo().get().app);
+    const c = homeScenarios(d.inputs, HOME).find((s) => s.id === 'C')!;
+    const out = runHomeScenario(d.inputs, c, HOME);
+    if (out.status !== 'ready') throw new Error('C not ready');
+    expect(out.result.goalImpacts[0].reachedMonth).toBe(32);
+    expect(out.result.contributions.unallocatedCents).toBe(100_000);
+    expect(out.result.postPurchase?.topUpMonths).toEqual({ from: 33, through: 35 });
+    expect(out.result.spendingChangeWindows[0].throughMonth).toBe(35);
+  });
+});

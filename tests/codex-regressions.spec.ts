@@ -66,3 +66,39 @@ test('finding 1: unconfirmed numbers are labeled preliminary on Today', async ({
   await show(page, 'Picture');
   await expect(page.getByTestId(T.todayPreliminary)).toHaveCount(0);
 });
+
+test('PR #39 P1: completing every step of plan C keeps the plan view working', async ({ page }) => {
+  await demoPlanC(page);
+  for (const id of ['C:goal:golden:jordan:home', 'C:topup'])
+    await action(page, id).getByTestId(T.actionAccept).click();
+  const report = async (id: string, dollars: string) => {
+    const a = action(page, id);
+    await a.getByTestId(T.actionReportAmount).fill(dollars);
+    await a.getByTestId(T.actionReport).click();
+  };
+  await report('C:reserve', '18000');
+  await report('C:goal:golden:jordan:home', '45000');
+  await report('C:topup', '5400');
+  await expect(page.locator('[data-plan-status="complete"]')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Done' })).toContainText('Target reached');
+  await expect(page.getByTestId(T.planAction)).toHaveCount(6);
+});
+
+test('PR #39 P2: a home already funded plans only the post-purchase top-up', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId(T.fictionalConsent).check();
+  await page.getByTestId(T.loadDemoHousehold).click();
+  await show(page, 'Picture');
+  await page.getByRole('button', { name: 'Edit goal details' }).click();
+  await page.locator('input[name="saved"]').fill('60000');
+  await page.getByRole('button', { name: 'Save goal' }).click();
+  await show(page, 'Plan');
+  await page.getByTestId(T.compareOpen).click();
+  await page
+    .locator(`[data-testid="${T.scenarioCard}"][data-scenario="A"]`)
+    .getByTestId(T.scenarioChoose)
+    .click();
+  await expect(page.getByTestId(T.planAction)).toHaveCount(2);
+  await expect(action(page, 'A:reserve')).toHaveCount(0);
+  await expect(action(page, 'A:topup')).toContainText('$1,400');
+});

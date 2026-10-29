@@ -10,7 +10,9 @@ export type PlanStatus =
   | { status: 'infeasible'; text: string }
   /** Still feasible, but the amounts or months the person accepted are out of date. */
   | { status: 'changed'; text: string }
-  | { status: 'unavailable'; text: string };
+  | { status: 'unavailable'; text: string }
+  /** Nothing is left to save toward: every contribution target is reached (from reports). */
+  | { status: 'complete'; text: string };
 
 const SCHEDULED: readonly Action['kind'][] = ['contribution', 'spending_change'];
 const shape = (a: Action) =>
@@ -46,7 +48,21 @@ export function planStatus(
       status: 'unavailable',
       text: 'Some numbers this plan depends on are missing or unconfirmed, so it cannot be checked right now.',
     };
-  const fresh = buildPlan(row.scenario, o.result, findings);
+  let fresh: Action[];
+  try {
+    fresh = buildPlan(row.scenario, o.result, findings);
+  } catch {
+    // A failed rebuild must never break the plan view; the accepted plan stays on screen.
+    return {
+      status: 'unavailable',
+      text: 'This plan could not be rechecked against your numbers. Your accepted steps are kept.',
+    };
+  }
+  if (!fresh.some((a) => a.kind === 'contribution'))
+    return {
+      status: 'complete',
+      text: 'Every savings target in this plan is reached, based on what you reported.',
+    };
   const stale = accepted
     .filter((a) => SCHEDULED.includes(a.kind))
     .some((a) => {

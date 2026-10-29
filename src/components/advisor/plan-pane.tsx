@@ -142,7 +142,12 @@ export function PlanPane({
       {app.actions.length > 0 && (
         <>
           <h3>Your plan{app.selectedScenarioId ? ` (scenario ${app.selectedScenarioId})` : ''}</h3>
-          {status.status !== 'current' && (
+          {status.status === 'complete' && (
+            <p className={styles.muted} data-plan-status="complete">
+              {status.text}
+            </p>
+          )}
+          {status.status !== 'current' && status.status !== 'complete' && (
             <div className={styles.card} role="alert" data-plan-status={status.status}>
               <p className={styles.reason}>{status.text}</p>
               {status.status === 'changed' && comparison && app.selectedScenarioId ? (
