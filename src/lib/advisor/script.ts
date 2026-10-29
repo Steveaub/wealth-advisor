@@ -3,7 +3,8 @@ import type { AdvisorTurn, ProposedFact, ProposedGoal } from './contracts';
 
 /**
  * The deterministic scripted advisor for the golden fictional walkthrough (spec §10). It answers
- * only the scripted messages (and two generic correction patterns); everything else falls through
+ * the scripted messages, an opening home goal in the person's own words and two generic correction
+ * patterns; everything else falls through
  * to the local fallback. Replies restate only the person's own figures and never compute; the
  * engine renders every result.
  */
@@ -179,6 +180,61 @@ function turn(
   return { mode: 'scripted', reply, facts: proposed, goals, intents, notice: SCRIPTED_NOTICE };
 }
 
+const NUMBER_WORDS: Record<string, number> = {
+  a: 1,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
+const HOME_WISH =
+  /\b(?:buy(?:ing)?|purchas(?:e|ing)|own(?:ing)?|get(?:ting)?)\b[^.?!$]{0,15}?\b(?:a|an|our|my|the)\s+(?:first\s+|own\s+|new\s+|bigger\s+|family\s+)?(?:home|house|condo|place)\b/i;
+const NOT_A_WISH = /\b(?:don'?t|do not|not|never|no longer|won'?t)\b[^.?!]{0,20}$/i;
+const WHEN =
+  /\b(?:in|within)\s+(?:about\s+|around\s+|roughly\s+|maybe\s+|the next\s+)?(\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten)\s+(years?|months?)\b/i;
+const SAVED =
+  /\bsaved\s+(?:about\s+|around\s+)?\$(\d[\d,]*(?:\.\d{1,2})?)(\s?k)?\s+(?:toward|towards|for)\s+(?:it|the home|the house|a home|a house)\b/i;
+
+/**
+ * An opening home-purchase goal in the person's own words ("We want to buy a house in 3 years").
+ * Proposes only what was said: a timeframe and a saved amount when stated, nothing else. Any
+ * other dollar figure in the message is left to structured extraction (returns null).
+ */
+function openingHomeGoal(message: string, turnId: string): AdvisorTurn | null {
+  const wish = HOME_WISH.exec(message);
+  if (!wish || NOT_A_WISH.test(message.slice(0, wish.index))) return null;
+  const when = WHEN.exec(message);
+  const saved = SAVED.exec(message);
+  const dollars = message.match(/\$\s?\d/g)?.length ?? 0;
+  if (dollars > (saved ? 1 : 0)) return null;
+  const spans = [wish, when, saved].filter((m): m is RegExpExecArray => m !== null);
+  const start = Math.min(...spans.map((m) => m.index));
+  const end = Math.max(...spans.map((m) => m.index + m[0].length));
+  if (end - start > 280) return null;
+  const n = when ? (NUMBER_WORDS[when[1].toLowerCase()] ?? Number(when[1])) : 0;
+  const months = when ? (when[2].toLowerCase().startsWith('year') ? n * 12 : n) : 0;
+  const savedText = saved ? `$${saved[1]}${saved[2] ? 'k' : ''}` : null;
+  const savedCents = saved ? amount(saved[1]) * (saved[2] ? 1000 : 1) : null;
+  const goal: GoalSpec = {
+    ...(months >= 1 && months <= 600 ? { targetInMonths: months } : {}),
+    ...(savedCents !== null ? { savedCents } : {}),
+    evidence: message.slice(start, end),
+  };
+  const reply = [
+    `A home${when ? ` ${when[0]}` : ''}${savedText ? `, with ${savedText} already saved toward it` : ''}. I've noted that for you to review.`,
+    ...(when ? [] : ['When would you like to buy?']),
+    ...(savedText ? [] : ["If you've already saved toward it, tell me how much."]),
+    'To see how it fits: what comes in each month after tax, and what goes out on necessities, other bills, meals out and travel?',
+  ].join(' ');
+  return turn(turnId, reply, [], goal, [{ type: 'ask', field: 'takeHomeIncome' }]);
+}
+
 /** The scripted reply for `message`, or null when the script does not cover it. */
 export function scriptedTurn(message: string, turnId: string): AdvisorTurn | null {
   const said = normalize(message);
@@ -191,6 +247,8 @@ export function scriptedTurn(message: string, turnId: string): AdvisorTurn | nul
       return null;
     return turn(turnId, step.reply, step.facts, step.goal, step.intents);
   }
+  const opening = openingHomeGoal(message, turnId);
+  if (opening) return opening;
   const correction = message.match(/^\s*actually,? (necessities are \$(\d[\d,]*(?:\.\d{1,2})?))/i);
   if (correction)
     return turn(

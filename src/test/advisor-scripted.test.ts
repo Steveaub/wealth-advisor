@@ -186,3 +186,75 @@ describe('/api/advisor', () => {
     expect((await POST(request(payload('my password: hunter2')))).status).toBe(400);
   });
 });
+
+describe('opening home goal in natural words (Antigravity UX review of d22d94e)', () => {
+  const golden = GOLDEN_SCRIPT[0];
+  it.each([
+    ['We want to buy a home in about three years', 36],
+    ['We want to buy a house in 3 years.', 36],
+    ['Hoping to purchase our first home within five years', 60],
+    ["I'd like to own a home in about 18 months", 18],
+    ['We are saving to buy a place in two years!', 24],
+  ])('"%s" starts the home journey with only the stated timeframe', (message, months) => {
+    const turn = scriptedTurn(message, 't0')!;
+    expect(advisorTurnSchema.parse(turn).mode).toBe('scripted');
+    expect(turn.goals).toHaveLength(1);
+    const [goal] = turn.goals;
+    expect(goal).toMatchObject({ kind: 'home', targetInMonths: months });
+    // Nothing that was not said: no amounts, housing costs or facts are invented.
+    expect(goal.savedCents).toBeUndefined();
+    expect(goal.targetCents).toBeUndefined();
+    expect(goal.currentHousingCents).toBeUndefined();
+    expect(turn.facts).toEqual([]);
+    expect(message).toContain(goal.evidence);
+    expect(turn.intents).toEqual([{ type: 'ask', field: 'takeHomeIncome' }]);
+    expect(turn.reply).toMatch(/already saved toward it, tell me how much/);
+  });
+
+  it('keeps a stated saved amount and asks for a missing timeframe', () => {
+    const withSaved = scriptedTurn(
+      "We'd like to buy a house in 2 years. We've saved $20k for it.",
+      't0',
+    )!;
+    expect(withSaved.goals[0]).toMatchObject({ targetInMonths: 24, savedCents: 2_000_000 });
+    expect(withSaved.reply).toContain('$20k already saved toward it');
+    const noWhen = scriptedTurn('We want to buy a home someday', 't0')!;
+    expect(noWhen.goals[0].targetInMonths).toBeUndefined();
+    expect(noWhen.reply).toContain('When would you like to buy?');
+  });
+
+  it('the scripted walkthrough continues from a natural opening, with nothing invented', () => {
+    const goals = [
+      ...scriptedTurn('We want to buy a home in about three years', 't0')!.goals,
+      ...discovery.slice(1).flatMap((s, i) => scriptedTurn(s.message, `t${i + 1}`)!.goals),
+    ];
+    expect(goalFromProposals(goals, JORDAN_PLAN_START, now)).toMatchObject({
+      targetCents: 6_000_000,
+      savedCents: null,
+      targetMonth: '2029-10',
+      home: { currentHousingCents: 220_000, ownerHousingCents: 310_000 },
+    });
+  });
+
+  it('the golden opening message is unchanged', () => {
+    const turn = scriptedTurn(golden.message, 't0')!;
+    expect(turn.reply).toBe(golden.reply);
+    expect(turn.goals[0]).toMatchObject({
+      targetInMonths: 36,
+      savedCents: 1_500_000,
+      evidence: golden.goal!.evidence,
+    });
+  });
+
+  it.each([
+    'We want to retire early',
+    'We take home $8,500 a month.',
+    "We don't want to buy a house right now",
+    'We sold our home last year',
+    'We usually get home late on Fridays',
+    'I want to buy a car in two years',
+    'We want to buy a home in 3 years and we take home $8,500 a month',
+  ])('"%s" is not treated as an opening home goal', (message) => {
+    expect(scriptedTurn(message, 't0')?.goals ?? []).toEqual([]);
+  });
+});
