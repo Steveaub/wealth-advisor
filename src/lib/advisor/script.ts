@@ -69,6 +69,12 @@ export const GOLDEN_SCRIPT: readonly Step[] = [
         evidence: '$500 for the car payment',
       },
       {
+        // The payment is what the $500 of other bills is for, so it is already counted there.
+        field: 'debtPaymentTreatment',
+        value: 'included',
+        evidence: 'other bills are $500 for the car payment',
+      },
+      {
         field: 'diningEntertainmentSpending',
         value: 100_000,
         period: 'monthly',
@@ -100,11 +106,6 @@ export const GOLDEN_SCRIPT: readonly Step[] = [
         evidence: 'A year without work would cost $100,000',
       },
       { field: 'debtBalance', value: 1_800_000, evidence: 'We owe $18,000 on the car' },
-      {
-        field: 'debtPaymentTreatment',
-        value: 'included',
-        evidence: 'that payment is already in the $500',
-      },
       {
         field: 'savingsContribution',
         value: 150_000,
