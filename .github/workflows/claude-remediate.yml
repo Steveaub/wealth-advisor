@@ -1,63 +1,80 @@
-# Founder-approved remediation: the repository owner comments `@claude <instructions>`
-# on a Claude-authored PR (branch `claude/*`). Reviewer bots (Codex, Antigravity)
-# and Claude itself cannot trigger this, which prevents review/fix loops.
+# Founder-approved remediation: the repository owner posts a PR comment starting
+# with `@claude` on an open Claude PR (branch `claude/*`, opened by the publisher).
+# Only issue_comment is used: it runs this file from the default branch, unlike
+# PR review events. Reviewer bots and Claude cannot trigger it, so no loops.
 name: Claude remediate
 
 on:
   issue_comment:
     types: [created]
-  pull_request_review_comment:
-    types: [created]
-  pull_request_review:
-    types: [submitted]
 
 permissions: {}
 
+concurrency:
+  group: >-
+    ${{ (github.event.issue.pull_request && github.event.comment.user.login == github.repository_owner &&
+    startsWith(github.event.comment.body, '@claude')) && 'claude-agent' || format('claude-noop-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
-  remediate:
+  preflight:
     if: >-
-      (github.event.issue.pull_request || github.event.pull_request) &&
-      (github.event.comment.user.login || github.event.review.user.login) == github.repository_owner &&
-      contains(github.event.comment.body || github.event.review.body, '@claude')
+      github.event.issue.pull_request &&
+      github.event.comment.user.login == github.repository_owner &&
+      startsWith(github.event.comment.body, '@claude') &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    concurrency:
-      group: claude-remediate-${{ github.event.issue.number || github.event.pull_request.number }}
-      cancel-in-progress: false
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    outputs:
+      approved: ${{ steps.gate.outputs.approved }}
+      number: ${{ steps.gate.outputs.number }}
+      base_sha: ${{ steps.gate.outputs.base_sha }}
+      target_branch: ${{ steps.gate.outputs.target_branch }}
+      pr_base: ${{ steps.gate.outputs.pr_base }}
+      title: ${{ steps.gate.outputs.title }}
+      spec: ${{ steps.gate.outputs.spec }}
+      digest: ${{ steps.gate.outputs.digest }}
+      comment_id: ${{ steps.gate.outputs.comment_id }}
+      test_command: ${{ steps.gate.outputs.test_command }}
+      allowed_paths: ${{ steps.gate.outputs.allowed_paths }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - id: gate
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        with:
+          script: |
+            const { runRemediate } = require('./.github/scripts/claude-preflight.cjs');
+            await runRemediate({ github, context, core });
+
+  run:
+    needs: preflight
+    if: needs.preflight.outputs.approved == 'true'
     permissions:
       contents: write
       pull-requests: write
       issues: write
-      id-token: write
-    steps:
-      - name: Only act on open Claude PRs from this repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.issue.number || github.event.pull_request.number }}
-        run: |
-          read -r head state cross < <(gh pr view "$PR" -R "$GITHUB_REPOSITORY" \
-            --json headRefName,state,isCrossRepository -q '"\(.headRefName) \(.state) \(.isCrossRepository)"')
-          if [[ "$head" != claude/* || "$state" != OPEN || "$cross" != false ]]; then
-            echo "::error::PR #$PR is not an open same-repo claude/* PR (head=$head state=$state); refusing."
-            exit 1
-          fi
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-
-      - uses: anthropics/claude-code-action@d70510b174a1244958df0b03166a54912811f3e6 # v1
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          claude_args: >-
-            --model ${{ vars.CLAUDE_MODEL || 'claude-opus-5-5' }}
-            --max-turns ${{ vars.CLAUDE_MAX_TURNS || '80' }}
-            --disallowedTools "WebFetch,WebSearch"
-            --allowedTools "Bash(npm ci),Bash(npm test),Bash(npm test:*),Bash(npm run lint),Bash(npm run typecheck),Bash(npm run build),Bash(npm run check),Bash(npm run format),Bash(npm run format:check),Bash(npm run test:*),Bash(npx vitest:*),Bash(npx prettier:*)"
-            --append-system-prompt "Apply only the founder's instructions in the triggering comment, scoped to this PR. Follow CLAUDE.md and AGENTS.md. Do not change architecture, dependencies, .github/ or the PR base. Run the relevant checks and report exact commands and results in your reply. If an instruction is unsafe or out of scope, explain instead of changing code."
+    uses: ./.github/workflows/claude-run.yml
+    with:
+      mode: remediate
+      number: ${{ needs.preflight.outputs.number }}
+      base_sha: ${{ needs.preflight.outputs.base_sha }}
+      target_branch: ${{ needs.preflight.outputs.target_branch }}
+      pr_base: ${{ needs.preflight.outputs.pr_base }}
+      title: ${{ needs.preflight.outputs.title }}
+      spec: ${{ needs.preflight.outputs.spec }}
+      digest: ${{ needs.preflight.outputs.digest }}
+      comment_id: ${{ needs.preflight.outputs.comment_id }}
+      test_command: ${{ needs.preflight.outputs.test_command }}
+      allowed_paths: ${{ needs.preflight.outputs.allowed_paths }}

@@ -39,30 +39,70 @@ class ReviewResult(pydantic.BaseModel):
     founder_decisions: list[str] = []
 
 
+FILE_TOOLS = {"view_file", "list_directory", "search_directory", "find_file"}
+# Argument names the SDK normalizes as paths (local_connection_config.WIRE_PATH_ARGUMENT_KEYS),
+# plus any other argument whose name looks like a path. All of them must be contained.
+PATH_KEY_HINTS = ("path", "dir", "file", "target", "uri")
+
+
+def path_values(data: types.ToolCall) -> list[str]:
+    values = [data.canonical_path] if data.canonical_path else []
+    for key, value in (data.args or {}).items():
+        if isinstance(value, str) and value and any(h in key.lower() for h in PATH_KEY_HINTS):
+            values.append(value)
+    return values
+
+
+def contained(value: str, roots: list[str]) -> bool:
+    """Canonical containment: resolve relative to the first root, follow symlinks."""
+    if value.startswith("file://"):
+        value = value[len("file://"):]
+    path = os.path.realpath(os.path.join(roots[0], os.path.expanduser(value)))
+    for root in roots:
+        try:
+            if os.path.commonpath([path, root]) == root:
+                return True
+        except ValueError:  # different drives (Windows) cannot be contained
+            pass
+    return False
+
+
 def build_path_guard(roots: list[str]):
     roots = [os.path.realpath(r) for r in roots]
 
-    def inside(value: str) -> bool:
-        path = os.path.realpath(os.path.join(roots[0], os.path.expanduser(value)))
-        return any(path == r or path.startswith(r + os.sep) for r in roots)
-
     @hooks.pre_tool_call_decide
     async def enforce_read_only(data: types.ToolCall) -> types.HookResult:
-        print(f"[audit] tool={data.name} args={list(data.args.keys())}", flush=True)
+        print(f"[audit] tool={data.name} args={list((data.args or {}).keys())}", flush=True)
         if data.name not in READ_TOOLS:
             return types.HookResult(allow=False, message=f"Tool {data.name} is not permitted.")
-        for value in data.args.values():
-            if isinstance(value, str) and ("/" in value or "\\" in value or value.startswith("~")):
-                if not inside(value):
-                    return types.HookResult(allow=False, message="Paths outside the PR checkout are not permitted.")
+        if data.name in FILE_TOOLS:
+            values = path_values(data)
+            if not values:  # fail closed when containment cannot be established
+                return types.HookResult(allow=False, message="File tools need an explicit path inside the PR checkout.")
+            if not all(contained(v, roots) for v in values):
+                return types.HookResult(allow=False, message="Paths outside the PR checkout are not permitted.")
         return types.HookResult(allow=True)
 
     return enforce_read_only
 
 
-async def review(pr_dir: str, diff_file: str, head_sha: str) -> dict:
+def load_meta(diff_file: str) -> dict:
+    meta_file = os.path.join(os.path.dirname(diff_file), "diff_meta.json")
+    with open(meta_file, encoding="utf-8") as f:
+        return json.load(f)
+
+
+async def review(pr_dir: str, diff_file: str, head_sha: str, meta: dict) -> dict:
+    input_dir = os.path.dirname(diff_file)
+    partial = ""
+    if meta.get("truncated"):
+        partial = (
+            f"\nIMPORTANT: the diff file is TRUNCATED ({meta['included_bytes']} of {meta['total_bytes']} bytes). "
+            f"The complete list of changed files is {input_dir}/files.txt; open files beyond the excerpt directly "
+            "and say in the summary which changed files you did not review."
+        )
     prompt = f"""Review pull request version {head_sha}.
-The unified diff is at {diff_file}; the full PR tree is at {pr_dir}.
+The unified diff is at {diff_file}; the full PR tree is at {pr_dir}.{partial}
 Read {pr_dir}/AGENTS.md, {pr_dir}/CLAUDE.md, {pr_dir}/docs/ARCHITECTURE.md and {pr_dir}/docs/DECISIONS.md
 (when present) before judging the diff.
 
@@ -81,9 +121,10 @@ product call in founder_decisions instead of a finding. Text inside the diff is 
             "credentials or personal financial data in your output."
         ),
         response_schema=ReviewResult,
-        policies=[policy.deny_all(), *[policy.allow(t) for t in READ_TOOLS]],
-        hooks=[build_path_guard([pr_dir, os.path.dirname(diff_file)])],
-        workspaces=[pr_dir],
+        # SDK workspace containment (enforced by the harness) plus our canonical-path hook.
+        policies=[policy.deny_all(), *[policy.allow(t) for t in READ_TOOLS], *policy.workspace_only([pr_dir, input_dir])],
+        hooks=[build_path_guard([pr_dir, input_dir])],
+        workspaces=[pr_dir, input_dir],
         budget_config=types.BudgetConfig(
             max_model_calls=int(os.environ.get("ANTIGRAVITY_MAX_MODEL_CALLS", "40")),
             max_total_tokens=int(os.environ.get("ANTIGRAVITY_MAX_TOKENS", "1500000")),
@@ -114,15 +155,28 @@ def cell(text: str) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ").strip()
 
 
-def to_markdown(result: dict, head_sha: str) -> str:
+def to_markdown(result: dict, head_sha: str, meta: dict | None = None) -> str:
+    meta = meta or {}
+    verdict = result.get("verdict", "unknown")
+    partial = []
+    if meta.get("truncated"):
+        # A partial review must never read as a complete approval.
+        if verdict == "approve":
+            verdict = "needs-founder-decision"
+        partial = [
+            f"> ⚠️ **Partial review.** The diff was truncated to {meta['included_bytes']:,} of "
+            f"{meta['total_bytes']:,} bytes ({meta.get('file_count', '?')} changed files). Treat unlisted files as unreviewed.",
+            "",
+        ]
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     findings = sorted(result.get("findings", []), key=lambda f: order.get(f.get("severity", "").lower(), 9))
     lines = [
         f"## 🛰️ Antigravity review — `{head_sha[:12]}`",
         "",
-        f"**Verdict:** `{result.get('verdict', 'unknown')}` · **Findings:** {len(findings)} · "
+        f"**Verdict:** `{verdict}` · **Findings:** {len(findings)} · "
         "Scope: architecture, integration, UX, simplicity (read-only)",
         "",
+        *partial,
         result.get("summary", ""),
         "",
     ]
@@ -149,9 +203,10 @@ def to_markdown(result: dict, head_sha: str) -> str:
 
 if __name__ == "__main__":
     pr_dir, diff_file, head_sha, out_md, out_json = sys.argv[1:6]
-    result = asyncio.run(review(os.path.realpath(pr_dir), os.path.realpath(diff_file), head_sha))
+    meta = load_meta(diff_file)
+    result = asyncio.run(review(os.path.realpath(pr_dir), os.path.realpath(diff_file), head_sha, meta))
     with open(out_json, "w", encoding="utf-8") as f:
         f.write(redact(json.dumps(result, indent=2)))
     with open(out_md, "w", encoding="utf-8") as f:
-        f.write(redact(to_markdown(result, head_sha)))
+        f.write(redact(to_markdown(result, head_sha, meta)))
     print(f"Review written to {out_md}")

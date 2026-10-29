@@ -1,14 +1,16 @@
 // Run: node --test .github/scripts/claude-preflight.test.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { run, parseHandoff, slugify } = require('./claude-preflight.cjs');
+const { runImplement, runRemediate, parseHandoff, triggerErrors, sha256 } = require('./claude-preflight.cjs');
 
 const SHA = 'a'.repeat(40);
 const body = (overrides = {}) => {
   const s = {
     'Approved specification': 'Add a README note.',
-    'Approved base branch': 'automation/dry-run',
-    'Approved base SHA': SHA.slice(0, 12),
+    'Approved base branch': 'automation/dry-run-app',
+    'Approved base SHA': SHA,
+    'Test command': 'npm ci && npm run check',
+    'Allowed paths': '- docs/AUTOMATION_DRY_RUN.md',
     'Acceptance criteria': 'Note exists.',
     'Founder approval': '- [X] I approve this specification for implementation by Claude Code.',
     ...overrides,
@@ -19,98 +21,186 @@ const body = (overrides = {}) => {
     .join('\n\n');
 };
 
-function mock({ issue = {}, branchSha = SHA, running = [], prs = [] } = {}) {
+function mock(o = {}) {
   const calls = { comments: [], added: [], removed: [], outputs: {} };
-  const theIssue = {
+  const approved = o.approvedBody ?? body();
+  const issue = {
     number: 7,
     title: 'Dry run: README note',
     state: 'open',
     user: { login: 'Steveaub' },
     labels: [{ name: 'ready-for-claude' }],
-    body: body(),
-    ...issue,
+    body: approved,
+    ...o.issue,
   };
   const github = {
     rest: {
       issues: {
-        get: async () => ({ data: theIssue }),
+        get: async ({ issue_number }) => ({ data: o.issues?.[issue_number] ?? issue }),
+        getComment: async () => ({ data: { body: o.currentComment ?? o.comment?.body ?? '@claude fix AG-1' } }),
         createComment: async ({ body: b }) => calls.comments.push(b),
         addLabels: async ({ labels }) => calls.added.push(...labels),
         removeLabel: async ({ name }) => calls.removed.push(name),
-        listForRepo: async () => ({ data: running }),
+        listForRepo: async () => ({ data: o.running ?? [] }),
       },
-      repos: {
-        getBranch: async () => {
-          if (!branchSha) throw new Error('404');
-          return { data: { commit: { sha: branchSha } } };
-        },
+      repos: { getBranch: async () => ({ data: { commit: { sha: o.branchSha ?? SHA } } }) },
+      pulls: {
+        list: async () => ({ data: o.prs ?? [] }),
+        get: async () => ({ data: o.pr }),
       },
-      pulls: { list: async () => ({ data: prs }) },
     },
+    graphql: async () => ({ repository: { issue: { userContentEdits: { nodes: (o.editors ?? []).map((l) => ({ editor: { login: l } })) } } } }),
+    request: async (_route, { branch }) => ({ data: o.unprotected?.includes(branch) ? [] : [{ type: 'update' }, { type: 'deletion' }] }),
   };
   const context = {
     repo: { owner: 'Steveaub', repo: 'wealth-advisor' },
-    payload: { issue: { number: 7 } },
+    payload: { issue: { number: o.number ?? 7, body: approved }, comment: o.comment, repository: { default_branch: 'main' } },
     serverUrl: 'https://github.com',
     runId: 1,
   };
-  const core = { setOutput: (k, v) => (calls.outputs[k] = v), notice: () => {} };
+  process.env.TRIGGERING_ACTOR = o.triggeringActor ?? 'Steveaub';
+  process.env.RUN_ATTEMPT = o.runAttempt ?? '1';
+  const core = { setOutput: (k, v) => (calls.outputs[k] = v), notice: (m) => (calls.notice = m) };
   return { args: { github, context, core }, calls };
 }
 
-test('parses a complete handoff', () => {
+test('parses a complete handoff including test command and allowed paths', () => {
   const h = parseHandoff(body());
   assert.deepEqual(h.errors, []);
-  assert.equal(h.baseBranch, 'automation/dry-run');
+  assert.equal(h.testCommand, 'npm ci && npm run check');
+  assert.deepEqual(h.allowedPaths, ['docs/AUTOMATION_DRY_RUN.md']);
 });
 
-test('rejects missing SHA, "latest" and unticked approval', () => {
+test('rejects short or "latest" SHA, unticked approval, unsafe branch and paths', () => {
+  assert.ok(parseHandoff(body({ 'Approved base SHA': 'aaaaaaa' })).errors.length);
   assert.ok(parseHandoff(body({ 'Approved base SHA': 'latest' })).errors.length);
-  assert.ok(parseHandoff(body({ 'Approved base SHA': null })).errors.length);
   assert.ok(parseHandoff(body({ 'Founder approval': '- [ ] I approve' })).errors.length);
   assert.ok(parseHandoff(body({ 'Approved base branch': 'main; rm -rf /' })).errors.length);
+  assert.ok(parseHandoff(body({ 'Approved base branch': 'claude/issue-1-x' })).errors.length);
+  assert.ok(parseHandoff(body({ 'Allowed paths': '- ../etc/passwd' })).errors.length);
 });
 
-test('approves and pins the base SHA', async () => {
+test('approves, pins base SHA and binds the branch to the spec digest', async () => {
   const { args, calls } = mock();
-  await run(args);
+  await runImplement(args);
   assert.equal(calls.outputs.approved, 'true');
   assert.equal(calls.outputs.base_sha, SHA);
-  assert.equal(calls.outputs.work_branch, 'claude/issue-7-dry-run-readme-note');
+  assert.equal(calls.outputs.digest, sha256(body()));
+  assert.equal(calls.outputs.target_branch, `claude/issue-7-${sha256(body()).slice(0, 12)}`);
+  assert.match(calls.outputs.spec, /^<approved_handoff>/);
   assert.ok(calls.added.includes('claude-in-progress'));
-  assert.ok(calls.removed.includes('ready-for-claude'));
+});
+
+test('F3: blocks a specification edited after approval', async () => {
+  const { args, calls } = mock({ issue: { body: body({ 'Approved specification': 'SUBSTITUTED' }) } });
+  await runImplement(args);
+  assert.equal(calls.outputs.approved, 'false');
+  assert.match(calls.comments[0], /changed after it was approved/);
+  assert.equal(calls.outputs.spec, undefined);
+});
+
+test('F3: ignores a replayed event when the approval label is gone', async () => {
+  const { args, calls } = mock({ issue: { labels: [] } });
+  await runImplement(args);
+  assert.equal(calls.outputs.approved, 'false');
+  assert.equal(calls.comments.length, 0);
+});
+
+test('F3: blocks issues edited by anyone other than the owner', async () => {
+  const { args, calls } = mock({ editors: ['Steveaub', 'collaborator'] });
+  await runImplement(args);
+  assert.equal(calls.outputs.approved, 'false');
+  assert.match(calls.comments[0], /@collaborator/);
+});
+
+test('F4: re-runs and non-owner triggering actors are refused', async () => {
+  for (const o of [{ triggeringActor: 'collaborator' }, { runAttempt: '2' }]) {
+    const { args, calls } = mock(o);
+    await runImplement(args);
+    assert.equal(calls.outputs.approved, 'false');
+    assert.equal(calls.added.length, 0, 'labels must not change on a refused replay');
+  }
+  assert.equal(triggerErrors({ owner: 'o', triggeringActor: 'o', runAttempt: 1 }).length, 0);
 });
 
 test('blocks when the base branch moved', async () => {
   const { args, calls } = mock({ branchSha: 'b'.repeat(40) });
-  await run(args);
+  await runImplement(args);
   assert.equal(calls.outputs.approved, 'false');
   assert.match(calls.comments[0], /moved/);
   assert.ok(calls.added.includes('claude-blocked'));
 });
 
-test('blocks outsider-authored issues', async () => {
-  const { args, calls } = mock({ issue: { user: { login: 'someone-else' } } });
-  await run(args);
-  assert.equal(calls.outputs.approved, 'false');
-  assert.match(calls.comments[0], /not the repository owner/);
+test('blocks when the base or default branch lacks a Restrict updates ruleset', async () => {
+  for (const unprotected of [['automation/dry-run-app'], ['main']]) {
+    const { args, calls } = mock({ unprotected });
+    await runImplement(args);
+    assert.equal(calls.outputs.approved, 'false');
+    assert.match(calls.comments[0], /Restrict updates/);
+  }
 });
 
-test('blocks when another Claude task is running', async () => {
-  const { args, calls } = mock({ running: [{ number: 3 }] });
-  await run(args);
-  assert.equal(calls.outputs.approved, 'false');
-  assert.match(calls.comments[0], /#3/);
+test('blocks outsider-authored issues and concurrent tasks', async () => {
+  let m = mock({ issue: { user: { login: 'someone-else' } } });
+  await runImplement(m.args);
+  assert.match(m.calls.comments[0], /not the repository owner/);
+  m = mock({ running: [{ number: 3 }] });
+  await runImplement(m.args);
+  assert.match(m.calls.comments[0], /#3/);
 });
 
 test('ignores duplicate triggers silently', async () => {
   const { args, calls } = mock({ issue: { labels: [{ name: 'claude-in-progress' }] } });
-  await run(args);
+  await runImplement(args);
   assert.equal(calls.outputs.approved, 'false');
   assert.equal(calls.comments.length, 0);
 });
 
-test('slugify is bounded and safe', () => {
-  assert.equal(slugify('[Claude] Fix: $(evil) && more!!'), 'claude-fix-evil-more');
-  assert.ok(slugify('x'.repeat(100)).length <= 40);
+// --- remediation -------------------------------------------------------------
+const handoff = body();
+const prBody = `desc\n<!-- ai-workflow:claude-pr issue=7 digest=${sha256(handoff)} -->`;
+const goodPr = {
+  state: 'open',
+  user: { login: 'github-actions[bot]' },
+  title: '[Claude] x',
+  body: prBody,
+  head: { ref: 'claude/issue-7-abc', sha: 'c'.repeat(40), repo: { full_name: 'Steveaub/wealth-advisor' } },
+  base: { ref: 'automation/dry-run-app' },
+};
+const remediation = (o = {}) =>
+  mock({
+    ...o,
+    number: 40,
+    comment: { id: 99, body: '@claude fix AG-1', user: { login: 'Steveaub' }, ...o.comment },
+    pr: { ...goodPr, ...o.pr },
+    issues: { 7: { body: o.handoffNow ?? handoff } },
+  });
+
+test('remediation approves an owner fix request on a publisher PR', async () => {
+  const { args, calls } = remediation();
+  await runRemediate(args);
+  assert.equal(calls.outputs.approved, 'true');
+  assert.equal(calls.outputs.base_sha, goodPr.head.sha);
+  assert.equal(calls.outputs.target_branch, goodPr.head.ref);
+  assert.equal(calls.outputs.digest, sha256('@claude fix AG-1'));
+  assert.equal(calls.outputs.test_command, 'npm ci && npm run check');
+});
+
+test('remediation refuses edited requests, foreign PRs, changed handoffs and replays', async () => {
+  const cases = [
+    { currentComment: '@claude do something else' },
+    { pr: { user: { login: 'someone' } } },
+    { pr: { head: { ...goodPr.head, ref: 'feat/x' } } },
+    { handoffNow: body({ 'Approved specification': 'changed' }) },
+    { pr: { body: 'no marker' } },
+    { comment: { user: { login: 'chatgpt-codex-connector[bot]' } } },
+  ];
+  for (const c of cases) {
+    const { args, calls } = remediation(c);
+    await runRemediate(args);
+    assert.equal(calls.outputs.approved, 'false', JSON.stringify(c));
+  }
+  const { args, calls } = remediation({ runAttempt: '2' });
+  await runRemediate(args);
+  assert.equal(calls.outputs.approved, 'false');
 });
