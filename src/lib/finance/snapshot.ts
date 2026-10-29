@@ -5,7 +5,7 @@ import { calculateCashflow, type CashflowResult } from './cashflow';
 import { FORMULA_VERSION } from './contracts';
 import { calculateEmergency } from './emergency';
 import { calculateFreedom } from './freedom';
-import type { SimulateGoalsResult } from './goals';
+import { simulateGoals, type SimulateGoalsResult } from './goals';
 import type { Trace, TraceBasis } from './trace';
 
 /** Every engine result for one profile state; the UI renders only from this. */
@@ -82,12 +82,43 @@ export function engineSnapshot(inputs: PlanningInputs): EngineSnapshot {
           fieldsUsed: [],
           assumptionsUsed: [],
         };
+  // Current path: the confirmed set-aside fills the reserve, then goals by priority.
+  const goals = inputs.goals
+    .flatMap((g) => (g.status === 'ready' ? [g.input] : []))
+    .sort((a, b) => a.priority - b.priority || (a.goalId < b.goalId ? -1 : 1));
+  const setAside = inputs.setAsideCents;
+  const timeline =
+    today.status === 'complete' &&
+    setAside !== null &&
+    safety.status === 'ready' &&
+    inputs.emergency.status === 'ready' &&
+    goals.length
+      ? simulateGoals({
+          monthlyCents: () => setAside,
+          buckets: [
+            {
+              id: 'reserve',
+              kind: 'reserve',
+              startCents: inputs.emergency.input.emergencySavingsCents,
+              targetCents: safety.input.reserveTargetCents,
+            },
+            ...goals.map((g) => ({
+              id: g.goalId,
+              kind: 'goal' as const,
+              startCents: g.savedCents,
+              targetCents: g.targetCents,
+              ...(g.deadlineMonth ? { deadlineMonth: g.deadlineMonth } : {}),
+            })),
+          ],
+          horizonMonths: inputs.assumptions.simulationHorizonMonths,
+        })
+      : null;
   return {
     assumptionsVersion: inputs.assumptions.version,
     today,
     safety,
     freedom,
-    goals: null,
+    goals: timeline,
     traces: {
       'today.room': trace(
         inputs,
