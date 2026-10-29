@@ -196,29 +196,48 @@ const NUMBER_WORDS: Record<string, number> = {
 const HOME_WISH =
   /\b(?:buy(?:ing)?|purchas(?:e|ing)|own(?:ing)?|get(?:ting)?)\b[^.?!$]{0,15}?\b(?:a|an|our|my|the)\s+(?:first\s+|own\s+|new\s+|bigger\s+|family\s+)?(?:home|house|condo|place)\b/i;
 const NOT_A_WISH = /\b(?:don'?t|do not|not|never|no longer|won'?t)\b[^.?!]{0,20}$/i;
+/** Only directly after the purchase clause ("buy a home in about three years"). */
 const WHEN =
-  /\b(?:in|within)\s+(?:about\s+|around\s+|roughly\s+|maybe\s+|the next\s+)?(\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten)\s+(years?|months?)\b/i;
+  /^(\s*,?\s*)((?:in|within)\s+(?:about\s+|around\s+|roughly\s+|maybe\s+|the next\s+)?(\d{1,2}|a|one|two|three|four|five|six|seven|eight|nine|ten)\s+(years?|months?))\b/i;
+/** Only an affirmative statement: "we've saved", "I have already saved". */
 const SAVED =
-  /\bsaved\s+(?:about\s+|around\s+)?\$(\d[\d,]*(?:\.\d{1,2})?)(\s?k)?\s+(?:toward|towards|for)\s+(?:it|the home|the house|a home|a house)\b/i;
+  /\b(?:we|i)(?:'ve|\s+have)?\s+(?:already\s+)?saved\s+(?:about\s+|around\s+)?\$(\d[\d,]*(?:\.\d{1,2})?)(\s?k)?\s+(?:toward|towards|for)\s+(?:it|the home|the house|a home|a house)\b/i;
+/** "saved" next to an amount that SAVED did not affirm (negated or hedged): ask instead. */
+const SAVED_MENTION = /\bsaved\b[^.?!]*\$\s?\d|\$\s?\d[^.?!]*\bsaved\b/i;
+const UNSURE =
+  /\b(?:not|never|no|haven't|hasn't|hadn't|didn't|if|hope|hoping|plan|planning|want|wish|would|could|might|maybe|need|will|going to)\b/i;
 
 /**
  * An opening home-purchase goal in the person's own words ("We want to buy a house in 3 years").
- * Proposes only what was said: a timeframe and a saved amount when stated, nothing else. Any
- * other dollar figure in the message is left to structured extraction (returns null).
+ * Proposes only what was clearly said: a timeframe attached to the purchase clause and an
+ * affirmative saved amount; anything ambiguous is asked about instead. Any other dollar figure
+ * in the message is left to structured extraction (returns null).
  */
 function openingHomeGoal(message: string, turnId: string): AdvisorTurn | null {
-  const wish = HOME_WISH.exec(message);
-  if (!wish || NOT_A_WISH.test(message.slice(0, wish.index))) return null;
-  const when = WHEN.exec(message);
-  const saved = SAVED.exec(message);
-  const dollars = message.match(/\$\s?\d/g)?.length ?? 0;
-  if (dollars > (saved ? 1 : 0)) return null;
-  const spans = [wish, when, saved].filter((m): m is RegExpExecArray => m !== null);
-  const start = Math.min(...spans.map((m) => m.index));
-  const end = Math.max(...spans.map((m) => m.index + m[0].length));
+  // Same-length apostrophe normalization: indices still point into the original for evidence.
+  const text = message.replace(/[‘’]/g, "'");
+  const wish = HOME_WISH.exec(text);
+  if (!wish || NOT_A_WISH.test(text.slice(0, wish.index))) return null;
+  const wishEnd = wish.index + wish[0].length;
+  const when = WHEN.exec(text.slice(wishEnd));
+  const affirmed = SAVED.exec(text);
+  // The words before "we've saved" in its own sentence must not negate or hedge it.
+  const sentenceStart = affirmed
+    ? Math.max(...['.', '?', '!'].map((p) => text.lastIndexOf(p, affirmed.index))) + 1
+    : 0;
+  const saved =
+    affirmed && !UNSURE.test(text.slice(sentenceStart, affirmed.index)) ? affirmed : null;
+  const mentioned = !saved && SAVED_MENTION.test(text);
+  const dollars = text.match(/\$\s?\d/g)?.length ?? 0;
+  if (dollars > (saved || mentioned ? 1 : 0)) return null;
+  const spans: [number, number][] = [[wish.index, wishEnd]];
+  if (when) spans.push([wishEnd + when[1].length, wishEnd + when[0].length]);
+  if (saved) spans.push([saved.index, saved.index + saved[0].length]);
+  const start = Math.min(...spans.map((s) => s[0]));
+  const end = Math.max(...spans.map((s) => s[1]));
   if (end - start > 280) return null;
-  const n = when ? (NUMBER_WORDS[when[1].toLowerCase()] ?? Number(when[1])) : 0;
-  const months = when ? (when[2].toLowerCase().startsWith('year') ? n * 12 : n) : 0;
+  const n = when ? (NUMBER_WORDS[when[3].toLowerCase()] ?? Number(when[3])) : 0;
+  const months = when ? (when[4].toLowerCase().startsWith('year') ? n * 12 : n) : 0;
   const savedText = saved ? `$${saved[1]}${saved[2] ? 'k' : ''}` : null;
   const savedCents = saved ? amount(saved[1]) * (saved[2] ? 1000 : 1) : null;
   const goal: GoalSpec = {
@@ -227,7 +246,7 @@ function openingHomeGoal(message: string, turnId: string): AdvisorTurn | null {
     evidence: message.slice(start, end),
   };
   const reply = [
-    `A home${when ? ` ${when[0]}` : ''}${savedText ? `, with ${savedText} already saved toward it` : ''}. I've noted that for you to review.`,
+    `A home${when ? ` ${when[2]}` : ''}${savedText ? `, with ${savedText} already saved toward it` : ''}. I've noted that for you to review.`,
     ...(when ? [] : ['When would you like to buy?']),
     ...(savedText ? [] : ["If you've already saved toward it, tell me how much."]),
     'To see how it fits: what comes in each month after tax, and what goes out on necessities, other bills, meals out and travel?',

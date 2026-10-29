@@ -258,3 +258,68 @@ describe('opening home goal in natural words (Antigravity UX review of d22d94e)'
     expect(scriptedTurn(message, 't0')?.goals ?? []).toEqual([]);
   });
 });
+
+describe('opening home goal: Codex review of 8141f22', () => {
+  const goalOf = (message: string) => scriptedTurn(message, 't0')?.goals[0];
+
+  it('a timeframe that belongs to another statement is not the home deadline', () => {
+    const message = 'We want to buy a home someday. My car loan ends in two years.';
+    const turn = scriptedTurn(message, 't0')!;
+    expect(turn.goals[0].targetInMonths).toBeUndefined();
+    expect(turn.reply).not.toMatch(/two years/);
+    expect(turn.reply).toContain('When would you like to buy?');
+    expect(
+      goalOf('In two years we change jobs, and we want to buy a home')?.targetInMonths,
+    ).toBeUndefined();
+  });
+
+  it('a negated or hedged saved amount is never proposed; the advisor asks instead', () => {
+    const message = "We want to buy a home in three years. We haven't saved $15k toward it yet.";
+    const turn = scriptedTurn(message, 't0')!;
+    expect(turn.goals[0]).toMatchObject({ targetInMonths: 36 });
+    expect(turn.goals[0].savedCents).toBeUndefined();
+    expect(turn.reply).not.toContain('$15k');
+    expect(turn.reply).toContain("If you've already saved toward it, tell me how much.");
+    for (const hedged of [
+      'We want to buy a house in 2 years. We have not saved $15k for it.',
+      'We want to buy a house in 2 years. We hope we have saved $15k for it by spring.',
+      'We want to buy a house in 2 years. Maybe we have saved $15k for it.',
+      'We want to buy a house in 2 years. We never saved $15k for it.',
+      'We want to buy a house in 2 years. We’ve not saved $15k for it.',
+    ])
+      expect(goalOf(hedged)?.savedCents).toBeUndefined();
+  });
+
+  it('typographic apostrophes negate a wish too, and evidence keeps the original quote style', () => {
+    expect(scriptedTurn('We don’t want to buy a house in three years', 't0')?.goals ?? []).toEqual(
+      [],
+    );
+    expect(scriptedTurn('We won’t buy a home in two years', 't0')?.goals ?? []).toEqual([]);
+    const message = 'We’d like to buy a home in 3 years. We’ve saved $20k toward it.';
+    const goal = goalOf(message)!;
+    expect(goal).toMatchObject({ targetInMonths: 36, savedCents: 2_000_000 });
+    expect(message).toContain(goal.evidence);
+    expect(goal.evidence).toContain('We’ve saved $20k toward it');
+  });
+
+  it.each([
+    ["We'd like to buy a house in 2 years. We've saved $20k for it.", 24, 2_000_000],
+    [
+      'We want to buy a home within five years. I have already saved $8,000 toward it.',
+      60,
+      800_000,
+    ],
+    ['Buying our first home in about 18 months. We saved $12,500 for the home.', 18, 1_250_000],
+  ])('positive: "%s"', (message, months, savedCents) => {
+    expect(goalOf(message)).toMatchObject({ targetInMonths: months, savedCents });
+  });
+
+  it.each([
+    'We want to buy a home in 3 years. My car loan is $18,000.',
+    'We want to buy a home in 3 years. We have $12,000 in emergency savings and $90,000 invested.',
+    'We want to buy a home in 3 years and we spend $700 on travel.',
+    'We want to buy a home in 3 years. We have savings of $12,000.',
+  ])('other financial statements are left to structured extraction: "%s"', (message) => {
+    expect(scriptedTurn(message, 't0')).toBeNull();
+  });
+});
