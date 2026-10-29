@@ -22,11 +22,19 @@ export function currentFinancesReply(input: IntakeRequest): string {
     parts.push(
       'I cannot yet judge your cash cushion without confirmed emergency cash and a breakdown of necessities, other must-pay bills, and meals out and fun. Investments do not replace readily available cash.',
     );
-  if (summary.income !== null && summary.spending !== null)
+  // Only the deterministic cashflow status may support a spending-versus-income statement.
+  const { cashflow } = summary;
+  if (cashflow.status === 'within')
     parts.push(
-      summary.income >= summary.spending
-        ? 'Reported spending does not exceed take-home income, but that alone does not show money is free to spend: savings commitments and upcoming costs still matter.'
-        : 'Reported spending exceeds take-home income. That is a concern to check before deciding how much to save or invest.',
+      'Reported spending does not exceed take-home income, but that alone does not show money is free to spend: savings commitments and upcoming costs still matter.',
+    );
+  else if (cashflow.status === 'exceeds')
+    parts.push(
+      'Reported spending exceeds take-home income. That is a concern to check before deciding how much to save or invest.',
+    );
+  else if (cashflow.missing.includes('debtPaymentTreatment'))
+    parts.push(
+      'I cannot yet judge whether spending fits your income: I need to know whether your debt payment is already included in your other bills, because counting it separately could change the answer.',
     );
   else
     parts.push(

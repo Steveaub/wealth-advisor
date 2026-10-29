@@ -324,8 +324,10 @@ export async function converseIntake(
       : data.intent;
   const adjustments = new Set<ProseAdjustment>();
   const sources = groundingSources(next);
-  const acknowledgement = boundProse(data.acknowledgement, sources, adjustments);
-  const explanation = boundProse(data.explanation, sources, adjustments);
+  // Model prose may compare spending with income only when the deterministic status agrees.
+  const cashflow = intakeSummary(next.state).cashflow.status;
+  const acknowledgement = boundProse(data.acknowledgement, sources, adjustments, { cashflow });
+  const explanation = boundProse(data.explanation, sources, adjustments, { cashflow });
 
   // One question. Never re-ask something already supplied (confirmed, proposed or estimated).
   let question = data.question.slice(0, data.question.indexOf('?') + 1).trim();
