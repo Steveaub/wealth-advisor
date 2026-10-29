@@ -10,7 +10,8 @@ import { Landing, type Entry } from './landing';
 import { PicturePane } from './picture-pane';
 import { opener, pictureModel, type PictureModel } from './picture-model';
 import { findingText, whatChanged } from './plan-model';
-import { PlanPane } from './plan-pane';
+import { PlanPane, proposeScenario } from './plan-pane';
+import type { AdvisorTurn } from '@/lib/advisor/contracts';
 import { QuickNumbersCard } from './quick-numbers-card';
 import { WhatChanged, type Change } from './what-changed';
 
@@ -29,6 +30,7 @@ export function AdvisorShell() {
   const { app, notices, derived, dispatch, hydrated } = useAppStore();
   const [entry, setEntry] = useState<Entry | null>(null);
   const [tab, setTab] = useState<Tab>('chat');
+  const [compareOpen, setCompareOpen] = useState(false);
   const model = useMemo(() => pictureModel(derived, app.goals), [derived, app.goals]);
   const comparison = useMemo(
     () => compareHome(derived.inputs, derived.engine, app.goals),
@@ -60,6 +62,22 @@ export function AdvisorShell() {
     app.consent.fictionalOnly &&
     (app.ledger.length > 0 || app.goals.length > 0 || app.turns.length > 0);
   const inShell = entry !== null || resumed;
+
+  /** Advisor intents only move the view or propose a plan; nothing is accepted for the person. */
+  function applyIntents(intents: AdvisorTurn['intents']) {
+    for (const intent of intents) {
+      if (intent.type === 'show') setTab(intent.view === 'plan' ? 'plan' : 'picture');
+      if (intent.type === 'compare') {
+        setCompareOpen(true);
+        setTab('plan');
+      }
+      if (intent.type === 'propose_actions' && comparison) {
+        if (proposeScenario(comparison, intent.scenarioId, derived.findings, dispatch))
+          setCompareOpen(false);
+        setTab('plan');
+      }
+    }
+  }
 
   function start(e: Entry) {
     if (e === 'demo') dispatch({ type: 'loadDemo' });
@@ -163,7 +181,12 @@ export function AdvisorShell() {
                 findings={changes.findings}
                 onDismiss={() => setChanges({ items: [], findings: [] })}
               />
-              <ChatPane app={app} opener={opener(model)} dispatch={dispatch} />
+              <ChatPane
+                app={app}
+                opener={opener(model)}
+                dispatch={dispatch}
+                onIntents={applyIntents}
+              />
             </section>
             <section
               id="pane-picture"
@@ -193,6 +216,8 @@ export function AdvisorShell() {
                 derived={derived}
                 model={model}
                 comparison={comparison}
+                open={compareOpen}
+                onOpen={setCompareOpen}
                 dispatch={dispatch}
               />
             </section>

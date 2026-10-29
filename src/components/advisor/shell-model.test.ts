@@ -5,15 +5,19 @@ import { derive } from '@/lib/state/derive';
 import { createAppReducer, type AppAction } from '@/lib/state/reducer';
 import { testDeps } from '@/lib/state/test-helpers';
 import { MODE_LABELS } from '@/lib/advisor/contracts';
-import { proposalsFrom, toIntakeState } from './intake-bridge';
+import { scriptedTurn, GOLDEN_SCRIPT } from '@/lib/advisor/script';
+import type { AppState } from '@/lib/state/contracts';
+import { mergeGoal, proposalsFrom } from './advisor-bridge';
 import { opener, pictureModel } from './picture-model';
 import { parseDollars, quickEntries } from './quick-numbers';
 
 /** Spec §8 step 6 acceptance, on the pure model behind the shell (no DOM). */
 
 const reducer = createAppReducer(testDeps());
-const run = (actions: AppAction[]) =>
-  actions.reduce(reducer, { app: emptyAppState(), notices: [], hydrated: true }).app;
+const run = Object.assign((actions: AppAction[]) => run.from(emptyAppState(), actions), {
+  from: (app: AppState, actions: AppAction[]) =>
+    actions.reduce(reducer, { app, notices: [], hydrated: true }).app,
+});
 const model = (actions: AppAction[]) => {
   const app = run(actions);
   return pictureModel(derive(app), app.goals);
@@ -161,72 +165,108 @@ describe('Quick numbers parsing', () => {
   });
 });
 
-describe('intake bridge', () => {
-  it('sends active facts in the route shape, lifestyle as monthly cents', () => {
-    const app = run([{ type: 'loadDemo' }]);
-    const state = toIntakeState(app.ledger, app.goals);
-    expect(state.facts.find((f) => f.field === 'monthlyRetirementSpendingCents')?.value).toBe(
-      833_333,
-    );
-    expect(state.facts.every((f) => f.status === 'confirmed')).toBe(true);
-    expect(state.goals).toHaveLength(1);
+describe('advisor bridge (/api/advisor turns)', () => {
+  const now = new Date('2026-11-01T12:00:00Z');
+  let n = 0;
+  const id = (p: string) =>
+    `${p}_${String.fromCharCode(97 + (n++ % 26))}${'x'.repeat(Math.floor(n / 26))}`;
+
+  /** Plays the scripted discovery through the reducer, pressing "Looks right" after each turn. */
+  function playDiscovery() {
+    let app: AppState = emptyAppState();
+    for (const [i, step] of GOLDEN_SCRIPT.slice(0, 4).entries()) {
+      const turn = scriptedTurn(step.message, `turn_${'abcd'[i]}`)!;
+      const p = proposalsFrom(turn, step.message, now, app.goals, id);
+      expect(p.rejected).toBe(0);
+      app = run.from(app, [
+        { type: 'proposeFacts', facts: p.facts },
+        ...p.goals.map((goal): AppAction => ({ type: 'upsertGoal', goal })),
+        { type: 'addTurn', role: 'advisor', text: turn.reply, mode: turn.mode },
+      ]);
+      expect(app.ledger.some((f) => f.status === 'provisional' && f.proposedBy !== 'ai')).toBe(
+        false,
+      );
+      app = run.from(app, [
+        {
+          type: 'confirmFacts',
+          ids: app.ledger.filter((f) => f.status === 'provisional').map((f) => f.id),
+        },
+        {
+          type: 'confirmGoals',
+          ids: app.goals.filter((g) => g.status === 'provisional').map((g) => g.id),
+        },
+      ]);
+    }
+    return app;
+  }
+
+  it('the scripted discovery gives the same Today, Safety, Freedom and verdict as the demo', () => {
+    const app = playDiscovery();
+    const scripted = pictureModel(derive(app), app.goals);
+    const demo = model([{ type: 'loadDemo' }]);
+    expect(scripted.today).toEqual(demo.today);
+    expect(scripted.safety).toEqual(demo.safety);
+    expect(scripted.freedom).toEqual(demo.freedom);
+    expect(scripted.goals[0].verdict).toBe(demo.goals[0].verdict);
+    expect(app.turns.every((t) => t.mode === 'scripted')).toBe(true);
   });
 
   it('keeps only proposals quoted from the message, all provisional with local ids', () => {
-    let n = 0;
+    const turn = scriptedTurn(GOLDEN_SCRIPT[1].message, 'turn_a')!;
     const out = proposalsFrom(
-      {
-        facts: [
-          {
-            id: 'x1',
-            field: 'monthlyIncomeCents',
-            value: 850_000,
-            evidence: 'take home $8,500',
-            turnId: 'turn_a',
-            status: 'proposed',
-            estimated: false,
-            source: 'user_report',
-          },
-          {
-            id: 'x2',
-            field: 'emergencySavingsCents',
-            value: 1_200_000,
-            evidence: 'not in the message',
-            turnId: 'turn_a',
-            status: 'proposed',
-            estimated: false,
-            source: 'user_report',
-          },
-        ],
-        goals: [
-          {
-            id: 'g1',
-            kind: 'home',
-            name: 'Home',
-            targetCents: null,
-            evidence: 'buy a home',
-            turnId: 'turn_a',
-            status: 'proposed',
-            estimated: false,
-            source: 'user_report',
-          },
-        ],
-      },
-      'We take home $8,500 and want to buy a home.',
-      new Date('2026-11-01T12:00:00Z'),
+      { facts: [...turn.facts, { ...turn.facts[0], evidence: 'not said' }], goals: [] },
+      GOLDEN_SCRIPT[1].message,
+      now,
       [],
-      (p) => `${p}_${'abc'[n++]}`,
+      id,
     );
     expect(out.rejected).toBe(1);
-    expect(out.facts).toHaveLength(1);
-    expect(out.facts[0]).toMatchObject({ id: 'fact_a', field: 'takeHomeIncome', proposedBy: 'ai' });
-    expect(out.goals[0]).toMatchObject({
-      id: 'goal_b',
+    expect(out.facts.every((f) => /^fact_[a-z]+$/.test(f.id) && f.proposedBy === 'ai')).toBe(true);
+    expect(out.facts[0].source).toEqual({ kind: 'conversation', ref: 'turn_a' });
+  });
+
+  it('new goal details merge into the existing goal and go back to review', () => {
+    const first = mergeGoal(
+      undefined,
+      [
+        {
+          id: 'goal:home',
+          kind: 'home',
+          name: 'Home',
+          savedCents: 1_500_000,
+          targetInMonths: 36,
+          evidence: 'saved',
+          turnId: 't',
+        },
+      ],
+      now,
+      1,
+    );
+    const confirmed = { ...first, status: 'confirmed' as const, confirmedAt: now.toISOString() };
+    const merged = mergeGoal(
+      confirmed,
+      [
+        {
+          id: 'goal:home',
+          kind: 'home',
+          name: 'Home',
+          targetCents: 6_000_000,
+          ownerHousingCents: 310_000,
+          evidence: 'target',
+          turnId: 't',
+        },
+      ],
+      now,
+      1,
+    );
+    expect(merged).toMatchObject({
       status: 'provisional',
-      targetCents: null,
-      savedCents: null,
-      home: { currentHousingCents: null, ownerHousingCents: null },
+      savedCents: 1_500_000,
+      targetCents: 6_000_000,
+      targetMonth: '2029-10',
+      home: { currentHousingCents: null, ownerHousingCents: 310_000 },
     });
+    expect(merged.confirmedAt).toBeUndefined();
   });
 
   it('mode labels never call scripted or local replies AI', () => {

@@ -26,36 +26,57 @@ function compareNeeds(c: HomeComparison | null): string {
   return 'No comparison is available yet';
 }
 
+/**
+ * Proposes the chosen scenario's plan (nothing accepted). Returns false when it cannot be built,
+ * leaving state unchanged. Used by the Choose button and the advisor's propose_actions intent.
+ */
+export function proposeScenario(
+  comparison: HomeComparison,
+  scenarioId: string,
+  findings: Derived['findings'],
+  dispatch: (a: AppAction) => void,
+): boolean {
+  const row = comparison.rows.find((r) => r.scenario.id === scenarioId);
+  if (row?.outcome.status !== 'ready') return false;
+  let actions;
+  try {
+    actions = buildPlan(row.scenario, row.outcome.result, findings);
+  } catch {
+    return false;
+  }
+  dispatch({ type: 'setScenarios', scenarios: comparison.rows.map((r) => r.scenario) });
+  dispatch({ type: 'selectScenario', id: row.scenario.id });
+  dispatch({ type: 'proposePlan', actions });
+  return true;
+}
+
 /** S5–S8: options in engine order, the A–D comparison, then the checklist for the chosen one. */
 export function PlanPane({
   app,
   derived,
   model,
   comparison,
+  open,
+  onOpen,
   dispatch,
 }: {
   app: AppState;
   derived: Derived;
   model: PictureModel;
   comparison: HomeComparison | null;
+  /** Controlled, so the advisor's compare intent can open it. */
+  open: boolean;
+  onOpen: (open: boolean) => void;
   dispatch: (a: AppAction) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const home = comparison ? app.goals.find((g) => g.id === comparison.goalId) : undefined;
 
   function choose(row: ScenarioRow) {
-    if (row.outcome.status !== 'ready') return;
-    try {
-      const actions = buildPlan(row.scenario, row.outcome.result, derived.findings);
-      dispatch({ type: 'setScenarios', scenarios: comparison!.rows.map((r) => r.scenario) });
-      dispatch({ type: 'selectScenario', id: row.scenario.id });
-      dispatch({ type: 'proposePlan', actions });
-      setError('');
-      setOpen(false);
-    } catch {
-      setError('That plan could not be built; nothing was changed.');
-    }
+    if (!comparison || !proposeScenario(comparison, row.scenario.id, derived.findings, dispatch))
+      return setError('That plan could not be built; nothing was changed.');
+    setError('');
+    onOpen(false);
   }
 
   return (
@@ -84,7 +105,7 @@ export function PlanPane({
           className={styles.button}
           data-testid={TEST_IDS.compareOpen}
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          onClick={() => onOpen(!open)}
         >
           {open ? 'Hide options' : 'Compare options'}
         </button>

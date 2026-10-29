@@ -1,41 +1,35 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { MODE_LABELS, type AdvisorMode } from '@/lib/advisor/contracts';
-import { responseSchema } from '@/lib/intake/contracts';
+import { toIntakeState } from '@/lib/advisor/context';
+import { MODE_LABELS, advisorTurnSchema, type AdvisorTurn } from '@/lib/advisor/contracts';
+import { GOLDEN_SCRIPT } from '@/lib/advisor/script';
 import type { AppState } from '@/lib/state/contracts';
 import { letterId, type AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
-import { proposalsFrom, toIntakeState } from './intake-bridge';
+import { proposalsFrom } from './advisor-bridge';
 import { ModeBadge } from './mode-badge';
 import { ReviewCard } from './review-card';
 
-/** The discovery route reused for Tier 1 (spec §5); its guards are unchanged. */
-export const DISCOVERY_ENDPOINT = '/api/intake';
-
-const FALLBACK_WORDS: Record<string, string> = {
-  no_provider_consent: 'Gemini is not opted in',
-  not_configured: 'Gemini is not configured on this server',
-  busy: 'Gemini was busy',
-  call_cap: 'the Gemini demo limit was reached',
-  rate_limited: 'Gemini rate-limited the request',
-  timeout: 'Gemini timed out',
-  network: 'Gemini could not be reached',
-};
+/** The advisor route (B7): the intake guards run unchanged, then the answer is labeled truthfully. */
+export const ADVISOR_ENDPOINT = '/api/advisor';
 
 /**
- * S1–S3 chat: advisor bubbles each carry a mode badge; a change of mode inserts a one-line notice
- * with the reason. Proposed facts and goals go to the batch review card, never straight into use.
+ * S1–S3 chat: advisor bubbles each carry a mode badge; a fallback or a change of mode inserts a
+ * one-line notice with the reason. Proposed facts and goals go to the batch review card, never
+ * straight into use. Intents only move the view; every figure still comes from the engine.
  */
 export function ChatPane({
   app,
   opener,
   dispatch,
+  onIntents,
 }: {
   app: AppState;
   /** First advisor line, written from engine figures (scripted, so labeled scripted). */
   opener: string;
   dispatch: (a: AppAction) => void;
+  onIntents: (intents: AdvisorTurn['intents']) => void;
 }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -44,6 +38,13 @@ export function ChatPane({
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const consent = app.consent.fictionalOnly;
+  const lastMode = [...app.turns].reverse().find((t) => t.mode)?.mode;
+  // In scripted mode (or before any reply), offer the next walkthrough message as a suggestion.
+  const said = new Set(app.turns.filter((t) => t.role === 'user').map((t) => t.text));
+  const suggestion =
+    lastMode === undefined || lastMode === 'scripted'
+      ? GOLDEN_SCRIPT.find((s) => !said.has(s.message))?.message
+      : undefined;
 
   async function send() {
     const text = message.trim();
@@ -60,7 +61,7 @@ export function ChatPane({
     }));
     dispatch({ type: 'addTurn', role: 'user', text });
     try {
-      const response = await fetch(DISCOVERY_ENDPOINT, {
+      const response = await fetch(ADVISOR_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: abort.signal,
@@ -79,21 +80,16 @@ export function ChatPane({
             ? 'Please wait a minute, then try again. Your confirmed numbers are safe.'
             : 'The advisor could not process this message. Nothing new was noted; try again.',
         );
-      const result = responseSchema.parse(await response.json());
-      const mode: AdvisorMode = result.mode;
-      const previous = [...app.turns].reverse().find((t) => t.mode)?.mode;
-      if (previous && previous !== mode)
-        setModeNotice(
-          `${result.fallbackReason ? `${FALLBACK_WORDS[result.fallbackReason] ?? 'Gemini was unavailable'} — ` : ''}switched to ${MODE_LABELS[mode]}.`,
-        );
-      else if (!previous && result.fallbackReason && app.consent.provider)
-        setModeNotice(
-          `${FALLBACK_WORDS[result.fallbackReason] ?? 'Gemini was unavailable'} — using ${MODE_LABELS[mode]}.`,
-        );
-      const proposals = proposalsFrom(result, text, new Date(), app.goals, letterId);
+      const turn = advisorTurnSchema.parse(await response.json());
+      if (turn.fallbackReason) setModeNotice(turn.notice);
+      else if (lastMode && lastMode !== turn.mode)
+        setModeNotice(`Switched to the ${MODE_LABELS[turn.mode]}.`);
+      else setModeNotice('');
+      const proposals = proposalsFrom(turn, text, new Date(), app.goals, letterId);
       if (proposals.facts.length) dispatch({ type: 'proposeFacts', facts: proposals.facts });
-      if (proposals.goals.length) dispatch({ type: 'proposeGoals', goals: proposals.goals });
-      dispatch({ type: 'addTurn', role: 'advisor', text: result.reply, mode });
+      for (const goal of proposals.goals) dispatch({ type: 'upsertGoal', goal });
+      dispatch({ type: 'addTurn', role: 'advisor', text: turn.reply, mode: turn.mode });
+      if (turn.intents.length) onIntents(turn.intents);
       if (proposals.rejected)
         setError('Some notes could not be matched to your words, so they were left out.');
     } catch (e) {
@@ -170,6 +166,11 @@ export function ChatPane({
           >
             {busy ? 'Thinking…' : 'Send'}
           </button>
+          {suggestion && !busy && (
+            <button type="button" className={styles.link} onClick={() => setMessage(suggestion)}>
+              Try: “{suggestion}”
+            </button>
+          )}
           {busy && (
             <button
               type="button"

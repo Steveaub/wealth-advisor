@@ -53,6 +53,8 @@ export type AppAction =
   | { type: 'confirmFacts'; ids: string[] }
   | { type: 'discardFacts'; ids: string[] }
   | { type: 'proposeGoals'; goals: Goal[] }
+  /** A conversation proposal for a new goal or new details of one; always back to review. */
+  | { type: 'upsertGoal'; goal: Goal }
   | { type: 'confirmGoals'; ids: string[] }
   | { type: 'discardGoals'; ids: string[] }
   | {
@@ -188,6 +190,18 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
       if (goals.some((g) => app.goals.some((x) => x.id === g.id)))
         throw new ReportRejected('That goal is already noted.');
       return { ...app, goals: [...app.goals, ...goals] };
+    }
+    case 'upsertGoal': {
+      const goal = goalSchema.parse({
+        ...action.goal,
+        status: 'provisional',
+        confirmedAt: undefined,
+      });
+      const exists = app.goals.some((g) => g.id === goal.id);
+      return {
+        ...app,
+        goals: exists ? app.goals.map((g) => (g.id === goal.id ? goal : g)) : [...app.goals, goal],
+      };
     }
     case 'confirmGoals': {
       const at = now.toISOString();
