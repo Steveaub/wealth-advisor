@@ -234,6 +234,7 @@ jobs:
     timeout-minutes: 10
     environment: claude-publish
     permissions:
+      actions: write # only to dispatch automation-checks.yml on the new branch
       contents: write
       pull-requests: write
       issues: write

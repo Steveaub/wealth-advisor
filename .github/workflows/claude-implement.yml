@@ -61,6 +61,7 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.approved == 'true'
     permissions:
+      actions: write
       contents: write
       pull-requests: write
       issues: write

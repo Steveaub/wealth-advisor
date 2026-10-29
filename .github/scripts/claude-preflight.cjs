@@ -4,6 +4,7 @@
 // unexpected blocks and is explained on the issue or PR.
 
 const crypto = require('node:crypto');
+const { governanceErrors } = require('./claude-governance.cjs');
 
 const LABELS = {
   approve: 'ready-for-claude',
@@ -80,20 +81,13 @@ function triggerErrors({ owner, triggeringActor, runAttempt }) {
   return errors;
 }
 
-// Automation must not be able to merge: require a "Restrict updates" ruleset
-// (founder bypass only) on the target branch and the default branch.
-async function protectionErrors(github, owner, repo, branches) {
-  const errors = [];
-  for (const branch of new Set(branches)) {
-    const { data: rules } = await github.request('GET /repos/{owner}/{repo}/rules/branches/{branch}', {
-      owner,
-      repo,
-      branch,
-    });
-    if (!rules.some((r) => r.type === 'update')) {
-      errors.push(`Branch \`${branch}\` has no "Restrict updates" ruleset; see docs/AI_WORKFLOW.md before enabling automation.`);
-    }
-  }
+// Everything Claude produces eventually lands on the default branch, whose ruleset,
+// CODEOWNERS and required checks are the merge gate (docs/AI_WORKFLOW.md → Governance).
+// Those protections also keep these gates, the trusted scripts and the launch-value
+// allowlist from changing without Code Owner review. Development bases are not
+// required to be protected: Claude only ever pushes its own claude/* branch.
+async function protectionErrors(github, owner, repo, defaultBranch) {
+  const { errors } = await governanceErrors(github, { owner, repo, branch: defaultBranch });
   return errors;
 }
 
@@ -169,7 +163,7 @@ async function runImplement({ github, context, core }) {
           `Base \`${handoff.baseBranch}\` moved: approved \`${handoff.baseSha.slice(0, 12)}\`, current \`${branch.commit.sha.slice(0, 12)}\`.`,
         );
       }
-      reasons.push(...(await protectionErrors(github, owner, repo, [handoff.baseBranch, defaultBranch])));
+      reasons.push(...(await protectionErrors(github, owner, repo, defaultBranch)));
     } catch (e) {
       reasons.push(`Base branch \`${handoff.baseBranch}\` could not be verified (${e.status || e.message}).`);
     }
@@ -253,7 +247,7 @@ async function runRemediate({ github, context, core }) {
     handoff = parseHandoff(handoffBody);
     reasons.push(...handoff.errors.map((e) => `Handoff #${marker[1]}: ${e}`));
   }
-  if (!reasons.length) reasons.push(...(await protectionErrors(github, owner, repo, [pr.base.ref, defaultBranch])));
+  if (!reasons.length) reasons.push(...(await protectionErrors(github, owner, repo, defaultBranch)));
 
   if (reasons.length) {
     await github.rest.issues.createComment({

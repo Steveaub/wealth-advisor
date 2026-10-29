@@ -264,6 +264,42 @@ class LaunchValueValidation(unittest.TestCase):
         c = next(i for i, s in enumerate(steps) if "claude-code-action" in str(s.get("uses")))
         self.assertLess(r, c)
 
+
+class RequiredChecksContract(unittest.TestCase):
+    """Governance: the default branch requires these checks, so they must always be able to report."""
+
+    def required(self):
+        src = read(os.path.join(ROOT, ".github", "scripts", "claude-governance.cjs"))
+        return re.findall(r"'([a-z-]+)'", re.search(r"REQUIRED_CHECKS = Object\.freeze\(\[([^\]]+)\]", src).group(1))
+
+    def test_required_check_names_match_job_names(self):
+        jobs = WORKFLOWS["automation-checks.yml"]["jobs"]
+        self.assertEqual(sorted(self.required()), sorted(jobs))
+        for job_id, job in jobs.items():
+            self.assertNotIn("name", job, f"{job_id}: a display name would change the check name")
+            self.assertNotIn("if", job, f"{job_id}: a skipped required check can block merges")
+
+    def test_checks_run_on_every_pull_request_and_can_be_dispatched(self):
+        on = WORKFLOWS["automation-checks.yml"].get("on", WORKFLOWS["automation-checks.yml"].get(True))
+        self.assertIn("pull_request", on)
+        self.assertIn("workflow_dispatch", on)
+        self.assertFalse(on["pull_request"], "no paths/branches filters on a required check")
+
+    def test_only_the_publisher_can_dispatch_workflows(self):
+        holders = sorted(
+            (n, j) for n, wf in WORKFLOWS.items() for j, job in wf["jobs"].items() if "actions" in writes(job)
+        )
+        self.assertEqual(holders, [("claude-implement.yml", "run"), ("claude-remediate.yml", "run"), ("claude-run.yml", "publish")])
+        publisher = read(os.path.join(ROOT, ".github", "scripts", "claude-publish.cjs"))
+        self.assertIn("workflow_id: 'automation-checks.yml'", publisher)
+        self.assertNotRegex(publisher, r"createReview|submitReview|APPROVE", "automation must never approve")
+
+    def test_no_restrict_updates_dependency(self):
+        for p in glob.glob(os.path.join(ROOT, ".github", "scripts", "*.cjs")):
+            if not p.endswith(".test.cjs"):
+                self.assertNotRegex(read(p), r"type === 'update'", p)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False).result
     sys.exit(0 if result.wasSuccessful() else 1)

@@ -1,14 +1,20 @@
 # Tests for the AI automation itself. No secrets, read-only token.
+#
+# Both jobs are required status checks on the default branch (docs/AI_WORKFLOW.md →
+# Governance), so they must report on every pull request: no path filters, and the
+# job names must match REQUIRED_CHECKS in .github/scripts/claude-governance.cjs.
+# PRs opened by the Claude publisher use GITHUB_TOKEN, which does not start
+# pull_request workflows; the publisher dispatches this workflow on the PR branch.
 name: Automation checks
 
 on:
   pull_request:
-    paths: ['.github/**', 'AGENTS.md', 'docs/AI_WORKFLOW.md']
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
-  test:
+  automation-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -24,13 +30,20 @@ jobs:
         with:
           python-version: "3.12"
       - name: Preflight and publisher tests
-        run: node --test .github/scripts/claude-config.test.cjs .github/scripts/claude-preflight.test.cjs .github/scripts/claude-publish.test.cjs
+        run: >-
+          node --test .github/scripts/claude-config.test.cjs .github/scripts/claude-governance.test.cjs
+          .github/scripts/claude-preflight.test.cjs .github/scripts/claude-publish.test.cjs
       - name: Workflow security policy
         run: uv run --no-project --with pyyaml==6.0.2 python -I .github/tests/test_workflow_policy.py
       - name: Antigravity agent tests
         run: uv run --locked --project .github/antigravity python -I -m unittest discover -s .github/antigravity -v
       - name: Diff preparation tests
         run: bash .github/antigravity/test_prepare_diff.sh
+      # Informational: what preflight will see on the default branch with a read-only token.
+      - name: Default-branch governance report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/claude-governance.cjs "$GITHUB_REPOSITORY" --report-only
 
   # Runs the pinned action's real option parser, restore-config and the exact Agent
   # SDK/CLI from the action's lockfile against malicious fixtures (repository hooks,

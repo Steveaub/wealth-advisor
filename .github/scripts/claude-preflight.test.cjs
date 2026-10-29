@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { runImplement, runRemediate, parseHandoff, triggerErrors, sha256 } = require('./claude-preflight.cjs');
+const { compliantState, governanceRequest } = require('./claude-governance.fixture.cjs');
 
 const SHA = 'a'.repeat(40);
 const body = (overrides = {}) => {
@@ -50,7 +51,7 @@ function mock(o = {}) {
       },
     },
     graphql: async () => ({ repository: { issue: { userContentEdits: { nodes: (o.editors ?? []).map((l) => ({ editor: { login: l } })) } } } }),
-    request: async (_route, { branch }) => ({ data: o.unprotected?.includes(branch) ? [] : [{ type: 'update' }, { type: 'deletion' }] }),
+    request: governanceRequest(o.governance ?? compliantState()),
   };
   const context = {
     repo: { owner: 'Steveaub', repo: 'wealth-advisor' },
@@ -131,15 +132,6 @@ test('blocks when the base branch moved', async () => {
   assert.ok(calls.added.includes('claude-blocked'));
 });
 
-test('blocks when the base or default branch lacks a Restrict updates ruleset', async () => {
-  for (const unprotected of [['automation/dry-run-app'], ['main']]) {
-    const { args, calls } = mock({ unprotected });
-    await runImplement(args);
-    assert.equal(calls.outputs.approved, 'false');
-    assert.match(calls.comments[0], /Restrict updates/);
-  }
-});
-
 test('blocks outsider-authored issues and concurrent tasks', async () => {
   let m = mock({ issue: { user: { login: 'someone-else' } } });
   await runImplement(m.args);
@@ -203,4 +195,30 @@ test('remediation refuses edited requests, foreign PRs, changed handoffs and rep
   const { args, calls } = remediation({ runAttempt: '2' });
   await runRemediate(args);
   assert.equal(calls.outputs.approved, 'false');
+});
+
+test('fails closed when default-branch governance is missing or weakened', async () => {
+  const weaken = [
+    (g) => (g.rules = []),
+    (g) => (g.rules = g.rules.filter((r) => r.type !== 'required_status_checks')),
+    (g) => (g.rules.find((r) => r.type === 'pull_request').parameters.require_code_owner_review = false),
+    (g) => (g.codeowners = null),
+    (g) => (g.rulesets[101].current_user_can_bypass = 'always'),
+  ];
+  for (const w of weaken) {
+    const governance = compliantState();
+    w(governance);
+    for (const run of [runImplement, runRemediate]) {
+      const { args, calls } = run === runImplement ? mock({ governance }) : remediation({ governance });
+      await run(args);
+      assert.equal(calls.outputs.approved, 'false', w.toString());
+    }
+  }
+});
+
+test('an unprotected development base is accepted when the default branch is governed', async () => {
+  // Development bases carry no ruleset; only claude/* is ever pushed by automation.
+  const { args, calls } = mock();
+  await runImplement(args);
+  assert.equal(calls.outputs.approved, 'true');
 });

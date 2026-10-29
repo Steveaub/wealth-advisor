@@ -183,7 +183,18 @@ async function publish({ github, context, core, exec }) {
     },
   });
 
-  const tests = testSection(testOut, inputs.test_command);
+  // GITHUB_TOKEN pushes start no pull_request workflows, but workflow_dispatch is allowed.
+  // This makes the default branch's required checks report on Claude's PRs.
+  const checksNote = await github.rest.actions
+    .createWorkflowDispatch({ owner, repo, workflow_id: 'automation-checks.yml', ref: inputs.target_branch })
+    .then(
+      () => 'Required checks (`automation-tests`, `startup-isolation`) were dispatched on this branch.',
+      (e) => {
+        core.warning(`Could not dispatch Automation checks: ${e.message}`);
+        return 'Required checks could not be dispatched (this base has no `automation-checks.yml`); they must run before a merge into the default branch.';
+      },
+    );
+  const tests = [testSection(testOut, inputs.test_command), `- ${checksNote}`].join('\n');
   const provenance = `Approved digest \`sha256:${inputs.digest}\` · base \`${inputs.base_sha}\` · [run](${runUrl})`;
 
   if (inputs.mode === 'implement') {

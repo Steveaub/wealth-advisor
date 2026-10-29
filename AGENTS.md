@@ -47,6 +47,7 @@ Used by Codex automatic PR review and by any agent asked to review. Workflow: `d
 ### Scope
 
 - Flag changes outside the linked handoff issue, new dependencies or architecture layers not approved in `docs/DECISIONS.md`, and claims of tests or scans without evidence in the PR.
+- Flag product, architecture, security or financial decisions made in paths that `.github/CODEOWNERS` does not cover, so a maintainer routes them to the founder instead of merging them as routine.
 - Report version-specific findings (cite the commit) with severity, file:line, evidence and a proposed fix. Do not push fixes; the founder decides what Claude remediates.
 
 ## Model-agnostic collaboration
