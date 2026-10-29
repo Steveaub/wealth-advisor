@@ -66,6 +66,17 @@ class PathGuardTest(unittest.TestCase):
         self.assertFalse(decide(self.guard, "edit_file", {"file_path": "README.md"}, os.path.join(self.root, "README.md")))
 
 
+class ModelVariableTest(unittest.TestCase):
+    def test_accepts_plain_ids_and_empty(self):
+        for v in ("", "gemini-3-pro", "gemini-2.5-flash"):
+            self.assertEqual(r.validated_model(v), v)
+
+    def test_rejects_injection_shaped_values(self):
+        for v in ("gemini-3-pro --x", "gemini\n", " gemini", "Gemini", "../x", "a/b", '"g"', "g;id", "x" * 65):
+            with self.assertRaises(ValueError, msg=v):
+                r.validated_model(v)
+
+
 class MarkdownTest(unittest.TestCase):
     result = {"verdict": "approve", "summary": "s", "findings": [], "founder_decisions": []}
 

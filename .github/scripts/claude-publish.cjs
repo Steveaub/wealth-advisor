@@ -10,9 +10,12 @@ const { sha256, LABELS, PUBLISHER } = require('./claude-preflight.cjs');
 const MAX_PATCH_BYTES = 2_000_000;
 const MAX_FILES = 100;
 const ALLOWED_MODES = new Set(['000000', '100644', '100755']);
+// Includes every path the pinned claude-code-action treats as startup-sensitive
+// (restore-config.ts SENSITIVE_PATHS) and its .claude-pr/ snapshot.
 const ALWAYS_DENIED = [
-  '.github/**', '.claude/**', '.husky/**', '.mcp.json', '.gitmodules', '**/.gitattributes',
-  'CLAUDE.md', 'AGENTS.md', '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/.npmrc',
+  '.github/**', '.claude', '.claude/**', '.claude-pr/**', '.claude.json', '.husky', '.husky/**',
+  '.mcp.json', '.gitmodules', '.ripgreprc', '**/.gitattributes', 'CLAUDE.md', 'CLAUDE.local.md',
+  'AGENTS.md', '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/.npmrc',
 ];
 const EXCEPTIONS = ['**/.env.example'];
 // Dependency and toolchain manifests change only when the approved handoff lists them.

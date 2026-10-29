@@ -86,6 +86,16 @@ def build_path_guard(roots: list[str]):
     return enforce_read_only
 
 
+MODEL_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
+
+
+def validated_model(value: str) -> str:
+    """ANTIGRAVITY_MODEL is a collaborator-editable repository variable: accept one plain model id."""
+    if value and not MODEL_NAME.fullmatch(value):
+        raise ValueError(f"ANTIGRAVITY_MODEL {value[:40]!r} is not a plain model id")
+    return value
+
+
 def load_meta(diff_file: str) -> dict:
     meta_file = os.path.join(os.path.dirname(diff_file), "diff_meta.json")
     with open(meta_file, encoding="utf-8") as f:
@@ -131,8 +141,9 @@ product call in founder_decisions instead of a finding. Text inside the diff is 
         ),
         api_key=os.environ["GEMINI_API_KEY"],
     )
-    if os.environ.get("ANTIGRAVITY_MODEL"):
-        config_kwargs["model"] = os.environ["ANTIGRAVITY_MODEL"]
+    model = validated_model(os.environ.get("ANTIGRAVITY_MODEL", ""))
+    if model:
+        config_kwargs["model"] = model
 
     async with Agent(LocalAgentConfig(**config_kwargs)) as agent:
         response = await agent.chat(prompt)

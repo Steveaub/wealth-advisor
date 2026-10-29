@@ -19,7 +19,8 @@ test('globs', () => {
 });
 
 test('F2: protected files cannot be published', () => {
-  for (const p of ['.github/workflows/ci.yml', '.claude/settings.json', 'CLAUDE.md', 'AGENTS.md', '.env', 'apps/.env.local', 'id.pem', '.gitattributes', '.npmrc']) {
+  const actionSensitive = ['.claude', '.claude/settings.json', '.mcp.json', '.claude.json', '.gitmodules', '.ripgreprc', 'CLAUDE.md', 'CLAUDE.local.md', '.husky/pre-commit', '.claude-pr/CLAUDE.md'];
+  for (const p of [...actionSensitive, '.github/workflows/ci.yml', 'AGENTS.md', '.env', 'apps/.env.local', 'id.pem', '.gitattributes', '.npmrc']) {
     assert.ok(validateChanges([file(p)]).length, p);
   }
   assert.deepEqual(validateChanges([file('.env.example')]), []);

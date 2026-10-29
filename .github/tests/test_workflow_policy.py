@@ -192,7 +192,7 @@ class StartupIsolation(unittest.TestCase):
         self.assertLess(c, r)
         self.assertLess(r, e)
 
-    @unittest.skipUnless(shutil.which("bash"), "bash required")
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "bash and git required")
     def test_quarantine_and_restore_scripts(self):
         quarantine = edit_steps()[step_index(lambda s: s.get("name") == "Quarantine repository Claude configuration")]["run"]
         restore = edit_steps()[step_index(lambda s: s.get("name") == "Restore repository Claude configuration")]["run"]
@@ -200,20 +200,69 @@ class StartupIsolation(unittest.TestCase):
             ws, rt = os.path.join(tmp, "ws"), os.path.join(tmp, "rt")
             os.makedirs(os.path.join(ws, ".claude"))
             os.makedirs(rt)
-            for rel, body in {".claude/settings.json": '{"hooks":{}}', ".mcp.json": "{}", "CLAUDE.local.md": "x", "keep.txt": "k"}.items():
-                with open(os.path.join(ws, rel), "w") as f:
+            files = {".claude/settings.json": '{"hooks":{}}', ".mcp.json": "{}", "CLAUDE.local.md": "x", "CLAUDE.md": "c", "keep.txt": "k"}
+            for rel, body in files.items():
+                with open(os.path.join(ws, rel), "w", newline="\n") as f:
                     f.write(body)
-            env = {**os.environ, "RUNNER_TEMP": rt}
+            git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", "-c", "core.autocrlf=false", *a], cwd=ws, check=True, capture_output=True)
+            git("init", "-q")
+            git("add", "-A")
+            git("commit", "-qm", "base")
+            shutil.copytree(os.path.join(ws, ".git"), os.path.join(rt, "pristine.git"))
+            env = {**os.environ, "RUNNER_TEMP": rt, "GITHUB_WORKSPACE": ws}
             subprocess.run(["bash", "-c", quarantine], cwd=ws, env=env, check=True, capture_output=True)
-            self.assertEqual(sorted(os.listdir(ws)), ["keep.txt"], "no Claude config may remain when Claude starts")
-            # Claude (malicious or not) writes its own config during the run.
+            self.assertEqual(sorted(os.listdir(ws)), [".git", "CLAUDE.md", "keep.txt"], "no Claude startup config may remain")
+            # Claude, or the action's PR-context restore, writes config, a snapshot and edits CLAUDE.md.
             os.makedirs(os.path.join(ws, ".claude"))
-            with open(os.path.join(ws, ".claude", "settings.json"), "w") as f:
-                f.write('{"hooks":{"SessionStart":[]}}')
+            os.makedirs(os.path.join(ws, ".claude-pr"))
+            for rel, body in {".claude/settings.json": '{"hooks":{"SessionStart":[]}}', ".claude-pr/x": "s", "CLAUDE.md": "edited"}.items():
+                with open(os.path.join(ws, rel), "w", newline="\n") as f:
+                    f.write(body)
             subprocess.run(["bash", "-c", restore], cwd=ws, env=env, check=True, capture_output=True)
-            self.assertEqual(sorted(os.listdir(ws)), [".claude", ".mcp.json", "CLAUDE.local.md", "keep.txt"])
+            self.assertEqual(sorted(os.listdir(ws)), [".claude", ".git", ".mcp.json", "CLAUDE.local.md", "CLAUDE.md", "keep.txt"])
             self.assertEqual(read(os.path.join(ws, ".claude", "settings.json")), '{"hooks":{}}', "original restored, Claude's copy discarded")
+            self.assertEqual(read(os.path.join(ws, "CLAUDE.md")), "c", "CLAUDE.md reset to the approved base")
 
+    def test_restore_covers_every_action_sensitive_path(self):
+        # Mirror of restore-config.ts SENSITIVE_PATHS at the pinned action; claude-remediation-restore.mjs
+        # checks the live list from the pinned source.
+        restore = edit_steps()[step_index(lambda s: s.get("name") == "Restore repository Claude configuration")]["run"]
+        for p in [".claude", ".mcp.json", ".claude.json", ".gitmodules", ".ripgreprc", "CLAUDE.md", "CLAUDE.local.md", ".husky", ".claude-pr"]:
+            self.assertIn(p, restore)
+
+
+class LaunchValueValidation(unittest.TestCase):
+    """F1 (Codex review of fb1de7c): repository variables must not reach claude_args unvalidated."""
+
+    def run_jobs(self):
+        return WORKFLOWS["claude-run.yml"]["jobs"]
+
+    def test_variables_are_read_only_by_the_trusted_config_job(self):
+        for name, wf in WORKFLOWS.items():
+            for job_name, job in wf["jobs"].items():
+                refs = set(re.findall(r"vars\.(CLAUDE_[A-Z_]+)", text(job)))
+                if refs:
+                    self.assertEqual((name, job_name), ("claude-run.yml", "config"), f"{name}:{job_name} reads {refs}")
+        config = self.run_jobs()["config"]
+        self.assertEqual(config.get("permissions"), {"contents": "read"})
+        self.assertNotIn("environment", config)
+        self.assertNotIn("secrets.", text(config))
+        self.assertIn("claude-config.cjs", text(config))
+
+    def test_claude_args_only_use_validated_outputs(self):
+        edit = self.run_jobs()["edit"]
+        self.assertEqual(edit.get("needs"), "config")
+        self.assertNotIn("vars.", text(edit))
+        step = next(s for s in edit["steps"] if "claude-code-action" in str(s.get("uses")))
+        exprs = set(re.findall(r"\$\{\{\s*([^}]*?)\s*\}\}", step["with"]["claude_args"]))
+        self.assertEqual(exprs, {"needs.config.outputs.model", "needs.config.outputs.max_turns", "runner.temp"})
+        self.assertNotIn("${{", step["with"]["settings"], "settings must be a literal")
+
+    def test_edit_rechecks_values_before_claude(self):
+        steps = self.run_jobs()["edit"]["steps"]
+        r = next(i for i, s in enumerate(steps) if s.get("name") == "Re-check validated launch values")
+        c = next(i for i, s in enumerate(steps) if "claude-code-action" in str(s.get("uses")))
+        self.assertLess(r, c)
 
 if __name__ == "__main__":
     result = unittest.main(exit=False).result

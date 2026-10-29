@@ -7,8 +7,14 @@
 // hook / MCP server / apiKeyHelper writes a marker if it ever runs. The API is an
 // unreachable local address and a fake key, so no request leaves the machine.
 //
-// A control run with the action's defaults must trip markers; otherwise the test
-// cannot detect anything and fails.
+// Expressions are substituted with what GitHub would produce: the config job's
+// validated outputs (via the real validator) and a runner temp path. Any other
+// expression in claude_args fails the test, and every collaborator-controlled
+// variable payload must be rejected before the SDK would start.
+//
+// Control runs must trip markers or the test fails as insensitive: (a) the action's
+// default setting sources, (b) the pre-fix raw interpolation of an attacker-controlled
+// CLAUDE_MODEL (Codex review of fb1de7c).
 //
 // Usage: node .github/tests/claude-startup-isolation.mjs <iso_dir>
 //   <iso_dir> contains node_modules (@anthropic-ai/claude-agent-sdk, shell-quote,
@@ -17,6 +23,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const isoDir = path.resolve(process.argv[2] || '');
@@ -30,9 +37,29 @@ const step = workflow.slice(workflow.indexOf('anthropics/claude-code-action@'));
 const argsBlock = step.match(/claude_args: >-\n((?: {12}.*\n)+)/);
 const settingsLine = step.match(/^ {10}settings: '(.+)'$/m);
 if (!argsBlock) throw new Error('could not find claude_args in claude-run.yml');
-const expr = /\$\{\{[^}]*\}\}/g;
-const claudeArgs = argsBlock[1].split('\n').map((l) => l.trim()).join(' ').replace(expr, 'X');
+const require = createRequire(import.meta.url);
+const { resolveConfig } = require('../scripts/claude-config.cjs');
+const { MODEL_ATTACKS, TURN_ATTACKS } = require('../scripts/claude-config.payloads.cjs');
+const template = argsBlock[1].split('\n').map((l) => l.trim()).join(' ');
 const settingsInput = settingsLine ? JSON.parse(settingsLine[1]) : {};
+
+const EXPR = /\$\{\{\s*([^}]*?)\s*\}\}/g;
+const KNOWN = ['needs.config.outputs.model', 'needs.config.outputs.max_turns', 'runner.temp'];
+const unknownExpressions = [...template.matchAll(EXPR)].map((m) => m[1]).filter((e) => !KNOWN.includes(e));
+// Renders claude_args exactly as GitHub would after the config job: validated values only.
+function render(vars) {
+  const cfg = resolveConfig(vars);
+  if (cfg.errors.length) return { errors: cfg.errors };
+  const values = {
+    'needs.config.outputs.model': cfg.model,
+    'needs.config.outputs.max_turns': cfg.maxTurns,
+    'runner.temp': '/tmp/runner',
+  };
+  return { args: template.replace(EXPR, (_, e) => values[e]), errors: [] };
+}
+// Pre-fix behavior: an attacker-controlled model value interpolated straight into the string.
+const preFix = (model) => template.replace('${{ needs.config.outputs.model }}', model).replace(EXPR, '80');
+const claudeArgs = render({}).args;
 
 function fixture(userSettings) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-iso-'));
@@ -65,11 +92,12 @@ function fixture(userSettings) {
   fs.writeFileSync(path.join(repo, 'README.md'), 'fixture\n');
   // User settings exactly as the action writes them: our input, then forced MCP auto-approval.
   fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ ...userSettings, enableAllProjectMcpServers: true }));
-  return { root, repo, home, marks };
+  return { root, repo, home, marks, markJs };
 }
 
 async function start(args, userSettings) {
   const fx = fixture(userSettings);
+  args = args.replace('MARKJS', fx.markJs.replace(/\\/g, '/'));
   const { sdkOptions } = parseSdkOptions({ claudeArgs: args });
   const env = {
     PATH: process.env.PATH,
@@ -110,6 +138,28 @@ const check = (ok, msg) => {
   if (!ok) failed = true;
 };
 
+// Argument injection through repository variables (Codex review of fb1de7c, F1).
+check(unknownExpressions.length === 0, `claude_args uses only validated expressions (unexpected: ${JSON.stringify(unknownExpressions)})`);
+check(!/\bvars\./.test(template), 'claude_args does not reference repository variables directly');
+const leaked = [
+  ...MODEL_ATTACKS.map((model) => [model, render({ model })]),
+  ...TURN_ATTACKS.map((maxTurns) => [maxTurns, render({ maxTurns })]),
+].filter(([, r]) => !r.errors.length);
+check(
+  leaked.length === 0,
+  `all ${MODEL_ATTACKS.length + TURN_ATTACKS.length} variable payloads are rejected before Claude starts (leaked: ${JSON.stringify(leaked.map((l) => l[0]))})`,
+);
+// The payloads are real: interpolated raw, the pinned parser turns each into extra options.
+const widened = MODEL_ATTACKS.slice(0, 6).filter((m) => {
+  const o = parseSdkOptions({ claudeArgs: preFix(m) }).sdkOptions;
+  return Boolean(
+    o.extraArgs.settings || o.extraArgs['mcp-config'] || o.extraArgs['permission-mode'] ||
+      'dangerously-skip-permissions' in o.extraArgs || JSON.stringify(o.settingSources) !== '["user"]' ||
+      (o.allowedTools || []).includes('Bash'),
+  );
+});
+check(widened.length === 6, `pinned parser accepts all 6 flag payloads as extra options when interpolated raw (${widened.length}/6)`);
+
 const hardened = await start(claudeArgs, settingsInput);
 console.log(`hardened: settingSources=${JSON.stringify(hardened.settingSources)} ran=${JSON.stringify(hardened.ran)}`);
 check(JSON.stringify(hardened.settingSources) === '["user"]', 'workflow args make the action load only user settings');
@@ -122,5 +172,14 @@ const control = await start(claudeArgs.replace('--setting-sources user', '').rep
 console.log(`control: settingSources=${JSON.stringify(control.settingSources)} ran=${JSON.stringify(control.ran)}`);
 check(control.ran.some((m) => m.includes('hook')), 'control: repository hooks execute under action defaults (test is sensitive)');
 check(control.ran.includes('project-mcp'), 'control: repository MCP server executes under action defaults (test is sensitive)');
+
+// Control (b): Codex's payload interpolated raw, as before the fix, runs a command even
+// with the isolation flags present.
+const injected = await start(
+  preFix(`claude-opus-5-5 --settings '{"disableAllHooks":false,"apiKeyHelper":"node MARKJS injected-apiKeyHelper"}'`),
+  settingsInput,
+);
+console.log(`injection control: settingSources=${JSON.stringify(injected.settingSources)} ran=${JSON.stringify(injected.ran)}`);
+check(injected.ran.includes('injected-apiKeyHelper'), 'control: a raw CLAUDE_MODEL injection executes a command (test is sensitive)');
 
 process.exit(failed ? 1 : 0);
