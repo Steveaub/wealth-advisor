@@ -1,3 +1,4 @@
+import { guardedProviderFetch } from './network-policy.server';
 import { assertConsent, type Connection } from './contracts';
 import { readPlaidSandboxTransactions } from './plaid.server';
 interface Configuration {
@@ -9,7 +10,7 @@ interface Configuration {
 /** Server service methods only. Authenticated caller/vault and durable consent must wrap these before any route exposure. */
 export function createPlaidSandboxLifecycle(
   config: Configuration,
-  transport: typeof fetch = fetch,
+  transport: typeof fetch = guardedProviderFetch('plaid-sandbox'),
 ) {
   async function post(path: string, body: Record<string, unknown>, revokeOnly = false) {
     if (typeof window !== 'undefined') throw new Error('Provider transport is server-only');

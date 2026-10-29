@@ -1,3 +1,4 @@
+import { guardedProviderFetch } from './network-policy.server';
 import { assertConsent, cents, type Connection, type ImportBatch } from './contracts';
 interface PlaidAccount {
   account_id: string;
@@ -34,7 +35,7 @@ export async function readPlaidSandboxAccounts(
     clientId: string;
     secret: string;
   },
-  transport: typeof fetch = fetch,
+  transport: typeof fetch = guardedProviderFetch('plaid-sandbox'),
 ): Promise<ImportBatch> {
   serverOnly();
   assertConsent(input.connection, input.userId, 'accounts:read');
@@ -96,7 +97,7 @@ export async function readPlaidSandboxTransactions(
     secret: string;
     cursor?: string;
   },
-  transport: typeof fetch = fetch,
+  transport: typeof fetch = guardedProviderFetch('plaid-sandbox'),
 ) {
   serverOnly();
   assertConsent(input.connection, input.userId, 'transactions:read');
