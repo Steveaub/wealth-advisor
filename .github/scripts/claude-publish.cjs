@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { sha256, LABELS, PUBLISHER } = require('./claude-preflight.cjs');
+const { requiredWorkflowProblem, REQUIRED_WORKFLOW } = require('./claude-governance.cjs');
 
 const MAX_PATCH_BYTES = 2_000_000;
 const MAX_FILES = 100;
@@ -99,6 +100,26 @@ async function approvalErrors(github, { owner, repo }, inputs) {
   return errors;
 }
 
+// GITHUB_TOKEN pushes start no pull_request workflows, but workflow_dispatch is allowed,
+// so the publisher starts the default branch's required checks on Claude's branch.
+// Preflight already required the reviewed workflow at the approved base; this re-checks
+// the pushed ref and reports the exact reason when dispatch is impossible or fails.
+async function dispatchRequiredChecks(github, core, { owner, repo, ref, defaultBranch }) {
+  const problem = await requiredWorkflowProblem(github, { owner, repo, ref, defaultBranch });
+  if (problem) {
+    core.warning(problem);
+    return `Required checks were NOT dispatched: ${problem}`;
+  }
+  try {
+    await github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: path.basename(REQUIRED_WORKFLOW), ref });
+    return 'Required checks (`automation-tests`, `startup-isolation`) were dispatched on this branch.';
+  } catch (e) {
+    const detail = `HTTP ${e.status ?? '?'}: ${String(e.message).slice(0, 200)}`;
+    core.warning(`Dispatch of ${REQUIRED_WORKFLOW} failed (${detail})`);
+    return `Required checks were NOT dispatched: the dispatch request failed (${detail}).`;
+  }
+}
+
 function readOr(file, fallback = '') {
   try {
     return fs.readFileSync(file, 'utf8');
@@ -183,17 +204,12 @@ async function publish({ github, context, core, exec }) {
     },
   });
 
-  // GITHUB_TOKEN pushes start no pull_request workflows, but workflow_dispatch is allowed.
-  // This makes the default branch's required checks report on Claude's PRs.
-  const checksNote = await github.rest.actions
-    .createWorkflowDispatch({ owner, repo, workflow_id: 'automation-checks.yml', ref: inputs.target_branch })
-    .then(
-      () => 'Required checks (`automation-tests`, `startup-isolation`) were dispatched on this branch.',
-      (e) => {
-        core.warning(`Could not dispatch Automation checks: ${e.message}`);
-        return 'Required checks could not be dispatched (this base has no `automation-checks.yml`); they must run before a merge into the default branch.';
-      },
-    );
+  const checksNote = await dispatchRequiredChecks(github, core, {
+    owner,
+    repo,
+    ref: inputs.target_branch,
+    defaultBranch: context.payload.repository?.default_branch || 'main',
+  });
   const tests = [testSection(testOut, inputs.test_command), `- ${checksNote}`].join('\n');
   const provenance = `Approved digest \`sha256:${inputs.digest}\` · base \`${inputs.base_sha}\` · [run](${runUrl})`;
 
@@ -225,4 +241,4 @@ async function publish({ github, context, core, exec }) {
   core.setOutput('reported', 'true');
 }
 
-module.exports = { publish, validateChanges, parseRawZ, globToRegExp, approvalErrors, ALWAYS_DENIED };
+module.exports = { publish, validateChanges, parseRawZ, globToRegExp, approvalErrors, dispatchRequiredChecks, ALWAYS_DENIED };

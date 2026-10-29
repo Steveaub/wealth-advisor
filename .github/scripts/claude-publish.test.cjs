@@ -92,3 +92,48 @@ test('F2/F3: remediation publishes only onto the unchanged PR head', async () =>
   assert.ok((await approvalErrors(github({}, '@claude edited'), ctx, inputs)).length);
   assert.ok((await approvalErrors(github({ state: 'closed' }), ctx, inputs)).length);
 });
+
+test('F3: dispatch reports the exact cause: missing workflow, mismatch, or API failure', async () => {
+  const { dispatchRequiredChecks } = require('./claude-publish.cjs');
+  const { compliantState, governanceRequest } = require('./claude-governance.fixture.cjs');
+  const run = async (mutate, dispatchError) => {
+    const s = compliantState();
+    mutate(s);
+    const calls = [];
+    const github = {
+      request: governanceRequest(s),
+      rest: {
+        actions: {
+          createWorkflowDispatch: async (p) => {
+            calls.push(p);
+            if (dispatchError) throw Object.assign(new Error(dispatchError.message), { status: dispatchError.status });
+          },
+        },
+      },
+    };
+    const warnings = [];
+    const note = await dispatchRequiredChecks(github, { warning: (w) => warnings.push(w) }, { owner: 'o', repo: 'r', ref: 'claude/issue-7-x', defaultBranch: 'main' });
+    return { note, calls, warnings };
+  };
+  const ok = await run(() => {});
+  assert.match(ok.note, /were dispatched/);
+  assert.deepEqual(ok.calls, [{ owner: 'o', repo: 'r', workflow_id: 'automation-checks.yml', ref: 'claude/issue-7-x' }]);
+
+  const missing = await run((s) => (s.workflowBlobs['claude/issue-7-x'] = null));
+  assert.match(missing.note, /NOT dispatched: .*does not exist at `claude\/issue-7-x`/);
+  assert.equal(missing.calls.length, 0, 'no dispatch when the workflow is absent');
+
+  const differs = await run((s) => (s.workflowBlobs['claude/issue-7-x'] = 'd'.repeat(40)));
+  assert.match(differs.note, /differs from `main`/);
+  assert.equal(differs.calls.length, 0);
+
+  for (const err of [
+    { status: 403, message: 'Resource not accessible by integration' },
+    { status: 422, message: "Workflow does not have 'workflow_dispatch' trigger" },
+  ]) {
+    const failed = await run(() => {}, err);
+    assert.ok(failed.note.includes(`dispatch request failed (HTTP ${err.status}: `), failed.note);
+    assert.ok(failed.note.includes(err.message), 'original error text is preserved');
+    assert.doesNotMatch(failed.note, /does not exist/, 'API failures are not reported as a missing workflow');
+  }
+});

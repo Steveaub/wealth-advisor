@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { runImplement, runRemediate, parseHandoff, triggerErrors, sha256 } = require('./claude-preflight.cjs');
-const { compliantState, governanceRequest } = require('./claude-governance.fixture.cjs');
+const { compliantState, governanceRequest, TEST_POLICY } = require('./claude-governance.fixture.cjs');
 
 const SHA = 'a'.repeat(40);
 const body = (overrides = {}) => {
@@ -62,7 +62,8 @@ function mock(o = {}) {
   process.env.TRIGGERING_ACTOR = o.triggeringActor ?? 'Steveaub';
   process.env.RUN_ATTEMPT = o.runAttempt ?? '1';
   const core = { setOutput: (k, v) => (calls.outputs[k] = v), notice: (m) => (calls.notice = m) };
-  return { args: { github, context, core }, calls };
+  const policy = 'policy' in o ? o.policy : TEST_POLICY;
+  return { args: { github, context, core, policy }, calls };
 }
 
 test('parses a complete handoff including test command and allowed paths', () => {
@@ -221,4 +222,59 @@ test('an unprotected development base is accepted when the default branch is gov
   const { args, calls } = mock();
   await runImplement(args);
   assert.equal(calls.outputs.approved, 'true');
+});
+
+test('F1: the shipped policy has no trusted check producer, so every run is refused', async () => {
+  const { args, calls } = mock({ policy: undefined });
+  await runImplement(args);
+  assert.equal(calls.outputs.approved, 'false');
+  assert.match(calls.comments[0], /trusted check producer|no trusted producer/);
+});
+
+test('F2: unobtainable governance evidence blocks with an explicit Unverified reason', async () => {
+  for (const fail of [{ ruleset: { status: 404 } }, { codeownersErrors: { status: 403 } }, { rules: { status: 500 } }]) {
+    const governance = compliantState();
+    governance.fail = fail;
+    const { args, calls } = mock({ governance });
+    await runImplement(args);
+    assert.equal(calls.outputs.approved, 'false', JSON.stringify(fail));
+    assert.match(calls.comments[0], /Unverified:/);
+  }
+});
+
+test('F2: admin-only evidence is stated in the pickup comment, not hidden', async () => {
+  const governance = compliantState();
+  delete governance.rulesets[101].bypass_actors;
+  const { args, calls } = mock({ governance });
+  await runImplement(args);
+  assert.equal(calls.outputs.approved, 'true');
+  assert.match(calls.comments[0], /Governance qualification: .*visible only to admins/);
+});
+
+test('F3: an approved base without the reviewed required-check workflow is refused', async () => {
+  for (const [blob, pattern] of [
+    [null, /does not exist at `a{40}`/],
+    ['b'.repeat(40), /differs from `main`/],
+  ]) {
+    const governance = compliantState();
+    governance.workflowBlobs['a'.repeat(40)] = blob;
+    const { args, calls } = mock({ governance });
+    await runImplement(args);
+    assert.equal(calls.outputs.approved, 'false');
+    assert.match(calls.comments[0], pattern);
+  }
+  const governance = compliantState();
+  governance.fail.workflow = { status: 403, message: 'Resource not accessible by integration', ref: 'a'.repeat(40) };
+  const { args, calls } = mock({ governance });
+  await runImplement(args);
+  assert.match(calls.comments[0], /could not be read \(HTTP 403: Resource not accessible by integration\)/);
+});
+
+test('F3: remediation checks the workflow at the PR head', async () => {
+  const governance = compliantState();
+  governance.workflowBlobs[goodPr.head.sha] = null;
+  const { args, calls } = remediation({ governance });
+  await runRemediate(args);
+  assert.equal(calls.outputs.approved, 'false');
+  assert.match(calls.comments[0], /does not exist at `c{40}`/);
 });

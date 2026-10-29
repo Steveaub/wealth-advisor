@@ -4,7 +4,7 @@
 // unexpected blocks and is explained on the issue or PR.
 
 const crypto = require('node:crypto');
-const { governanceErrors } = require('./claude-governance.cjs');
+const { governanceErrors, requiredWorkflowProblem } = require('./claude-governance.cjs');
 
 const LABELS = {
   approve: 'ready-for-claude',
@@ -86,9 +86,15 @@ function triggerErrors({ owner, triggeringActor, runAttempt }) {
 // Those protections also keep these gates, the trusted scripts and the launch-value
 // allowlist from changing without Code Owner review. Development bases are not
 // required to be protected: Claude only ever pushes its own claude/* branch.
-async function protectionErrors(github, owner, repo, defaultBranch) {
-  const { errors } = await governanceErrors(github, { owner, repo, branch: defaultBranch });
-  return errors;
+// Missing or unobtainable evidence blocks, exactly like a missing protection.
+async function governanceGate(github, { owner, repo, defaultBranch, ref, policy }) {
+  const g = await governanceErrors(github, { owner, repo, branch: defaultBranch }, policy);
+  const reasons = [...g.errors, ...g.unresolved.map((u) => `Unverified: ${u}`)];
+  // The approved revision must carry the reviewed required-check workflow, or the PR
+  // cannot receive its required checks (Codex review of b809a44, finding 3).
+  const workflow = await requiredWorkflowProblem(github, { owner, repo, ref, defaultBranch });
+  if (workflow) reasons.push(workflow);
+  return { reasons, qualifications: g.qualifications };
 }
 
 async function nonOwnerEditors(github, owner, repo, number) {
@@ -109,7 +115,7 @@ function env(context) {
   };
 }
 
-async function runImplement({ github, context, core }) {
+async function runImplement({ github, context, core, policy }) {
   const { owner, repo, runUrl, defaultBranch, ...trigger } = env(context);
   const issueNumber = context.payload.issue.number;
   const approvedBody = context.payload.issue.body || ''; // snapshot at the moment of approval
@@ -143,6 +149,7 @@ async function runImplement({ github, context, core }) {
   };
 
   const reasons = [];
+  let qualifications = [];
   if (issue.pull_request) reasons.push('Handoffs must be issues, not pull requests.');
   if (issue.state !== 'open') reasons.push('Issue is not open.');
   if (issue.user.login !== owner) reasons.push(`Issue author @${issue.user.login} is not the repository owner.`);
@@ -163,7 +170,9 @@ async function runImplement({ github, context, core }) {
           `Base \`${handoff.baseBranch}\` moved: approved \`${handoff.baseSha.slice(0, 12)}\`, current \`${branch.commit.sha.slice(0, 12)}\`.`,
         );
       }
-      reasons.push(...(await protectionErrors(github, owner, repo, defaultBranch)));
+      const gate = await governanceGate(github, { owner, repo, defaultBranch, ref: handoff.baseSha, policy });
+      reasons.push(...gate.reasons);
+      qualifications = gate.qualifications;
     } catch (e) {
       reasons.push(`Base branch \`${handoff.baseBranch}\` could not be verified (${e.status || e.message}).`);
     }
@@ -195,6 +204,7 @@ async function runImplement({ github, context, core }) {
       `- Base: \`${handoff.baseBranch}\` @ \`${handoff.baseSha}\``,
       `- Work branch: \`${workBranch}\``,
       `- Test command: ${handoff.testCommand ? `\`${handoff.testCommand}\`` : '_none_'}`,
+      ...qualifications.map((q) => `- Governance qualification: ${q}`),
       `- [Workflow run](${runUrl})`,
       '<!-- ai-workflow:claude-started -->',
     ].join('\n'),
@@ -212,7 +222,7 @@ async function runImplement({ github, context, core }) {
   core.setOutput('allowed_paths', JSON.stringify(handoff.allowedPaths));
 }
 
-async function runRemediate({ github, context, core }) {
+async function runRemediate({ github, context, core, policy }) {
   const { owner, repo, runUrl, defaultBranch, ...trigger } = env(context);
   const prNumber = context.payload.issue.number;
   const comment = context.payload.comment;
@@ -247,7 +257,7 @@ async function runRemediate({ github, context, core }) {
     handoff = parseHandoff(handoffBody);
     reasons.push(...handoff.errors.map((e) => `Handoff #${marker[1]}: ${e}`));
   }
-  if (!reasons.length) reasons.push(...(await protectionErrors(github, owner, repo, defaultBranch)));
+  if (!reasons.length) reasons.push(...(await governanceGate(github, { owner, repo, defaultBranch, ref: pr.head.sha, policy })).reasons);
 
   if (reasons.length) {
     await github.rest.issues.createComment({
@@ -278,7 +288,7 @@ module.exports = {
   parseHandoff,
   parseSections,
   triggerErrors,
-  protectionErrors,
+  governanceGate,
   sha256,
   LABELS,
   PUBLISHER,

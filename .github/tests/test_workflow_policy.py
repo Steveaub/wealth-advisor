@@ -291,7 +291,10 @@ class RequiredChecksContract(unittest.TestCase):
         )
         self.assertEqual(holders, [("claude-implement.yml", "run"), ("claude-remediate.yml", "run"), ("claude-run.yml", "publish")])
         publisher = read(os.path.join(ROOT, ".github", "scripts", "claude-publish.cjs"))
-        self.assertIn("workflow_id: 'automation-checks.yml'", publisher)
+        self.assertIn("workflow_id: path.basename(REQUIRED_WORKFLOW)", publisher)
+        governance = read(os.path.join(ROOT, ".github", "scripts", "claude-governance.cjs"))
+        self.assertIn("const REQUIRED_WORKFLOW = '.github/workflows/automation-checks.yml';", governance)
+        self.assertIn("automation-checks.yml", WORKFLOWS)
         self.assertNotRegex(publisher, r"createReview|submitReview|APPROVE", "automation must never approve")
 
     def test_no_restrict_updates_dependency(self):

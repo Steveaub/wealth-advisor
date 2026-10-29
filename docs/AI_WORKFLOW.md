@@ -19,7 +19,8 @@ GitHub is the only hand-off channel between agents. No chat-to-chat relay, no or
    - the issue text is byte-for-byte the text at approval time, and no one else has edited it;
    - required sections are present and the approval box is ticked;
    - the base branch head equals the approved 40-character SHA;
-   - the default branch's governance is in place (ruleset, CODEOWNERS, required checks; see *Governance*);
+   - the default branch's governance is in place and fully evidenced (ruleset, CODEOWNERS, required checks from a trusted producer; see *Governance*). Evidence the token cannot read blocks the run;
+   - the approved base carries `.github/workflows/automation-checks.yml` byte-identical to the default branch's, so the PR can receive its required checks;
    - no other Claude task is running or open for this issue.
 
    Otherwise it explains why, labels `claude-blocked`, and stops.
@@ -127,7 +128,7 @@ Automated tests cover all of this: `automation-checks.yml` (below).
 
 Environments and rulesets on private repositories need GitHub Pro, Team or Enterprise. This repository's API already reports branch-protection support.
 
-1. **Default-branch governance.** Configure it exactly as in *Governance → Required configuration* below, then run `node .github/scripts/claude-governance.cjs Steveaub/wealth-advisor`. It must print `ready`. Preflight runs the same check and refuses every Claude run until it passes.
+1. **Default-branch governance.** Configure it exactly as in *Governance → Required configuration* below, then run `node .github/scripts/claude-governance.cjs Steveaub/wealth-advisor`. It must print `READY`. `UNVERIFIED` means evidence could not be read; `NOT READY` means configuration is missing. Preflight runs the same check and refuses every Claude run unless it is READY. A workflow token cannot see bypass actors, so preflight's READY is *qualified* and says so in its pickup comment; your admin run is the authoritative bypass audit.
 2. **Environments.** Settings → Environments → New environment, three times. For each, set Deployment branches and tags to **Selected branches** → add `main`:
    - `claude-ai`: secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`), *or* `ANTHROPIC_API_KEY` (a spend-limited Console key).
    - `claude-publish`: no secrets. Optional: Required reviewers → yourself, to approve each publication.
@@ -151,7 +152,7 @@ Environments and rulesets on private repositories need GitHub Pro, Team or Enter
 | Who merges | Only the ruleset bypass actor (the founder) | Any maintainer, when the rules allow it |
 | Bypass | Founder as *Always* bypass, required | None required. App and deploy-key bypass fails the check; a human bypass is allowed but reported (decision A). |
 | Sensitive changes | Implicitly all changes were founder-only | `.github/CODEOWNERS` paths need a Code Owner approval |
-| CI | Path-filtered, not required | `automation-tests` and `startup-isolation` run on every PR, are required, and are pinned to GitHub Actions. The publisher dispatches them on Claude's branches. |
+| CI | Path-filtered, not required | `automation-tests` and `startup-isolation` run on every PR and are required. They must be pinned to a **trusted check producer** (decision E); a GitHub Actions pin is rejected. The publisher dispatches them on Claude's branches after verifying the workflow there. |
 
 ### Required configuration (default branch)
 
@@ -163,17 +164,18 @@ Edit the existing **Protect main** ruleset (Settings → Rules → Rulesets). Ta
   - **Dismiss stale pull request approvals when new commits are pushed**: on;
   - **Require review from Code Owners**: on;
   - Require conversation resolution: on (already set).
-- **Require status checks to pass**: add `automation-tests` and `startup-isolation` with source **GitHub Actions**. Leave "require branches to be up to date" off.
+- **Require status checks to pass**: `automation-tests` and `startup-isolation`, with the source set to the **trusted check producer chosen in decision E**. Leave "require branches to be up to date" off. Until decision E is made, governance is NOT READY by design.
 
 Add the two required checks only after this PR's latest CI run reports them under these names. Otherwise PR #36 itself cannot satisfy them.
 
 | Requirement | Enforced by GitHub? | How |
 |---|---|---|
 | Changes reach `main` only through PRs; no force push or deletion | Yes | Ruleset rules above; no bypass actors |
-| Automation checks pass | Yes | Required status checks pinned to the GitHub Actions app (id 15368). A same-named status from another source does not count. |
+| Automation checks pass, from the intended workflow | **Not yet** (decision E) | A repository ruleset can pin a required check only to an *app*. Every workflow on every branch posts as GitHub Actions (15368). A collaborator with write access can push a branch whose workflow creates green `automation-tests` / `startup-isolation` check runs on another PR's head commit, and a 15368 pin accepts them. Binding a check to a specific workflow file ("Require workflows to pass") is documented only for organization and enterprise rulesets; this repository is user-owned. The governance check therefore rejects a 15368 pin and is never READY until a producer branch workflows cannot impersonate is chosen. |
 | Sensitive paths need independent approval | Yes, with caveats | `require_code_owner_review` + `.github/CODEOWNERS` on `main`. GitHub reads CODEOWNERS **from the base branch** and enforces it **only** where a ruleset requires Code Owner review. Owners need write access. The PR author cannot approve their own PR. An approval from `github-actions[bot]` or another app is never a Code Owner approval. CODEOWNERS alone does **not** block pushes; the pull-request rule does. The CODEOWNERS file is itself owned. |
 | Claude cannot approve or merge its own changes | Yes | Claude's job holds only a read-only token. The publisher never calls review or merge APIs (lint-enforced). `allow_auto_merge` is off. A Claude PR touching a sensitive path needs a human Code Owner. |
-| No AI-agent bypass | Partly | Preflight fails if the workflow token can bypass. The admin-run CLI fails on app or deploy-key bypass actors. Workflow tokens cannot see bypass lists, so the founder runs the CLI after any ruleset change. |
+| No AI-agent bypass | Partly | Preflight fails if the workflow token can bypass, or if the ruleset does not report it. The admin-run CLI fails on app or deploy-key bypass actors. Workflow tokens cannot see bypass lists, so preflight's result is qualified and the founder runs the CLI after any ruleset change. |
+| Governance evidence is complete | Yes (fail closed) | Every read is classified ok / missing (404) / unavailable. A missing CODEOWNERS file is a configuration error. Unreadable rules, a 404 or 403 on a referenced ruleset, unavailable CODEOWNERS validation, or incomplete bodies are `UNVERIFIED` and block. |
 | Codex / Antigravity review | **No** (advisory) | Their reviews are comments (`COMMENTED`), not GitHub approvals, and cannot be required. Required conversation resolution makes their inline threads block merging until someone resolves them. |
 | Whether a change is a "major" product or architecture decision | **No** (human judgment) | Code-owned docs (`ARCHITECTURE.md`, `DECISIONS.md`, `MASTER_PRD.md`) catch explicit changes. Decisions buried in code need ChatGPT, Codex and Antigravity to flag them, and a maintainer to route them to the founder. |
 
@@ -203,6 +205,15 @@ Development bases (stacked `feat/*`, `fix/*` and similar) are not governed by th
   - *C2:* a dedicated publisher GitHub App whose token starts all PR workflows. This is one new, narrowly scoped credential in `claude-publish`.
   - *C3:* add `workflow_dispatch` to `ci.yml` on the application branches so the publisher can dispatch it. That is an application-branch change, out of scope here.
 - **D. Routine approvals.** *0 (implemented, per the principle).* *1:* every PR needs another person's approval, which today blocks every founder-authored PR (see A).
+- **E. Trusted producer for required checks (blocks activation).** Required checks must come from the intended workflow at a reviewed revision, which a GitHub Actions app pin cannot express.
+  - *E1, attester GitHub App (recommended; no plan change):*
+    - Create a private GitHub App ("wealth-advisor-ci-attester") with `checks: write` and `contents: read`. Keep its key in an Environment that only `main` can deploy to, so branch workflows cannot obtain it.
+    - A `workflow_run` workflow (always default-branch code) re-checks each completed `Automation checks` run: the expected workflow path, success of both jobs, and the workflow file's blob at the run's commit equal to `main`'s. It then posts `automation-tests` / `startup-isolation` as the App, and the ruleset pins the checks to that App's id. A collaborator's branch workflow can run, but it cannot post as the App.
+    - Cost: one new credential, about 100 lines of trusted code, and its tests.
+  - *E2, organization ruleset "Require workflows to pass":* move the repository into a GitHub organization and require `automation-checks.yml` at a pinned ref there. Private repositories need an organization plan that supports required workflows (Team or Enterprise). This is a plan and ownership change.
+  - *E3, trust-based (no technical control):* accept that anyone with write access is trusted with CI integrity. Set `TRUSTED_CHECK_APP_ID` to 15368 in a reviewed PR and record the decision. This is only reasonable while you are the only collaborator.
+
+  Until one is chosen, `TRUSTED_CHECK_APP_ID` stays `null` and preflight refuses every run.
 
 ### Verified on this repository (2026-10-29)
 
@@ -211,15 +222,25 @@ Development bases (stacked `feat/*`, `fix/*` and similar) are not governed by th
 - The ruleset has no bypass actors (`current_user_can_bypass: never` for the admin).
 - PR check runs are emitted by the GitHub Actions app (id 15368).
 - Steveaub is the only collaborator. Codex posts `COMMENTED` reviews, not approvals.
-- `node .github/scripts/claude-governance.cjs Steveaub/wealth-advisor` currently reports **NOT READY**: Code Owner review, stale-approval dismissal, the two required checks and CODEOWNERS (lands on `main` with this PR) are missing. Preflight therefore refuses to run.
+- `node .github/scripts/claude-governance.cjs Steveaub/wealth-advisor` currently reports **NOT READY**: Code Owner review, stale-approval dismissal, the two required checks (with a trusted producer, decision E) and CODEOWNERS (lands on `main` with this PR) are missing. Preflight therefore refuses to run.
+- A read-only workflow token can read the branch rules, CODEOWNERS and the ruleset, but not its bypass actors (CI governance report).
 
 ## Dry run
 
-`main` is documentation only, so a dry run against it cannot exercise `npm ci`. The dry run instead uses **`automation/dry-run-app`**: a sandbox copy of the current application baseline (`feat/a002-foundation-unified-profile` @ `8db18894`). The automation never pushes to it, and PRs into it never touch product branches. Issue #37 is the prepared handoff:
+`main` is documentation only, so a dry run against it cannot exercise `npm ci`. The dry run instead uses **`automation/dry-run-app`**: a sandbox copy of the application baseline (`feat/a002-foundation-unified-profile` @ `8db18894`) plus this PR's automation files, so it carries `automation-checks.yml`. The automation never pushes to it, and PRs into it never touch product branches. Issue #37 is the prepared handoff:
 - a docs-only change, with `Allowed paths: docs/AUTOMATION_DRY_RUN.md`;
 - `Test command: npm ci && npm run check`, which proves the credential-free test job against the real app.
 
-To run it after merging this PR and completing setup: refresh the base SHA in #37 if the sandbox moved, then apply `ready-for-claude`. Expected result: a PR from `claude/issue-37-<digest>` into `automation/dry-run-app` that touches only that file, with test results in the body. Then comment `/antigravity-review` and check for a Codex review. Afterwards, delete the old `automation/dry-run` branch (a copy of documentation-only `main`, superseded).
+Preflight requires the base's `automation-checks.yml` to be byte-identical to the default branch's, and `workflow_dispatch` only works for workflows already on the default branch. So the sandbox becomes usable only after this PR merges.
+1. After merging this PR and completing setup, refresh the sandbox from `main`:
+   ```bash
+   git fetch origin && git switch -C sandbox origin/automation/dry-run-app && git merge --no-edit origin/main && git push origin sandbox:automation/dry-run-app
+   ```
+2. Put the new head SHA into #37 and apply `ready-for-claude`.
+
+Expected result: a PR from `claude/issue-37-<digest>` into `automation/dry-run-app` that touches only that file. It has the test-job result in the body and dispatched `automation-tests` / `startup-isolation` runs. Then comment `/antigravity-review` and check for a Codex review. Afterwards, delete the old `automation/dry-run` branch (a copy of documentation-only `main`, superseded).
+
+The same prerequisite applies to every approved base. The stacked feature branches do not carry `automation-checks.yml` yet. Merging `main` into a base before handing it to Claude changes that product branch, so it is the founder's call per branch.
 
 ## Enabling automatic Antigravity reviews later
 
