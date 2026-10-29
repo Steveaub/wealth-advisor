@@ -73,4 +73,4 @@ Full specification: [`WEALTH_ADVISOR_2_ARCHITECTURE.md`](WEALTH_ADVISOR_2_ARCHIT
 
 **Proposed implementation details (not founder-approved; open to review):** T1–T7 in the specification (client `AppState` with `localStorage`, one structured-output model call per turn, typed intents, engine-rendered result cards, rule-based findings, first-class goals, scripted advisor mode); the `provenance` field; the scenario, finding and action schemas; the Tier 1 / Tier 2 cut line.
 
-**Open founder decisions:** recommendation rules and the 8% debt-rate *screening* default (F1); Tier 1 scope commitment (F2); Jordan home-purchase golden scenario (F3); single user-estimated post-purchase housing cost instead of a mortgage model (F4). See section 6 of the specification.
+**Open founder decisions:** recommendation rules and the 8% debt-rate *screening* default (F1); Tier 1 scope and two parallel build sessions (F2; one session alone cannot finish Tier 1 in time); Jordan home-purchase golden scenario, including the scenario C travel cut through month 35 (F3); single user-estimated post-purchase housing cost instead of a mortgage model (F4). See section 6 of the specification.
