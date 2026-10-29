@@ -171,6 +171,7 @@ export function runHomeScenario(
       postPurchase: {
         runwayMonths: after.input.emergency.emergencyRunwayMonths,
         topUpCents: after.input.topUpCents,
+        reserveTargetCents: after.input.emergency.reserveTargetCents,
         roomCents: postRoom(purchase + 1, windows),
         topUpMonths,
       },

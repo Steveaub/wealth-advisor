@@ -1,8 +1,5 @@
-import type { EngineSnapshot } from '@/lib/finance/snapshot';
 import type { Trace } from '@/lib/finance/trace';
-import type { Action } from '@/lib/actions/contracts';
 import type { FactField } from '@/lib/profile/facts';
-import type { PlanningInputs } from '@/lib/profile/planning';
 import type { Scenario } from '@/lib/scenarios/contracts';
 
 export const RULES_VERSION = '2026-10-29.1';
@@ -36,12 +33,5 @@ export interface Finding {
   trace: Trace;
 }
 
-/** B0 stub: the contract is fixed; B4 implements it. Order: severity, goal priority, rule order. */
-export function recommend(_inputs: PlanningInputs, _results: EngineSnapshot): Finding[] {
-  return [];
-}
-
-/** B0 stub: the contract is fixed; B4 implements it. Rejects dependency cycles. */
-export function buildPlan(_scenario: Scenario, _findings: readonly Finding[]): Action[] {
-  return [];
-}
+export { recommend } from './recommend';
+export { buildPlan, assertAcyclic } from './plan';
