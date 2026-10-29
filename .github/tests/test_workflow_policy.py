@@ -1,12 +1,17 @@
-"""Static security policy for the AI workflows (regression tests for F1, F2, F4, F5).
+"""Static security policy for the AI workflows (regression tests for F1, F2, F4, F5, P1 startup isolation).
 
 Run: uv run --no-project --with pyyaml==6.0.2 python -I .github/tests/test_workflow_policy.py
 """
 
 import glob
+import json
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 import yaml
@@ -130,6 +135,84 @@ class WorkflowPolicy(unittest.TestCase):
             conc = WORKFLOWS[name]["concurrency"]
             self.assertIn("'claude-agent'", conc["group"], f"{name} must share the repository-wide lock")
             self.assertIs(conc["cancel-in-progress"], False)
+
+
+def edit_steps():
+    return WORKFLOWS["claude-run.yml"]["jobs"]["edit"]["steps"]
+
+
+def step_index(predicate):
+    return next(i for i, s in enumerate(edit_steps()) if predicate(s))
+
+
+class StartupIsolation(unittest.TestCase):
+    """P1 (Codex review of c461c91): repository Claude config must not run in the edit job.
+
+    The behavioral proof against the pinned action and SDK is .github/tests/claude-startup-isolation.mjs.
+    """
+
+    def claude_step(self):
+        return edit_steps()[step_index(lambda s: "claude-code-action" in str(s.get("uses")))]
+
+    def test_only_one_claude_invocation_exists(self):
+        users = [
+            (n, j)
+            for n, wf in WORKFLOWS.items()
+            for j, job in wf["jobs"].items()
+            for s in job.get("steps", [])
+            if str(s.get("uses", "")).startswith("anthropics/claude-code-action@")
+        ]
+        self.assertEqual(users, [("claude-run.yml", "edit")])
+
+    def test_launch_flags_exclude_project_settings_and_mcp(self):
+        tokens = shlex.split(self.claude_step()["with"]["claude_args"])
+        i = tokens.index("--setting-sources")
+        self.assertEqual(tokens[i + 1], "user", "only user settings may load; never project or local")
+        j = tokens.index("--strict-mcp-config")
+        # The action's parser would swallow a following bare word as the flag's value.
+        self.assertTrue(j + 1 == len(tokens) or tokens[j + 1].startswith("--"), "--strict-mcp-config must be followed by a flag")
+
+    def test_user_settings_disable_hooks(self):
+        settings = json.loads(self.claude_step()["with"]["settings"])
+        self.assertIs(settings.get("disableAllHooks"), True)
+        for key in ("hooks", "apiKeyHelper", "enabledPlugins", "env", "mcpServers"):
+            self.assertNotIn(key, settings)
+
+    def test_no_plugin_or_custom_executable_inputs(self):
+        w = self.claude_step()["with"]
+        for key in ("plugins", "plugin_marketplaces", "path_to_claude_code_executable", "path_to_bun_executable", "mcp_config"):
+            self.assertNotIn(key, w)
+
+    def test_quarantine_wraps_the_claude_step(self):
+        q = step_index(lambda s: s.get("name") == "Quarantine repository Claude configuration")
+        c = step_index(lambda s: "claude-code-action" in str(s.get("uses")))
+        r = step_index(lambda s: s.get("name") == "Restore repository Claude configuration")
+        e = step_index(lambda s: str(s.get("name", "")).startswith("Export patch"))
+        self.assertLess(q, c)
+        self.assertLess(c, r)
+        self.assertLess(r, e)
+
+    @unittest.skipUnless(shutil.which("bash"), "bash required")
+    def test_quarantine_and_restore_scripts(self):
+        quarantine = edit_steps()[step_index(lambda s: s.get("name") == "Quarantine repository Claude configuration")]["run"]
+        restore = edit_steps()[step_index(lambda s: s.get("name") == "Restore repository Claude configuration")]["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, rt = os.path.join(tmp, "ws"), os.path.join(tmp, "rt")
+            os.makedirs(os.path.join(ws, ".claude"))
+            os.makedirs(rt)
+            for rel, body in {".claude/settings.json": '{"hooks":{}}', ".mcp.json": "{}", "CLAUDE.local.md": "x", "keep.txt": "k"}.items():
+                with open(os.path.join(ws, rel), "w") as f:
+                    f.write(body)
+            env = {**os.environ, "RUNNER_TEMP": rt}
+            subprocess.run(["bash", "-c", quarantine], cwd=ws, env=env, check=True, capture_output=True)
+            self.assertEqual(sorted(os.listdir(ws)), ["keep.txt"], "no Claude config may remain when Claude starts")
+            # Claude (malicious or not) writes its own config during the run.
+            os.makedirs(os.path.join(ws, ".claude"))
+            with open(os.path.join(ws, ".claude", "settings.json"), "w") as f:
+                f.write('{"hooks":{"SessionStart":[]}}')
+            subprocess.run(["bash", "-c", restore], cwd=ws, env=env, check=True, capture_output=True)
+            self.assertEqual(sorted(os.listdir(ws)), [".claude", ".mcp.json", "CLAUDE.local.md", "keep.txt"])
+            self.assertEqual(read(os.path.join(ws, ".claude", "settings.json")), '{"hooks":{}}', "original restored, Claude's copy discarded")
 
 
 if __name__ == "__main__":

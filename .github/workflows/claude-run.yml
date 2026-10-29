@@ -50,11 +50,23 @@ jobs:
           cp -a .git "$RUNNER_TEMP/pristine.git"
           mkdir -p "$RUNNER_TEMP/claude-out"
 
+      # Layer 2 of startup isolation: no repository Claude configuration (settings,
+      # hooks, plugins, agents, skills, MCP servers) is present when Claude starts.
+      - name: Quarantine repository Claude configuration
+        run: |
+          mkdir -p "$RUNNER_TEMP/claude-quarantine"
+          for p in .claude .mcp.json CLAUDE.local.md; do
+            if [ -e "$p" ] || [ -L "$p" ]; then mv "$p" "$RUNNER_TEMP/claude-quarantine/"; echo "quarantined $p"; fi
+          done
+
       - name: Run Claude Code (file tools only)
         uses: anthropics/claude-code-action@d70510b174a1244958df0b03166a54912811f3e6 # v1
         with:
           # Read-only job token instead of the Claude App's write-capable token.
           github_token: ${{ github.token }}
+          # Written to ~/.claude/settings.json by the action. The action also forces
+          # enableAllProjectMcpServers=true there; --strict-mcp-config below overrides it.
+          settings: '{"disableAllHooks":true}'
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: |
@@ -84,12 +96,28 @@ jobs:
                ## Financial/security/privacy considerations
                ## Assumptions, open decisions and documentation changes
                ## Reproduction/demo instructions
+          # Layer 1 of startup isolation: --setting-sources user skips the repository's
+          # .claude/settings*.json (hooks, apiKeyHelper, plugins, env); --strict-mcp-config
+          # ignores .mcp.json. Keep each flag followed by another --flag: the action's
+          # parser treats a following bare word as the flag's value.
+          # Verified by .github/tests/claude-startup-isolation.mjs.
           claude_args: >-
+            --setting-sources user
+            --strict-mcp-config
             --model ${{ vars.CLAUDE_MODEL || 'claude-opus-5-5' }}
             --max-turns ${{ vars.CLAUDE_MAX_TURNS || '80' }}
             --add-dir ${{ runner.temp }}/claude-out
             --allowedTools "Read,Edit,Write,Glob,Grep,TodoWrite"
             --disallowedTools "Bash,WebFetch,WebSearch,NotebookEdit"
+
+      - name: Restore repository Claude configuration
+        run: |
+          for p in .claude .mcp.json CLAUDE.local.md; do
+            rm -rf "$p" # anything Claude created here is discarded; these paths are never published
+            if [ -e "$RUNNER_TEMP/claude-quarantine/$p" ] || [ -L "$RUNNER_TEMP/claude-quarantine/$p" ]; then
+              mv "$RUNNER_TEMP/claude-quarantine/$p" .
+            fi
+          done
 
       - name: Export patch with pristine git metadata (hooks and fsmonitor disabled)
         run: |

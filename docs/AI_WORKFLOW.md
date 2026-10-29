@@ -99,6 +99,7 @@ Markers are not authentication. The publisher strips HTML comments from Claude's
 | Secrets unreachable from other refs | Environments `claude-ai`, `claude-publish`, `ai-review` accept only the default branch (GitHub-enforced, independent of YAML) | F1 |
 | Trusted scripts at a fixed revision | Every trusted checkout pins `github.workflow_sha` | F1 |
 | Default branch cannot be altered to weaken gates | Ruleset "Restrict updates" (founder bypass only) | F1, F2 |
+| Repository Claude configuration cannot execute when Claude starts | Two independent layers in `edit`. (1) `--setting-sources user` (the repository's `.claude/settings*.json` and its hooks, `apiKeyHelper`, plugins and `env` are not loaded), `--strict-mcp-config` (`.mcp.json` ignored, overriding the action's forced `enableAllProjectMcpServers`) and user setting `disableAllHooks`. (2) `.claude/`, `.mcp.json` and `CLAUDE.local.md` are moved out of the worktree before Claude starts, then restored before the patch is exported. Applies to every base. | P1 (review of `c461c91`) |
 | Model and repository code never hold write credentials | `edit` uses a read-only `GITHUB_TOKEN` (no Claude App token, no `id-token`) with no shell tools; `test` has no credentials; `publish` runs no repository code | F2 |
 | Branch, file and merge limits are technical | Publisher path/mode/size validation; computed target branch; no `--force`; ruleset blocks merges and pushes to protected branches by anyone but the founder | F2 |
 | Approval is bound to content | sha256 of the issue text at labeling, re-checked at preflight and at publish; non-owner edits rejected; base pinned to a full SHA; branch name embeds the digest | F3 |
@@ -113,6 +114,7 @@ Automated tests cover all of this: `automation-checks.yml` (below).
 
 - **Untrusted test output.** The `test` job runs the repository's own scripts. It has no credentials, but it can lie about results or reach the network, and it can read the base checkout (already visible to anyone with repo read access). Its results are labeled "reported, not attested". Quality gates do not start automatically on PRs created with `GITHUB_TOKEN`. If you want them, push an empty commit or close and reopen the PR, or later add a dedicated publisher GitHub App.
 - **AI credential exposure to Claude's own process.** In `edit`, the Anthropic credential is in the environment of the Claude Code process. Without shell or web tools, Claude cannot exfiltrate it directly, but prompt injection could still place misleading content in the patch, which the publisher and the reviewers then check. Use a spend-limited API key or a dedicated subscription token.
+- **Startup isolation depends on the pinned action and SDK.** The behavioral test runs the action's own parser and the Agent SDK version from its lockfile (`0.3.312` at action `d70510b`). Re-run `automation-checks` whenever the action pin changes; the test fails if settings loading changes. Claude no longer auto-loads `CLAUDE.md`, so the prompt tells it to read `CLAUDE.md` and `AGENTS.md` explicitly. Nested `.claude/` directories below the repository root are not quarantined: they are not loaded at startup, they can only provide prompts and skills, and Claude has no shell to run their scripts.
 - **No network isolation.** GitHub-hosted runners have outbound network access. Credential separation, not egress filtering, is the boundary.
 - **Concurrency queue depth.** GitHub keeps one pending run per concurrency group. If three agent requests arrive while one is running, the older pending one is cancelled before its preflight runs. It keeps its `ready-for-claude` label and gets no "picked up" comment, so re-apply the label later.
 - **Collaborators.** Owner checks assume collaborators do not hold admin. Give any future collaborators write (not admin), and do not add them as ruleset bypass actors or Environment reviewers.
@@ -159,6 +161,9 @@ node --test .github/scripts/claude-preflight.test.cjs .github/scripts/claude-pub
 uv run --no-project --with pyyaml==6.0.2 python -I .github/tests/test_workflow_policy.py
 uv run --locked --project .github/antigravity python -I -m unittest discover -s .github/antigravity -v
 bash .github/antigravity/test_prepare_diff.sh
+# Startup isolation: <iso> holds the pinned action's parse-sdk-options.ts and, from its
+# bun.lock, @anthropic-ai/claude-agent-sdk and shell-quote (see automation-checks.yml).
+node .github/tests/claude-startup-isolation.mjs <iso>
 ```
 
-`automation-checks.yml` runs all four on every PR that touches `.github/`, with a read-only token and no secrets.
+`automation-checks.yml` runs all five on every PR that touches `.github/`, with a read-only token and no secrets.

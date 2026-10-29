@@ -31,3 +31,34 @@ jobs:
         run: uv run --locked --project .github/antigravity python -I -m unittest discover -s .github/antigravity -v
       - name: Diff preparation tests
         run: bash .github/antigravity/test_prepare_diff.sh
+
+  # Runs the pinned action's real option parser and the exact Agent SDK/CLI from the
+  # action's lockfile against a malicious fixture repository (hooks, apiKeyHelper,
+  # .mcp.json). Fake key, unreachable API, no secrets.
+  startup-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Install the parser and SDK versions pinned by the Claude action
+        run: |
+          sha=$(grep -oE 'anthropics/claude-code-action@[0-9a-f]{40}' .github/workflows/claude-run.yml | head -1 | cut -d@ -f2)
+          iso="$RUNNER_TEMP/iso"; mkdir -p "$iso"
+          base="https://raw.githubusercontent.com/anthropics/claude-code-action/$sha"
+          curl -fsSL "$base/base-action/src/parse-sdk-options.ts" -o "$iso/parse-sdk-options.ts"
+          curl -fsSL "$base/bun.lock" -o "$iso/bun.lock"
+          version() { grep -oE "\"$1@[0-9][0-9.]*\"" "$iso/bun.lock" | head -1 | tr -d '"' | sed 's/.*@//'; }
+          sdk=$(version @anthropic-ai/claude-agent-sdk); sq=$(version shell-quote)
+          echo "action=$sha sdk=$sdk shell-quote=$sq"
+          test -n "$sdk" && test -n "$sq"
+          echo '{"private":true,"type":"module"}' > "$iso/package.json"
+          npm install --prefix "$iso" --ignore-scripts --no-audit --no-fund "@anthropic-ai/claude-agent-sdk@$sdk" "shell-quote@$sq"
+      - name: Repository hooks and MCP servers must not run
+        run: node .github/tests/claude-startup-isolation.mjs "$RUNNER_TEMP/iso"
