@@ -34,6 +34,12 @@ This file is the version-controlled form of the Claude Docs draft "Wealth Adviso
 Specification" (October 29, 2026). From the first commit of this file on, this file is the source of
 truth.
 
+### Revision 3 — Codex review of `c7591a1`
+
+| Finding                                                        | Severity | Correction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Where                                   |
+| -------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| Recurring prerequisites never satisfied; golden report blocked | P2       | Actions store only the person's decision and reports; state is derived (`accepted_not_started`, `waiting`, `active_reported`, `target_reached_reported`, `ended`, `stopped_early`, `done_reported`). Dependencies name a condition (`accepted`, `started`, `target_reached`, `done`). In C, reserve contributions need the travel cut `accepted`; home funding needs the reserve `target_reached`. Dependencies order the plan but never block a report; early reports are recorded as "ahead of plan". Reported progress is never labeled verified | §4.5, §2.4 S7–S8, §8 steps 4, 5, 8, §10 |
+
 ### Revision 2 — Codex review of `9efc307`
 
 | Finding                                        | Severity | Correction                                                                                                                                                                                                                                                | Where                  |
@@ -307,29 +313,40 @@ acceptance.
 **S7 — Personalized action plan**
 
 - UX: Jordan picks C; the advisor proposes a plan; Jordan approves all or individual steps.
-- Plan for C:
-  1. Cut travel by $500 (to $200/mo) for months 1–35, through the post-purchase top-up; restore it in
-     month 36 (recurring, ends at a stated month).
-  2. Months 1–9: set aside $2,000/mo to emergency cash until $30,000 (depends on 1).
-  3. Months 10–32: $2,000/mo to the home fund until $60,000; month 32 needs $1,000 and the other
-     $1,000 stays set aside, not assigned (depends on 2).
-  4. Tell us the car loan's interest rate (information; it may add a debt tradeoff).
-  5. Months 33–35, after purchase: set aside the new room, $1,900/mo, to emergency cash until $35,400
-     ($1,900, $1,900, then $1,600 with $300 left unassigned) (depends on 3).
-  6. Optional, not pre-selected: assign the $1,000 left in month 32 to the top-up (would make it
-     $4,400).
-- Engine: `buildPlan(scenario, findings)` with dependencies and end months.
-- State: action `proposed → accepted | dismissed`; see §4.5.
-- Accept: nothing becomes an action without explicit approval; every step shows its reason and its
-  months; step 6 is shown unselected and the $5,400 top-up stands unless the person accepts it.
+- Plan for C (kinds and dependencies as in §4.5):
+
+  | #   | Action                                                                                                                                | Kind              | Months | Depends on         |
+  | --- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------ | ------------------ |
+  | 1   | Cut travel by $500 (to $200/mo); restore it in month 36                                                                               | `spending_change` | 1–35   | —                  |
+  | 2   | Set aside $2,000/mo to emergency cash until $30,000                                                                                   | `contribution`    | 1–9    | 1 `accepted`       |
+  | 3   | Set aside $2,000/mo to the home fund until $60,000; month 32 needs $1,000 and the other $1,000 stays set aside, not assigned          | `contribution`    | 10–32  | 2 `target_reached` |
+  | 4   | Tell us the car loan's interest rate (it may add a debt tradeoff)                                                                     | `information`     | —      | —                  |
+  | 5   | After purchase, set aside the new room, $1,900/mo, to emergency cash until $35,400 ($1,900, $1,900, then $1,600 with $300 unassigned) | `contribution`    | 33–35  | 3 `target_reached` |
+  | 6   | Optional, not pre-selected: assign the $1,000 left in month 32 to the top-up (would make it $4,400)                                   | `one_time`        | 33     | 3 `target_reached` |
+
+  Action 2 depends on the travel cut being **accepted**, not finished: contributions can be reported
+  while the cut is accepted or active. Home funding (3) becomes ready only when the reserve reaches
+  $30,000 in the engine. The top-up (5) waits for the home target.
+
+- Engine: `buildPlan(scenario, findings)` with kinds, dependencies, targets and end months;
+  `actionState` and `dependencySatisfied` derive every state.
+- State: `decision` `proposed → accepted | dismissed`; everything else derived (§4.5).
+- Accept: nothing becomes an action without explicit approval; every step shows its reason, its
+  months and what it waits for; step 6 is shown unselected and the $5,400 top-up stands unless the
+  person accepts it.
 
 **S8 — Progress tracking**
 
-- UX: Jordan reports "I moved $2,000 to emergency savings". The app shows "You reported $2,000 to
-  emergency cash · not verified". A labeled "Simulate next month" control is P1.
-- Engine: a report creates a `manual` fact with provenance `user_reported_change`; progress is an
-  engine re-run, not a counter.
-- UI: `PlanChecklist`, progress bar per goal, provenance badge on each logged item.
+- UX: after accepting the plan, the travel cut shows "Accepted — not started". Jordan taps "I've
+  started" on it → "Started · you reported". Jordan then reports "I moved $2,000 to emergency
+  savings" on action 2 → "You reported $2,000 to emergency cash · not verified"; action 2 shows
+  "Started · you reported"; action 3 shows "Waiting — starts when emergency cash reaches $30,000
+  (now $14,000, reported)". A labeled "Simulate next month" control is P1.
+- Engine: a contribution report creates a `manual` fact with provenance `user_reported_change`; a
+  start report creates a progress entry only (no balance changes); states and progress are engine
+  re-runs, not counters.
+- UI: `PlanChecklist` (Next up / Waiting / Done groups), progress bar per goal, provenance badge on
+  each logged item.
 - Accept: after one report, runway 2.4 → 2.8 months and reserve $14,000 / $30,000 on every pane, each
   labeled "reported"; no text says a transfer occurred or a balance was verified.
 
@@ -667,23 +684,42 @@ replaced by `debt_rate_screen` (consider), listed before `unassigned_room` by ru
 
 ### 4.5 Actions and progress
 
+Recurring commitments are never "done" in one step. The stored action records only what the person
+decided and reported; its current state, and whether it satisfies a dependency, are **derived** on
+every render from that record, the engine results and the plan month.
+
 ```ts
 export const actionSchema = z
   .object({
     id: z.string(),
     findingId: z.string().optional(),
     scenarioId: z.string().optional(),
-    kind: z.enum(['one_time', 'recurring', 'information']),
+    kind: z.enum([
+      'one_time', // a single step, e.g. "Open a separate savings bucket"
+      'spending_change', // recurring change to a spending field, e.g. travel −$500 for months 1–35
+      'contribution', // recurring money toward a bucket until its target
+      'information', // tell us a fact, e.g. the car-loan rate
+    ]),
     title: z.string().max(90),
     why: z.string().max(240), // template from rule + figures
-    amountCents: cents.optional(),
-    cadence: z.enum(['monthly']).optional(),
+    amountCents: cents.optional(), // monthly amount (spending_change delta or contribution)
     fromMonth: z.number().int().min(1).optional(),
-    throughMonth: z.number().int().min(1).optional(), // every recurring action states its end
-    targetBucket: z.string().optional(),
+    throughMonth: z.number().int().min(1).optional(), // spending_change: always stated
+    targetBucket: z.string().optional(), // contribution: 'reserve' | goal id
+    targetCents: cents.optional(), // contribution: e.g. 3_000_000 for the reserve
     optional: z.boolean(), // shown unselected; never pre-accepted
-    dependsOn: z.array(z.string()),
-    status: z.enum(['proposed', 'accepted', 'dismissed', 'reported_done']),
+    dependsOn: z.array(
+      z
+        .object({
+          actionId: z.string(),
+          condition: z.enum(['accepted', 'started', 'target_reached', 'done']),
+        })
+        .strict(),
+    ),
+    decision: z.enum(['proposed', 'accepted', 'dismissed']), // the person's choice
+    startReport: z.object({ at: iso, provenance: z.literal('user_reported') }).strict().optional(),
+    stopReport: z.object({ at: iso, provenance: z.literal('user_reported') }).strict().optional(),
+    doneReport: z.object({ at: iso, provenance: z.literal('user_reported') }).strict().optional(),
     history: z.array(
       z
         .object({ at: iso, from: z.string(), to: z.string(), by: z.enum(['user', 'system']) })
@@ -697,18 +733,62 @@ export const progressEntrySchema = z
     id: z.string(),
     actionId: z.string(),
     at: iso,
-    amountCents: cents,
+    kind: z.enum(['contribution', 'started', 'stopped', 'done']),
+    amountCents: cents.optional(), // contribution only
     provenance: z.enum(['user_reported', 'simulated', 'provider_verified']),
-    factId: z.string().optional(), // present only for 'user_reported' (and future 'provider_verified')
+    factId: z.string().optional(), // contribution with 'user_reported' only (future: verified)
+    aheadOfPlan: z.boolean(), // true when reported while a dependency was not yet satisfied
   })
   .strict();
+
+// Derived, never stored: src/lib/actions/state.ts
+export type ActionState =
+  | 'proposed' // not yet decided
+  | 'dismissed'
+  | 'accepted_not_started' // the person agreed; nothing reported yet
+  | 'waiting' // accepted, but a dependency is not satisfied yet
+  | 'active_reported' // the person reported starting it, or reported a first contribution
+  | 'target_reached_reported' // contribution: engine shows the bucket at target, from reported facts
+  | 'ended' // spending_change: plan month is past throughMonth, or the person reported ending it
+  | 'stopped_early' // the person reported stopping before throughMonth or before the target
+  | 'done_reported'; // one_time / information: the person reported it done, or the fact is confirmed
+export function actionState(a: Action, ctx: { engine: EngineSnapshot; planMonth: number;
+                                              actions: Action[] }): ActionState;
+export function dependencySatisfied(d: Dependency, ctx: ...): boolean;
 ```
 
-- Transitions: `proposed → accepted | dismissed`; `accepted → reported_done` (one-time) or stays
-  `accepted` with progress entries (recurring); `information` actions close when the fact is
-  confirmed. An action whose `dependsOn` is open cannot be reported done.
+**State rules (all derived; recomputed whenever the ledger, engine or plan month changes)**
+
+| Kind              | Becomes `active_reported` when                 | Finishes as                                                                                                                                        |
+| ----------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spending_change` | the person reports starting it (`startReport`) | `ended` after `throughMonth` or when the person reports ending it on schedule; `stopped_early` if reported earlier (triggers reassessment)         |
+| `contribution`    | the first contribution is reported             | `target_reached_reported` while the engine's resolved bucket balance ≥ `targetCents`; reverts to `active_reported` if a later correction lowers it |
+| `one_time`        | —                                              | `done_reported` on `doneReport`                                                                                                                    |
+| `information`     | —                                              | `done_reported` when the requested fact is confirmed                                                                                               |
+
+`accepted_not_started` and `active_reported` are always shown differently: "Accepted — not started"
+versus "Started · you reported". No state is permanent for recurring kinds; a correction can move a
+contribution from `target_reached_reported` back to `active_reported`.
+
+**Dependency conditions**
+
+| Condition        | Satisfied when the prerequisite is                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------- |
+| `accepted`       | `accepted_not_started`, `active_reported`, `ended` or any later state (not dismissed)       |
+| `started`        | `active_reported` or `ended`                                                                |
+| `target_reached` | `target_reached_reported` (the engine reads the confirmed ledger, including reported facts) |
+| `done`           | `done_reported`                                                                             |
+
+**Dependencies sequence the plan; they never block a report.** An unsatisfied dependency makes the
+dependent action `waiting` and moves it out of "Next up". If the person reports progress on a
+waiting action anyway, the report is recorded, its fact is created, it is labeled "reported ahead of
+plan" (`aheadOfPlan: true`) and the advisor reassesses. Reports are rejected only for a `proposed` or
+`dismissed` action (the person must accept it first, which is one click on the report form) or an
+invalid amount.
+
 - `user_reported` entries create a confirmed `manual` fact with provenance `user_reported_change`
-  (the person is the source); labels read "You reported … · not verified".
+  (the person is the source); labels read "You reported … · not verified". A reserve that reaches its
+  target through reported facts reads "Target reached · based on your reports", never "verified".
 - `simulated` entries (P1 "Simulate next month") never touch the ledger; they feed a scenario view
   labeled "Simulated".
 - `provider_verified` is reserved; nothing in the demo can produce it. No status, label or advisor
@@ -1031,20 +1111,20 @@ One application branch from `8db1889` (named at kickoff); each track commits in 
 merges into that branch at each checkpoint; `npm run check` green at every merge. Every acceptance
 criterion below lists only inputs that exist in §2.1 or are stated in the criterion.
 
-| Step | Backlog | Target        | Acceptance criteria                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---- | ------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | B0      | Oct 30 AM     | All §4 schemas compile and parse the Jordan golden fixture; stubs return `blocked`; `data-testid` list covers every walkthrough step in §10                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 1    | B1      | Oct 30 AM     | Jordan ledger (all §2.1 inputs) resolves with no conflicts; tests assert $6,200 spending, $2,300 room, $800 unassigned room, $5,000 budget, 2.4 months runway, $30,000 target, $18,000 gap, 0.4 funded months                                                                                                                                                                                                                                                                                                                                       |
-| 2    | B2      | Oct 30 PM     | `toPlanningInputs` is `ready` for Jordan; removing necessities → cashflow `blocked`; removing travel → cashflow `preliminary`, `roomBeforeMissingCents` $3,000, `roomCents` null; removing the set-aside → `setAsideCents` null; desired lifestyle missing → Freedom `blocked`; the same eight Quick-numbers values via conversation, manual entry and fixture give identical inputs; a goal's saved amount never appears in reserve or investments; no missing field is filled from a fixture                                                      |
-| 3    | B3      | Oct 31 AM     | Scenarios A–D reproduce both §2.3 tables exactly, including final partial contributions, unallocated $1,000 in C and D, post-purchase runway, top-up, room and top-up months; C's travel window is months 1–35 and the sensitivity table reproduces; **conservation**: for every scenario and every month, contributed = Σ allocated + unallocated and each bucket's end = start + allocated (property test over random set-asides, targets and orders); a lever over room in any month returns `invalid` with that month; no set-aside → `blocked` |
-| 3b   | B3      | Oct 31 AM     | `postPurchase` with Jordan and reserve $30,000: retained dining 0% → budget $5,400, target $32,400, top-up $2,400, runway 5.6; 50% → $5,900, $35,400, $5,400, 5.1; 100% → $6,400, $38,400, $8,400, 4.7. A $450 debt payment with treatment `separate` → budget $6,350 at 50%. A debt payment with treatment unknown → `blocked`. Assumptions version appears in the trace                                                                                                                                                                           |
-| 4    | B4      | Oct 31 PM     | Jordan yields `info_gap`, `goal_off_target`, `reserve_gap`, `unassigned_room` in that order; output identical across 100 shuffled-ledger runs; no finding text says "should"; C's plan has six steps with the months in §2.4 S7, step 6 optional and unselected                                                                                                                                                                                                                                                                                     |
-| 5    | B5      | Oct 30 PM     | Reload restores state; corrupt, old-schema or identifier-containing storage starts fresh with a notice; stored turns ≤ 12 and redacted; illegal action transitions rejected; a report creates a `user_reported_change` fact; clear-data empties storage                                                                                                                                                                                                                                                                                             |
-| 6    | B6      | Oct 31 PM     | Both entry paths reach the shell; Quick numbers with Jordan's eight values shows golden Today and Safety and "Freedom: needs desired lifestyle"; blank travel shows Today as preliminary; old `/` shell and `/prototype` unreachable from navigation; no horizontal scroll at 375 px                                                                                                                                                                                                                                                                |
-| 7    | B7      | Oct 31 PM     | With no API key the full golden script runs in scripted mode with every bubble labeled; a forced Gemini failure shows a fallback notice and the scripted badge in the same turn; no scripted reply carries the Gemini label                                                                                                                                                                                                                                                                                                                         |
-| 8    | B8      | Nov 1 midday  | Compare A–D with tradeoffs, unallocated money and C's cut window; choose C → six proposed actions with reasons, months and dependencies; accept the five required steps; report $2,000 → runway 2.8 and reserve $14,000 / $30,000 on every pane, labeled "reported · not verified"; each headline figure opens "How this was calculated" with inputs, missing items, assumptions, method and versions                                                                                                                                               |
-| 9    | B9a/b   | Nov 1 PM      | Golden journey passes on desktop and mobile in CI without a key; full suite green; secrets scan clean                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| 10   | Freeze  | Nov 1 evening | Founder walkthrough (§10) passed twice; tag the commit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Step | Backlog | Target        | Acceptance criteria                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---- | ------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | B0      | Oct 30 AM     | All §4 schemas compile and parse the Jordan golden fixture; stubs return `blocked`; `data-testid` list covers every walkthrough step in §10                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 1    | B1      | Oct 30 AM     | Jordan ledger (all §2.1 inputs) resolves with no conflicts; tests assert $6,200 spending, $2,300 room, $800 unassigned room, $5,000 budget, 2.4 months runway, $30,000 target, $18,000 gap, 0.4 funded months                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 2    | B2      | Oct 30 PM     | `toPlanningInputs` is `ready` for Jordan; removing necessities → cashflow `blocked`; removing travel → cashflow `preliminary`, `roomBeforeMissingCents` $3,000, `roomCents` null; removing the set-aside → `setAsideCents` null; desired lifestyle missing → Freedom `blocked`; the same eight Quick-numbers values via conversation, manual entry and fixture give identical inputs; a goal's saved amount never appears in reserve or investments; no missing field is filled from a fixture                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 3    | B3      | Oct 31 AM     | Scenarios A–D reproduce both §2.3 tables exactly, including final partial contributions, unallocated $1,000 in C and D, post-purchase runway, top-up, room and top-up months; C's travel window is months 1–35 and the sensitivity table reproduces; **conservation**: for every scenario and every month, contributed = Σ allocated + unallocated and each bucket's end = start + allocated (property test over random set-asides, targets and orders); a lever over room in any month returns `invalid` with that month; no set-aside → `blocked`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 3b   | B3      | Oct 31 AM     | `postPurchase` with Jordan and reserve $30,000: retained dining 0% → budget $5,400, target $32,400, top-up $2,400, runway 5.6; 50% → $5,900, $35,400, $5,400, 5.1; 100% → $6,400, $38,400, $8,400, 4.7. A $450 debt payment with treatment `separate` → budget $6,350 at 50%. A debt payment with treatment unknown → `blocked`. Assumptions version appears in the trace                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 4    | B4      | Oct 31 PM     | Jordan yields `info_gap`, `goal_off_target`, `reserve_gap`, `unassigned_room` in that order; output identical across 100 shuffled-ledger runs; no finding text says "should"; C's plan has the six actions in §2.4 S7 with their kinds, months, targets and dependency conditions (2 needs 1 `accepted`; 3 and 5 need the previous contribution `target_reached`), step 6 optional and unselected                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 5    | B5      | Oct 30 PM     | Reload restores state; corrupt, old-schema or identifier-containing storage starts fresh with a notice; stored turns ≤ 12 and redacted; illegal decision transitions rejected; a contribution report creates a `user_reported_change` fact; clear-data empties storage; **action lifecycle (Scenario C fixture):** after accepting actions 1–5, action 1 is `accepted_not_started`; a start report makes it `active_reported`; a $2,000 report on action 2 is accepted while action 1 is either `accepted_not_started` or `active_reported`, with `aheadOfPlan` false, and makes action 2 `active_reported`; action 3 is `waiting` until reported contributions bring the reserve to $30,000, then action 2 is `target_reached_reported` and action 3 leaves `waiting`; a correction lowering emergency cash below $30,000 returns action 2 to `active_reported` and action 3 to `waiting`; a report on action 3 while it is waiting is recorded with `aheadOfPlan` true, never rejected; reports on `proposed` or `dismissed` actions are rejected; no derived state, label or progress entry can be `provider_verified` |
+| 6    | B6      | Oct 31 PM     | Both entry paths reach the shell; Quick numbers with Jordan's eight values shows golden Today and Safety and "Freedom: needs desired lifestyle"; blank travel shows Today as preliminary; old `/` shell and `/prototype` unreachable from navigation; no horizontal scroll at 375 px                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 7    | B7      | Oct 31 PM     | With no API key the full golden script runs in scripted mode with every bubble labeled; a forced Gemini failure shows a fallback notice and the scripted badge in the same turn; no scripted reply carries the Gemini label                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 8    | B8      | Nov 1 midday  | Compare A–D with tradeoffs, unallocated money and C's cut window; choose C → six proposed actions with reasons, months and dependencies; accept the five required steps; the travel cut shows "Accepted — not started", then "Started · you reported" after the start report; report $2,000 on action 2 → runway 2.8 and reserve $14,000 / $30,000 on every pane, labeled "reported · not verified"; action 3 shows "Waiting — starts when emergency cash reaches $30,000"; each headline figure opens "How this was calculated" with inputs, missing items, assumptions, method and versions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 9    | B9a/b   | Nov 1 PM      | Golden journey passes on desktop and mobile in CI without a key; full suite green; secrets scan clean                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 10   | Freeze  | Nov 1 evening | Founder walkthrough (§10) passed twice; tag the commit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 **Rules for every step:** no new runtime dependencies; no change to `lib/integrations` behavior; no
 live provider calls in tests (existing network guard stays); every figure on screen traceable to an
@@ -1056,10 +1136,10 @@ Two reviewers, two checkpoints, different lenses: Codex reviews correctness and 
 Antigravity reviews the running experience. Neither merges or deploys; findings go back as PR
 comments for Claude Code to fix.
 
-| Checkpoint                | When                     | Codex (code)                                                                                                                                                                                                                                                                                                                                     | Antigravity (running app)                                                                                                                                                                                                                                                 |
-| ------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R1 — Contracts and engine | After step 4 (Oct 31 PM) | Recompute §2.2–§2.3 independently; check conservation tests and unallocated handling; review `simulateGoals` rounding and horizon; check `postPurchase` uses the passed assumptions and blocks on unknown debt treatment; check missing never becomes zero; check rule ordering, debt wording and gap handling (§4.4); confirm no new dependency | —                                                                                                                                                                                                                                                                         |
-| R2 — Integrated journey   | After step 9 (Nov 1 PM)  | AI boundary: model cannot confirm facts, create findings or emit ungrounded figures; guards unchanged; storage validation and redaction; provenance cannot reach `provider_verified`; mode labels truthful                                                                                                                                       | Run the golden journey on desktop and 375 px with and without a key; try both entry paths, blank Quick-numbers fields, corrections, a refused lever, reload mid-flow, clear-data; record any figure that differs between panes and any label that overstates verification |
+| Checkpoint                | When                     | Codex (code)                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Antigravity (running app)                                                                                                                                                                                                                                                 |
+| ------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1 — Contracts and engine | After step 4 (Oct 31 PM) | Recompute §2.2–§2.3 independently; check conservation tests and unallocated handling; review `simulateGoals` rounding and horizon; check `postPurchase` uses the passed assumptions and blocks on unknown debt treatment; check missing never becomes zero; check rule ordering, debt wording and gap handling (§4.4); check derived action states and dependency conditions let the Scenario C journey complete and never block a report (§4.5); confirm no new dependency | —                                                                                                                                                                                                                                                                         |
+| R2 — Integrated journey   | After step 9 (Nov 1 PM)  | AI boundary: model cannot confirm facts, create findings or emit ungrounded figures; guards unchanged; storage validation and redaction; provenance cannot reach `provider_verified`; mode labels truthful                                                                                                                                                                                                                                                                  | Run the golden journey on desktop and 375 px with and without a key; try both entry paths, blank Quick-numbers fields, corrections, a refused lever, reload mid-flow, clear-data; record any figure that differs between panes and any label that overstates verification |
 
 **Each reviewer returns:** findings ranked by severity with a reproduction, the commit reviewed, and
 an explicit "no blocking issues" when none. Blocking = wrong figure, money not conserved, unconfirmed
@@ -1085,6 +1165,8 @@ with no API key.
       versions
 - [ ] Every advisor bubble shows its mode; a fallback is announced with its reason
 - [ ] Reported progress reads "reported · not verified"; no text claims a transfer or verification
+- [ ] Plan dependencies never block a report; "Accepted — not started", "Started · you reported" and
+      "Waiting" are visibly different
 - [ ] Reload restores the session; "Clear everything" empties it
 - [ ] Fictional-data label on every screen; no money-movement language except "reported" and
       "simulated"
@@ -1109,9 +1191,12 @@ with no API key.
 7. Open Compare → A–D with tradeoffs; note B's 2.0-month safety net, the lower room after purchase,
    and C's and D's $1,000 left unassigned; open C's cut window and sensitivity table; pick C.
 8. Review the six proposed actions; accept the five required ones and leave the optional sixth
-   unselected; note the cut ends in month 35 and the top-up depends on the purchase.
-9. Report "$2,000 to emergency savings" → runway 2.8, reserve $14,000 / $30,000, "reported · not
-   verified", "What changed" card.
+   unselected; note the cut ends in month 35, home funding waits for the reserve target and the
+   top-up waits for the home target. The travel cut shows "Accepted — not started".
+9. Tap "I've started" on the travel cut → "Started · you reported". Report "$2,000 to emergency
+   savings" on the reserve action → runway 2.8, reserve $14,000 / $30,000, "reported · not
+   verified", "What changed" card; home funding still shows "Waiting — starts when emergency cash
+   reaches $30,000".
 10. Reload the page → everything is still there.
 11. Choose "Clear everything", then "Start with my numbers": enter the eight Quick numbers but leave
     travel blank → Today is preliminary ("room before travel $3,000"); add travel $700 → same Today
