@@ -1,0 +1,106 @@
+# Independent, read-only Antigravity architecture/integration/UX review.
+# On demand only (Issue #35 Phase 2): the repository owner comments
+# `/antigravity-review` on a PR, or runs this workflow manually with a PR number.
+# Runs from the default branch, so it also works for stacked PRs whose bases
+# predate this file. PR code is reviewed as data and never executed.
+name: Antigravity review
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to review
+        required: true
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) ||
+      (github.event.issue.pull_request && github.event.comment.user.login == github.repository_owner &&
+       startsWith(github.event.comment.body, '/antigravity-review'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: antigravity-review-${{ github.event.issue.number || inputs.pr_number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR: ${{ github.event.issue.number || inputs.pr_number }}
+    steps:
+      - name: Resolve PR version
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json headRefOid,baseRefName,state \
+            -q '"head_sha=\(.headRefOid)\nbase=\(.baseRefName)\nstate=\(.state)"' >> "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted review agent (default branch)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: trusted
+          sparse-checkout: .github/antigravity
+          persist-credentials: false
+
+      - name: Checkout PR version as data
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: pr
+          ref: ${{ steps.pr.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare bounded diff
+        env:
+          BASE: ${{ steps.pr.outputs.base }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          mkdir -p review-input
+          git -C pr fetch --no-tags origin "refs/heads/$BASE:refs/remotes/origin/$BASE"
+          git -C pr diff "origin/$BASE...$HEAD_SHA" -- . ':!package-lock.json' \
+            | head -c 400000 > review-input/diff.patch
+          wc -c review-input/diff.patch
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: "3.12"
+
+      - name: Run Antigravity review
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTIGRAVITY_MODEL: ${{ vars.ANTIGRAVITY_MODEL }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then echo "::error::GEMINI_API_KEY secret is not configured."; exit 1; fi
+          uv run --locked --project trusted/.github/antigravity python -I trusted/.github/antigravity/review_agent.py \
+            pr review-input/diff.patch "$HEAD_SHA" review.md review.json
+
+      - name: Publish findings to the PR
+        if: always()
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const fs = require('fs');
+            const sha = '${{ steps.pr.outputs.head_sha }}';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            let body;
+            try {
+              body = fs.readFileSync('review.md', 'utf8') + `\n\n[Review run](${runUrl})`;
+            } catch {
+              body = `## 🛰️ Antigravity review — \`${sha.slice(0, 12)}\`\n\n**Verdict:** \`not-run\` — the review failed before producing findings. [Run log](${runUrl})\n<!-- ai-review:antigravity sha=${sha} -->`;
+            }
+            await github.rest.issues.createComment({ ...context.repo, issue_number: Number(process.env.PR), body });
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: antigravity-review-${{ env.PR }}
+          path: review.json
+          if-no-files-found: ignore
+          retention-days: 30

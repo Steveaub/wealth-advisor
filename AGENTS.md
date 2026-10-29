@@ -29,6 +29,26 @@ Build a real trustworthy consumer fintech business, starting with a focused YC M
 
 Include: user-facing result, relevant issue, files changed, assumptions, test commands/output, safety/compliance impacts, and docs updated. Make acceptance script repeatable. Do not modify main directly or coordinate via unversioned chat alone.
 
+## Code Review Rules
+
+Used by Codex automatic PR review and by any agent asked to review. Workflow: `docs/AI_WORKFLOW.md`.
+
+### Correctness and financial integrity
+
+- Flag financial results not produced by deterministic typed functions, unit errors, rounding drift, or missing edge-case tests (zero, negative, missing, extreme inputs).
+- Flag code that presents the 4% assumption as a guarantee or mixes emergency runway with portfolio-funded months.
+
+### Security and privacy
+
+- Flag committed secrets, real financial or personal data in code, fixtures, logs or screenshots, and any logging of raw profile details.
+- Flag provider integrations that are not read-only, not backend-only, skip consent, or allow cross-user access; flag unvalidated external or LLM text reaching calculations or prompts.
+- Flag workflow changes that widen permissions, expose secrets to untrusted code, or let bots or non-owners trigger agents.
+
+### Scope
+
+- Flag changes outside the linked handoff issue, new dependencies or architecture layers not approved in `docs/DECISIONS.md`, and claims of tests or scans without evidence in the PR.
+- Report version-specific findings (cite the commit) with severity, file:line, evidence and a proposed fix. Do not push fixes; the founder decides what Claude remediates.
+
 ## Model-agnostic collaboration
 
 Share context by code, tests, docs, Issues and PRs. Do not assume access to private ChatGPT or Claude chat history. Agent output is a proposal until tests and founder review confirm it. Avoid editing overlapping files simultaneously across agents without separate branches and integration owner.
