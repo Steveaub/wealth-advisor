@@ -6,6 +6,7 @@ import type { FactField } from './facts';
 import type { Goal } from './goals';
 import {
   toCalculationInputs,
+  type Basis,
   type NeedsConfirmation,
   type Prepared,
   type ResolvedField,
@@ -28,8 +29,11 @@ export interface PlanningInputs {
   emergency: Prepared<z.infer<typeof emergencyInputSchema>>;
   freedom: Prepared<z.infer<typeof freedomInputSchema>>;
   cashflow: CashflowInput;
+  /** 'preliminary' when any cash-flow figure in use is unconfirmed or an estimate. */
+  cashflowBasis: Basis;
   /** null = missing; savings timelines are blocked. */
   setAsideCents: number | null;
+  setAsideBasis: Basis | null;
   goals: Prepared<GoalInput>[];
   debts: { balanceCents: number; ratePercent: number | null; paymentTreatment: string | null }[];
   needsConfirmation: NeedsConfirmation[];
@@ -63,6 +67,15 @@ export function toPlanningInputs(
       : undefined;
   };
   const cents = (f: FactField) => (value(f) as number | undefined) ?? null;
+  // Completeness is not confirmation: any provisional or estimated input makes the result
+  // preliminary.
+  const basisOf = (fields: FactField[]): Basis =>
+    fields.some((f) => {
+      const r = resolution.fields[f];
+      return r !== undefined && (r.state !== 'confirmed' || r.estimated);
+    })
+      ? 'preliminary'
+      : 'confirmed';
   const payment = cents('debtPayment');
   const treatment = (value('debtPaymentTreatment') as string | undefined) ?? null;
   // No payment reported: payments are within listed costs (the resolver lists this assumption).
@@ -127,7 +140,18 @@ export function toPlanningInputs(
       diningCents: cents('diningEntertainmentSpending'),
       travelCents: cents('discretionaryTravelSpending'),
     },
+    cashflowBasis: basisOf([
+      'takeHomeIncome',
+      'essentialSpending',
+      'committedSpending',
+      'debtPayment',
+      'debtPaymentTreatment',
+      'diningEntertainmentSpending',
+      'discretionaryTravelSpending',
+    ]),
     setAsideCents: cents('savingsContribution'),
+    setAsideBasis:
+      resolution.fields.savingsContribution === undefined ? null : basisOf(['savingsContribution']),
     goals: goalInputs,
     debts:
       balance === null || balance === 0

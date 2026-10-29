@@ -107,6 +107,7 @@ export function buildPlan(
         findingId: f.id,
         scenarioId: scenario.id,
         kind: 'information',
+        requestedField: field,
         title:
           field === 'debtInterestRate' && f.figures.debtBalanceCents
             ? `Tell us the interest rate on your ${dollars(f.figures.debtBalanceCents)} debt`

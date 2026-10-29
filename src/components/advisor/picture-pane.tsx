@@ -81,6 +81,11 @@ export function PicturePane({
                 {today.label}
               </span>
             )}
+            {today.status === 'complete' && today.preliminary && (
+              <span className={styles.tag} data-testid={TEST_IDS.todayPreliminary}>
+                Preliminary — includes unconfirmed or estimated numbers
+              </span>
+            )}
           </h3>
           {today.status === 'complete' && (
             <>
@@ -122,6 +127,11 @@ export function PicturePane({
                 {REPORTED}
               </span>
             )}
+            {safety.status === 'ready' && safety.preliminary && (
+              <span className={styles.tag}>
+                Preliminary — includes unconfirmed or estimated numbers
+              </span>
+            )}
           </h3>
           {safety.status === 'ready' ? (
             <div className={styles.figures}>
@@ -142,7 +152,14 @@ export function PicturePane({
         </section>
 
         <section className={styles.layer} aria-labelledby="freedom-title">
-          <h3 id="freedom-title">Freedom</h3>
+          <h3 id="freedom-title">
+            Freedom
+            {freedom.status === 'ready' && freedom.preliminary && (
+              <span className={styles.tag}>
+                Preliminary — includes unconfirmed or estimated numbers
+              </span>
+            )}
+          </h3>
           {freedom.status === 'ready' ? (
             <div className={styles.figures}>
               <Figure
@@ -202,6 +219,11 @@ function GoalRow({
         <strong>{model.name}</strong>
         {model.target && <span>target {model.target}</span>}
         {model.saved && <span>· saved {model.saved}</span>}
+        {model.savedReported && (
+          <span className={styles.reported} data-testid={TEST_IDS.provenanceBadge}>
+            {REPORTED}
+          </span>
+        )}
         {goal.targetMonth && <span>· by {goal.targetMonth}</span>}
       </div>
       {model.verdict && <p data-testid={TEST_IDS.homeVerdict}>{model.verdict}</p>}

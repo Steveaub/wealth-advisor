@@ -27,6 +27,24 @@ export const auditEventSchema = z
   .strict();
 export type AuditEvent = z.infer<typeof auditEventSchema>;
 
+/**
+ * Append-only record of a change to a goal's saved amount. Provenance is derived from these
+ * records, so it survives plan rebuilds and reloads; nothing edits or removes one.
+ */
+export const goalChangeSchema = z
+  .object({
+    id: z.string().min(1).max(120),
+    goalId: z.string().min(1).max(120),
+    at: z.iso.datetime({ offset: true }),
+    previousCents: z.number().int().nonnegative(),
+    newCents: z.number().int().nonnegative(),
+    /** 'user_reported': a contribution the person reported (never verified). */
+    provenance: z.enum(['user_reported', 'stated']),
+    actionId: z.string().optional(),
+  })
+  .strict();
+export type GoalChange = z.infer<typeof goalChangeSchema>;
+
 /** The single client-side state document, validated on every load (spec §4.7). */
 export const appStateSchema = z
   .object({
@@ -34,6 +52,9 @@ export const appStateSchema = z
     mode: z.literal('demo'),
     ledger: z.array(financialFactSchema).max(500),
     goals: z.array(goalSchema).max(20),
+    /** Proposed corrections to confirmed goals; the confirmed goal stays active until accepted. */
+    goalRevisions: z.array(goalSchema).max(20).default([]),
+    goalChanges: z.array(goalChangeSchema).max(500).default([]),
     scenarios: z.array(scenarioSchema).max(10),
     selectedScenarioId: z.string().optional(),
     actions: z.array(actionSchema).max(40),
@@ -72,6 +93,8 @@ export const emptyAppState = (): AppState => ({
   mode: 'demo',
   ledger: [],
   goals: [],
+  goalRevisions: [],
+  goalChanges: [],
   scenarios: [],
   actions: [],
   progress: [],

@@ -128,6 +128,7 @@ export function ChatPane({
       <ReviewCard
         ledger={app.ledger}
         goals={app.goals}
+        revisions={app.goalRevisions}
         onConfirm={(factIds, goalIds) => {
           if (factIds.length) dispatch({ type: 'confirmFacts', ids: factIds });
           if (goalIds.length) dispatch({ type: 'confirmGoals', ids: goalIds });

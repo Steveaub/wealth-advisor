@@ -4,6 +4,7 @@ import { buildPlan, type Finding } from '@/lib/advice/contracts';
 import type { AppState } from '@/lib/state/contracts';
 import type { HomeComparison, ScenarioRow } from '@/lib/state/compare';
 import type { Derived } from '@/lib/state/derive';
+import { planStatus } from '@/lib/state/plan-status';
 import type { AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
@@ -71,9 +72,13 @@ export function PlanPane({
 }) {
   const [error, setError] = useState('');
   const home = comparison ? app.goals.find((g) => g.id === comparison.goalId) : undefined;
+  const status = planStatus(app, comparison, derived.findings);
+  const preliminaryInputs = comparison?.rows.some(
+    (r) => r.outcome.status === 'ready' && r.outcome.result.inputsBasis === 'preliminary',
+  );
 
-  function choose(row: ScenarioRow) {
-    if (!comparison || !proposeScenario(comparison, row.scenario.id, derived.findings, dispatch))
+  function choose(scenarioId: string) {
+    if (!comparison || !proposeScenario(comparison, scenarioId, derived.findings, dispatch))
       return setError('That plan could not be built; nothing was changed.');
     setError('');
     onOpen(false);
@@ -116,13 +121,18 @@ export function PlanPane({
             {app.actions.length > 0 && (
               <p className={styles.muted}>Choosing a scenario replaces the current plan.</p>
             )}
+            {preliminaryInputs && (
+              <p className={styles.tag}>
+                Preliminary — these comparisons use unconfirmed or estimated numbers.
+              </p>
+            )}
             <ScenarioCompare
               comparison={comparison}
               selectedId={app.selectedScenarioId}
               goalTargetCents={home?.targetCents ?? null}
               travelCents={derived.inputs.cashflow.travelCents}
               ledger={app.ledger}
-              onChoose={choose}
+              onChoose={(row: ScenarioRow) => choose(row.scenario.id)}
             />
           </>
         ) : (
@@ -132,6 +142,24 @@ export function PlanPane({
       {app.actions.length > 0 && (
         <>
           <h3>Your plan{app.selectedScenarioId ? ` (scenario ${app.selectedScenarioId})` : ''}</h3>
+          {status.status !== 'current' && (
+            <div className={styles.card} role="alert" data-plan-status={status.status}>
+              <p className={styles.reason}>{status.text}</p>
+              {status.status === 'changed' && comparison && app.selectedScenarioId ? (
+                <button
+                  type="button"
+                  className={styles.button}
+                  onClick={() => choose(app.selectedScenarioId!)}
+                >
+                  Review the updated plan
+                </button>
+              ) : (
+                <button type="button" className={styles.button} onClick={() => onOpen(true)}>
+                  Compare options
+                </button>
+              )}
+            </div>
+          )}
           <PlanChecklist model={planModel(app, derived)} dispatch={dispatch} />
         </>
       )}

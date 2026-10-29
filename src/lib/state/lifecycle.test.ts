@@ -3,7 +3,7 @@ import { actionView, dependencySatisfied, type Action } from '@/lib/actions/cont
 import { provenanceOf } from '@/lib/profile/facts';
 import { resolveFacts } from '@/lib/profile/resolve';
 import { emptyAppState } from './contracts';
-import { createAppReducer, type AppAction, type StoreState } from './reducer';
+import { createAppReducer, letterId, type AppAction, type StoreState } from './reducer';
 import { minimalSnapshot, scenarioCPlan, testDeps } from './test-helpers';
 
 /** Spec §8 step 5, action lifecycle cases (a)–(e), on the Scenario C plan and Jordan's ledger. */
@@ -39,6 +39,7 @@ const contribute = (id: string, dollars: number): AppAction => ({
   type: 'reportContribution',
   id,
   amountCents: dollars * 100,
+  operationId: letterId('report'),
 });
 
 describe('action lifecycle (a) in sequence', () => {
@@ -247,7 +248,17 @@ describe('action lifecycle (e) dismissed prerequisites, cycles, rejected reports
   it('rejects invalid amounts', () => {
     const before = acceptedPlan();
     for (const amountCents of [0, -100, 1.5, Number.NaN]) {
-      const after = run([{ type: 'reportContribution', id: 'c_reserve', amountCents }], before);
+      const after = run(
+        [
+          {
+            type: 'reportContribution',
+            id: 'c_reserve',
+            amountCents,
+            operationId: letterId('report'),
+          },
+        ],
+        before,
+      );
       expect(after.app).toEqual(before.app);
       expect(after.notices).toEqual(['Enter an amount above $0.']);
     }

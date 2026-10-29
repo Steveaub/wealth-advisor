@@ -3,6 +3,7 @@ import { RESERVE_BUCKET, bucketBalanceCents } from '@/lib/actions/lifecycle';
 import type { Trace } from '@/lib/finance/trace';
 import type { FactField } from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
+import type { GoalChange } from '@/lib/state/contracts';
 import type { Derived } from '@/lib/state/derive';
 import { fieldLabel, needs, oneDecimal } from './labels';
 
@@ -20,6 +21,8 @@ export type TodayModel =
       setAside: string | null;
       unassigned: string | null;
       setAsideExceedsRoom: boolean;
+      /** Complete but built on unconfirmed or estimated numbers. */
+      preliminary: boolean;
     }
   | {
       status: 'preliminary';
@@ -53,6 +56,8 @@ export interface GoalModel {
   name: string;
   status: Goal['status'];
   saved: string | null;
+  /** The saved amount includes contributions the person reported (never verified). */
+  savedReported: boolean;
   target: string | null;
   /** "Home cash ready month 42, 6 months after your target", or null with `needs`. */
   verdict: string | null;
@@ -102,6 +107,7 @@ function today(d: Derived): TodayModel {
     setAside: t.setAsideCents === null ? null : money(t.setAsideCents),
     unassigned: t.unassignedRoomCents === null ? null : money(t.unassignedRoomCents),
     setAsideExceedsRoom: t.setAsideExceedsRoom === true,
+    preliminary: d.engine.todayBasis === 'preliminary',
   };
 }
 
@@ -143,7 +149,7 @@ function goalNeeds(g: Goal): string[] {
   return out;
 }
 
-function goals(d: Derived, all: readonly Goal[]): GoalModel[] {
+function goals(d: Derived, all: readonly Goal[], changes: readonly GoalChange[]): GoalModel[] {
   const sim = d.engine.goals;
   return all
     .filter((g) => g.status !== 'discarded')
@@ -153,11 +159,19 @@ function goals(d: Derived, all: readonly Goal[]): GoalModel[] {
         name: g.name,
         status: g.status,
         saved: g.savedCents === null ? null : money(g.savedCents),
+        savedReported: changes.some((c) => c.goalId === g.id && c.provenance === 'user_reported'),
         target: g.targetCents === null ? null : money(g.targetCents),
       };
       if (g.status === 'provisional') return { ...base, verdict: null, needs: 'Needs: your OK' };
       const own = goalNeeds(g);
       if (own.length) return { ...base, verdict: null, needs: `Needs: ${own.join(', ')}` };
+      const f = d.engine.feasibility;
+      if (f.status === 'infeasible')
+        return {
+          ...base,
+          verdict: null,
+          needs: `Your ${money(f.setAsideCents)} set-aside is more than this month’s room of ${money(f.roomCents)}, so no date is shown. Reassess the set-aside or spending first.`,
+        };
       if (!sim) {
         const missing: string[] = [];
         if (d.inputs.setAsideCents === null) missing.push('savingsContribution');
@@ -177,7 +191,10 @@ function goals(d: Derived, all: readonly Goal[]): GoalModel[] {
       const cash = g.kind === 'home' ? 'Home cash ready' : `${g.name} funded`;
       if (reached === null || reached === undefined)
         return { ...base, verdict: `${cash}: not within the planning horizon`, needs: null };
-      const when = `${cash} month ${reached}`;
+      const when =
+        reached === 0
+          ? `${cash} already`
+          : `${cash} month ${reached}${d.engine.goalsBasis === 'preliminary' ? ' (preliminary)' : ''}`;
       if (deadline === null) return { ...base, verdict: when, needs: null };
       const delta = reached - deadline;
       const verdict =
@@ -190,12 +207,16 @@ function goals(d: Derived, all: readonly Goal[]): GoalModel[] {
     });
 }
 
-export function pictureModel(d: Derived, allGoals: readonly Goal[]): PictureModel {
+export function pictureModel(
+  d: Derived,
+  allGoals: readonly Goal[],
+  goalChanges: readonly GoalChange[] = [],
+): PictureModel {
   return {
     today: today(d),
     safety: safety(d),
     freedom: freedom(d),
-    goals: goals(d, allGoals),
+    goals: goals(d, allGoals, goalChanges),
     traces: d.engine.traces,
   };
 }

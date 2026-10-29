@@ -1,5 +1,11 @@
 import type { EngineSnapshot } from '@/lib/finance/snapshot';
-import { recordManualEntry, type FinancialFact } from '@/lib/profile/facts';
+import {
+  recordManualEntry,
+  type FactField,
+  type FinancialFact,
+  type Period,
+} from '@/lib/profile/facts';
+import type { GoalChange } from '@/lib/state/contracts';
 import type { Goal } from '@/lib/profile/goals';
 import { resolveFacts } from '@/lib/profile/resolve';
 import {
@@ -22,6 +28,7 @@ export interface PlanState {
   goals: Goal[];
   actions: Action[];
   progress: ProgressEntry[];
+  goalChanges: GoalChange[];
 }
 
 export interface ReportDeps {
@@ -150,17 +157,23 @@ export function reportDone(s: PlanState, id: string, deps: ReportDeps): PlanStat
   };
 }
 
+export const DUPLICATE_REPORT = 'That report was already recorded.';
+
 /**
  * "I moved $X": the reserve gets a new confirmed manual fact with provenance
- * 'user_reported_change' (current resolved balance + amount); a goal bucket's saved amount grows.
- * The first contribution also counts as starting the step.
+ * 'user_reported_change' (current resolved balance + amount); a goal bucket's saved amount grows
+ * and an append-only goal-change record says so. The first contribution also counts as starting
+ * the step. `operationId` is fixed by the form before it is submitted: the same id is applied at
+ * most once, so a double submission cannot count twice; a new contribution gets a new id.
  */
 export function reportContribution(
   s: PlanState,
   id: string,
   amountCents: number,
   deps: ReportDeps,
+  operationId: string,
 ): PlanState {
+  if (s.progress.some((p) => p.id === operationId)) throw new ReportRejected(DUPLICATE_REPORT);
   const a = find(s, id);
   requireAccepted(a);
   if (a.kind !== 'contribution' || !a.targetBucket)
@@ -168,13 +181,13 @@ export function reportContribution(
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0)
     throw new ReportRejected('Enter an amount above $0.');
   const ahead = isAheadOfPlan(s, a, deps);
-  let { ledger, goals } = s;
+  let { ledger, goals, goalChanges } = s;
   let factId: string | undefined;
   if (a.targetBucket === RESERVE_BUCKET) {
     const current = resolveFacts(ledger).fields.emergencySavings;
     if (current?.state !== 'confirmed' || typeof current.value !== 'number')
       throw new ReportRejected('Confirm your current emergency cash before reporting a change.');
-    factId = deps.newId('fact');
+    factId = `${operationId}fact`;
     ledger = recordManualEntry(
       ledger,
       {
@@ -193,15 +206,62 @@ export function reportContribution(
       throw new ReportRejected('Tell us how much is already saved for this goal first.');
     const savedCents = goal.savedCents + amountCents;
     goals = goals.map((g) => (g.id === goal.id ? { ...g, savedCents } : g));
+    goalChanges = [
+      ...goalChanges,
+      {
+        id: `${operationId}goal`,
+        goalId: goal.id,
+        at: deps.now.toISOString(),
+        previousCents: goal.savedCents,
+        newCents: savedCents,
+        provenance: 'user_reported',
+        actionId: a.id,
+      },
+    ];
   }
   const started = a.startReport ? a : withReport(a, 'startReport', deps);
   return {
     ledger,
     goals,
+    goalChanges,
     actions: replace(s, started),
     progress: [
       ...s.progress,
-      entry(a, 'contribution', ahead, deps, { amountCents, ...(factId ? { factId } : {}) }),
+      entry(a, 'contribution', ahead, deps, {
+        id: operationId,
+        amountCents,
+        ...(factId ? { factId } : {}),
+      }),
     ],
   };
+}
+
+/**
+ * Answers an information step: the fact is recorded and confirmed first, and only if that
+ * succeeds is the step marked done. Any rejection (wrong field, invalid value) changes nothing.
+ */
+export function answerInformation(
+  s: PlanState,
+  id: string,
+  value: number | string,
+  deps: ReportDeps,
+  period?: Period,
+): PlanState {
+  const a = find(s, id);
+  requireAccepted(a);
+  if (a.kind !== 'information' || !a.requestedField)
+    throw new ReportRejected('This step does not ask for a value.');
+  if (a.doneReport) throw new ReportRejected('You already answered this step.');
+  const field: FactField = a.requestedField;
+  let ledger: FinancialFact[];
+  try {
+    ledger = recordManualEntry(
+      s.ledger,
+      { id: deps.newId('fact'), field, value, estimated: false, ...(period ? { period } : {}) },
+      deps.now,
+    );
+  } catch {
+    throw new ReportRejected('That value could not be saved; nothing was changed.');
+  }
+  return reportDone({ ...s, ledger }, id, deps);
 }

@@ -17,19 +17,12 @@ import type {
 export const RESERVE_BUCKET = 'reserve';
 
 /**
- * Current balance of a bucket as the engine resolved it from the ledger, or null when the
- * engine cannot tell. The reserve balance is read back from the Safety result; a goal's current
- * balance is its simulation start (month 1 balance minus month 1 allocation).
+ * Current balance of a bucket as the engine resolved it, or null when the engine cannot tell.
+ * Read from the snapshot's current balances, not from future timeline rows: a fully funded plan
+ * has no future rows but its balances are still known.
  */
 export function bucketBalanceCents(engine: EngineSnapshot, bucket: string): number | null {
-  if (bucket === RESERVE_BUCKET) {
-    if (engine.safety.status !== 'ready') return null;
-    const s = engine.safety.input;
-    return s.reserveTargetCents - s.shortfallCents + s.excessCents;
-  }
-  const first = engine.goals?.months[0];
-  if (!first || first.balances[bucket] === undefined) return null;
-  return first.balances[bucket] - (first.allocatedCents[bucket] ?? 0);
+  return engine.balances[bucket] ?? null;
 }
 
 export function deriveProgress(a: Action, ctx: PlanContext): ActionProgress | null {

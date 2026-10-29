@@ -3,7 +3,7 @@ import { buildPlan } from '@/lib/advice/contracts';
 import { compareHome } from '@/lib/state/compare';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
-import { createAppReducer, type AppAction } from '@/lib/state/reducer';
+import { createAppReducer, letterId, type AppAction } from '@/lib/state/reducer';
 import { testDeps } from '@/lib/state/test-helpers';
 import { pictureModel } from './picture-model';
 import { findingText, planModel, tradeoffLines, whatChanged } from './plan-model';
@@ -81,7 +81,12 @@ describe('compare → plan → progress (spec §8 step 8)', () => {
 
   it('$2,000 on the reserve: runway 2.8, $14,000 / $30,000, labeled reported, home waits', () => {
     const before = step(accepted, { type: 'reportStarted', id: CUT });
-    const after = step(before, { type: 'reportContribution', id: RESERVE, amountCents: 200_000 });
+    const after = step(before, {
+      type: 'reportContribution',
+      id: RESERVE,
+      amountCents: 200_000,
+      operationId: letterId('report'),
+    });
     const { item, picture } = view(after);
     expect(picture.safety).toMatchObject({
       status: 'ready',
@@ -117,6 +122,7 @@ describe('compare → plan → progress (spec §8 step 8)', () => {
       type: 'reportContribution',
       id: HOME_STEP,
       amountCents: 4_500_000,
+      operationId: letterId('report'),
     });
     const { item } = view(app);
     expect(item(HOME_STEP)).toMatchObject({
@@ -145,7 +151,12 @@ describe('compare → plan → progress (spec §8 step 8)', () => {
     const app = step(
       accepted,
       { type: 'reportStarted', id: CUT },
-      { type: 'reportContribution', id: RESERVE, amountCents: 200_000 },
+      {
+        type: 'reportContribution',
+        id: RESERVE,
+        amountCents: 200_000,
+        operationId: letterId('report'),
+      },
     );
     const text = JSON.stringify(view(app).plan);
     expect(text.replace(/not verified/g, '')).not.toMatch(/verified|transferred|deposited/i);

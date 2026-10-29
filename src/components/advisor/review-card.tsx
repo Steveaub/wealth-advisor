@@ -14,17 +14,20 @@ import { factValue, fieldLabel } from './labels';
 export function ReviewCard({
   ledger,
   goals,
+  revisions = [],
   onConfirm,
   onDiscard,
 }: {
   ledger: readonly FinancialFact[];
   goals: readonly Goal[];
+  /** Proposed changes to confirmed goals; the confirmed goal stays in use until accepted. */
+  revisions?: readonly Goal[];
   onConfirm: (factIds: string[], goalIds: string[]) => void;
   onDiscard: (factIds: string[], goalIds: string[]) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const facts = ledger.filter((f) => f.status === 'provisional');
-  const noted = goals.filter((g) => g.status === 'provisional');
+  const noted = [...goals.filter((g) => g.status === 'provisional'), ...revisions];
   const count = facts.length + noted.length;
   if (!count) return null;
   return (
@@ -37,19 +40,31 @@ export function ReviewCard({
         I noted {count} {count === 1 ? 'thing' : 'things'}
       </h3>
       <ul className={styles.list}>
-        {noted.map((g) => (
-          <li key={g.id}>
-            <strong>Goal: {g.name}</strong>
-            {g.targetCents !== null && ` · ${money(g.targetCents)}`}
-            {g.evidence && <span className={styles.muted}> — “{g.evidence}”</span>}
-            {editing && (
-              <button type="button" className={styles.link} onClick={() => onDiscard([], [g.id])}>
-                {' '}
-                Not right
-              </button>
-            )}
-          </li>
-        ))}
+        {noted.map((g) => {
+          const current = revisions.includes(g) ? goals.find((x) => x.id === g.id) : undefined;
+          return (
+            <li key={g.id}>
+              <strong>
+                {current ? 'Change to goal' : 'Goal'}: {g.name}
+              </strong>
+              {g.targetCents !== null && ` · ${money(g.targetCents)}`}
+              {current && (
+                <div className={styles.pending} data-testid={TEST_IDS.pendingChange}>
+                  Pending change. Your confirmed goal
+                  {current.targetCents !== null && ` (${money(current.targetCents)})`} stays in use
+                  until you confirm.
+                </div>
+              )}
+              {g.evidence && <span className={styles.muted}> — “{g.evidence}”</span>}
+              {editing && (
+                <button type="button" className={styles.link} onClick={() => onDiscard([], [g.id])}>
+                  {' '}
+                  Not right
+                </button>
+              )}
+            </li>
+          );
+        })}
         {facts.map((f) => {
           const current = ledger.find((x) => x.field === f.field && x.status === 'confirmed');
           return (

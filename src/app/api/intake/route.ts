@@ -1,8 +1,26 @@
-import { requestSchema } from '@/lib/intake/contracts';
+import { requestSchema, type IntakeRequest } from '@/lib/intake/contracts';
 import { converseIntake } from '@/lib/intake/gemini';
 import { localDiscovery } from '@/lib/intake/discovery';
 import { readText } from '@/lib/intake/http';
+import { containsSensitive } from '@/lib/profile/facts';
 export const runtime = 'nodejs';
+/**
+ * Every piece of text that could be forwarded to Gemini: the message, the conversation history
+ * and the profile context (evidence quotes, text values, goal names, turn ids). The shared
+ * detector runs on each before anything leaves the server.
+ */
+function outboundText(input: IntakeRequest): string[] {
+  return [
+    input.message,
+    ...input.history.map((t) => t.text),
+    ...input.state.facts.flatMap((f) => [
+      f.evidence,
+      f.turnId,
+      ...(typeof f.value === 'string' ? [f.value] : []),
+    ]),
+    ...input.state.goals.flatMap((g) => [g.evidence, g.name, g.turnId]),
+  ];
+}
 let windowStart = 0,
   requests = 0,
   liveRequests = 0,
@@ -57,7 +75,8 @@ export async function POST(request: Request) {
   if (
     /\b\d{3}-\d{2}-\d{4}\b|AIza[\w-]{30,}|BEGIN (?:RSA )?PRIVATE KEY|(?:password|api.key)\s*[:=]/i.test(
       JSON.stringify(input),
-    )
+    ) ||
+    outboundText(input).some(containsSensitive)
   )
     return reply(
       {

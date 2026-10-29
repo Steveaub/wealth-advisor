@@ -47,7 +47,12 @@ const planned = () =>
     { type: 'proposePlan', actions: scenarioCPlan() },
     { type: 'decide', id: 'c_travel', decision: 'accepted' },
     { type: 'decide', id: 'c_reserve', decision: 'accepted' },
-    { type: 'reportContribution', id: 'c_reserve', amountCents: 200_000 },
+    {
+      type: 'reportContribution',
+      id: 'c_reserve',
+      amountCents: 200_000,
+      operationId: letterId('report'),
+    },
   ]).app;
 
 describe('LocalStateStore', () => {
@@ -223,7 +228,12 @@ describe('app reducer', () => {
       { type: 'proposePlan', actions: scenarioCPlan() },
       { type: 'decide', id: 'c_travel', decision: 'accepted' },
       { type: 'decide', id: 'c_reserve', decision: 'accepted' },
-      { type: 'reportContribution', id: 'c_reserve', amountCents: 200_000 },
+      {
+        type: 'reportContribution',
+        id: 'c_reserve',
+        amountCents: 200_000,
+        operationId: letterId('report'),
+      },
     ]);
     expect(s.app.ledger).toEqual([]);
     expect(s.notices).toEqual(['Confirm your current emergency cash before reporting a change.']);

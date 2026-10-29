@@ -1,6 +1,6 @@
 import type { FactField } from '@/lib/profile/facts';
 import type { PlanningInputs } from '@/lib/profile/planning';
-import type { Prepared } from '@/lib/profile/resolve';
+import type { Basis, Prepared } from '@/lib/profile/resolve';
 import { calculateCashflow, type CashflowResult } from './cashflow';
 import { FORMULA_VERSION } from './contracts';
 import { calculateEmergency } from './emergency';
@@ -14,8 +14,20 @@ export interface EngineSnapshot {
   today: CashflowResult;
   safety: Prepared<ReturnType<typeof calculateEmergency>>;
   freedom: Prepared<ReturnType<typeof calculateFreedom>>;
-  /** null until a set-aside, a complete cash flow and at least one goal are confirmed. */
+  /** Today's basis: 'preliminary' unless the cash flow is complete and every input is confirmed. */
+  todayBasis: Basis;
+  /**
+   * The current-path timeline, or null until a set-aside, a complete cash flow, Safety and at
+   * least one goal are known, and whenever the set-aside does not fit the monthly room.
+   */
   goals: SimulateGoalsResult | null;
+  goalsBasis: Basis;
+  /** Whether the set-aside fits today's room; 'unknown' until both are known. */
+  feasibility:
+    | { status: 'feasible' | 'unknown' }
+    | { status: 'infeasible'; setAsideCents: number; roomCents: number };
+  /** Current balance of each bucket ('reserve' and each ready goal), independent of the timeline. */
+  balances: Record<string, number>;
   /** Keyed by headline figure id, e.g. 'safety.runway'. */
   traces: Record<string, Trace>;
 }
@@ -72,29 +84,42 @@ export function engineSnapshot(inputs: PlanningInputs): EngineSnapshot {
   const today = calculateCashflow(inputs.cashflow, inputs.setAsideCents);
   const safety = run(inputs.emergency, calculateEmergency);
   const freedom = run(inputs.freedom, calculateFreedom);
+  const todayBasis: Basis =
+    today.status === 'complete' &&
+    inputs.cashflowBasis === 'confirmed' &&
+    inputs.setAsideBasis !== 'preliminary'
+      ? 'confirmed'
+      : 'preliminary';
   const todayPrepared: Prepared<CashflowResult> =
     today.status === 'blocked'
       ? { status: 'blocked', missing: [], conflicts: [] }
-      : {
-          status: 'ready',
-          input: today,
-          basis: today.status === 'complete' ? 'confirmed' : 'preliminary',
-          fieldsUsed: [],
-          assumptionsUsed: [],
-        };
-  // Current path: the confirmed set-aside fills the reserve, then goals by priority.
+      : { status: 'ready', input: today, basis: todayBasis, fieldsUsed: [], assumptionsUsed: [] };
+  // Current path: the set-aside fills the reserve, then goals by priority.
   const goals = inputs.goals
     .flatMap((g) => (g.status === 'ready' ? [g.input] : []))
     .sort((a, b) => a.priority - b.priority || (a.goalId < b.goalId ? -1 : 1));
   const setAside = inputs.setAsideCents;
+  const feasibility: EngineSnapshot['feasibility'] =
+    setAside === null || today.roomCents === null
+      ? { status: 'unknown' }
+      : setAside > today.roomCents
+        ? { status: 'infeasible', setAsideCents: setAside, roomCents: today.roomCents }
+        : { status: 'feasible' };
+  const balances: Record<string, number> = {};
+  if (inputs.emergency.status === 'ready')
+    balances.reserve = inputs.emergency.input.emergencySavingsCents;
+  for (const g of goals) balances[g.goalId] = g.savedCents;
+  const goalsBasis: Basis =
+    todayBasis === 'confirmed' && safety.status === 'ready' && safety.basis === 'confirmed'
+      ? 'confirmed'
+      : 'preliminary';
   const timeline =
-    today.status === 'complete' &&
-    setAside !== null &&
+    feasibility.status === 'feasible' &&
     safety.status === 'ready' &&
     inputs.emergency.status === 'ready' &&
     goals.length
       ? simulateGoals({
-          monthlyCents: () => setAside,
+          monthlyCents: () => setAside!,
           buckets: [
             {
               id: 'reserve',
@@ -116,9 +141,13 @@ export function engineSnapshot(inputs: PlanningInputs): EngineSnapshot {
   return {
     assumptionsVersion: inputs.assumptions.version,
     today,
+    todayBasis,
     safety,
     freedom,
     goals: timeline,
+    goalsBasis,
+    feasibility,
+    balances,
     traces: {
       'today.room': trace(
         inputs,

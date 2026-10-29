@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { JORDAN_INPUTS, QUICK_NUMBERS } from '@/lib/golden/jordan';
 import { emptyAppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
-import { createAppReducer, type AppAction } from '@/lib/state/reducer';
+import { createAppReducer, letterId, type AppAction } from '@/lib/state/reducer';
 import { testDeps } from '@/lib/state/test-helpers';
 import { MODE_LABELS } from '@/lib/advisor/contracts';
 import { scriptedTurn, GOLDEN_SCRIPT } from '@/lib/advisor/script';
@@ -120,7 +120,12 @@ describe('Quick numbers path', () => {
         ],
       },
       { type: 'decide', id: 'c_reserve', decision: 'accepted' },
-      { type: 'reportContribution', id: 'c_reserve', amountCents: 200_000 },
+      {
+        type: 'reportContribution',
+        id: 'c_reserve',
+        amountCents: 200_000,
+        operationId: letterId('report'),
+      },
     ]);
     expect(m.safety).toMatchObject({ status: 'ready', runway: '2.8', reported: true });
   });
@@ -193,7 +198,9 @@ describe('advisor bridge (/api/advisor turns)', () => {
         },
         {
           type: 'confirmGoals',
-          ids: app.goals.filter((g) => g.status === 'provisional').map((g) => g.id),
+          ids: [...app.goals.filter((g) => g.status === 'provisional'), ...app.goalRevisions].map(
+            (g) => g.id,
+          ),
         },
       ]);
     }

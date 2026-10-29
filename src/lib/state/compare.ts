@@ -68,21 +68,22 @@ function summarize(
 ): ScenarioSummary | undefined {
   const sim = result.result.goals;
   const impact = result.goalImpacts.find((g) => g.goalId === goalId);
-  if (!sim || !impact?.reachedMonth || !result.postPurchase) return undefined;
+  // Month 0 is a real answer (already funded), not a missing one.
+  if (!sim || impact?.reachedMonth == null || !result.postPurchase) return undefined;
   const home = impact.reachedMonth;
-  const last = sim.months[home - 1];
+  const last = home > 0 ? sim.months[home - 1] : undefined;
   return {
-    monthlyCents: sim.months[0].contributedCents,
+    monthlyCents: sim.months[0]?.contributedCents ?? 0,
     reserveMonth: sim.reachedMonth.reserve ?? null,
     homeMonth: home,
     monthsVsTarget: deadline === null ? null : home - deadline,
     monthsVsCurrent: impact.deltaMonths,
-    finalHomeCents: last.allocatedCents[goalId] ?? 0,
-    finalUnallocatedCents: last.unallocatedCents,
+    finalHomeCents: last?.allocatedCents[goalId] ?? 0,
+    finalUnallocatedCents: last?.unallocatedCents ?? 0,
     unallocatedCents: result.contributions.unallocatedCents,
     // Without a reserve bucket (B) the reserve stays at today's balance; a ready scenario
     // implies a ready Safety result, so the engine balance is known.
-    reserveAtPurchaseCents: last.balances.reserve ?? bucketBalanceCents(engine, 'reserve')!,
+    reserveAtPurchaseCents: last?.balances.reserve ?? bucketBalanceCents(engine, 'reserve')!,
     contributedCents: result.contributions.contributedCents,
     toReserveCents: result.contributions.allocatedCents.reserve ?? 0,
     toHomeCents: result.contributions.allocatedCents[goalId] ?? 0,

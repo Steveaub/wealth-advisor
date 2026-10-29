@@ -80,6 +80,8 @@ export interface ScenarioResult {
   limitations: string[];
   /** Scenario outputs are never facts. */
   basis: 'simulated';
+  /** 'preliminary' when any input the scenario used is unconfirmed or an estimate. */
+  inputsBasis: 'confirmed' | 'preliminary';
   trace: Trace;
 }
 

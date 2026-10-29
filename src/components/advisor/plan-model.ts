@@ -7,7 +7,9 @@ import {
 } from '@/lib/actions/contracts';
 import { RESERVE_BUCKET, bucketBalanceCents } from '@/lib/actions/lifecycle';
 import type { Finding } from '@/lib/advice/contracts';
+import { FACT_FIELDS, type FactField } from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
+import type { GoalChange } from '@/lib/state/contracts';
 import type { HomeComparison, ScenarioSummary } from '@/lib/state/compare';
 import type { Derived } from '@/lib/state/derive';
 import type { Scenario } from '@/lib/scenarios/contracts';
@@ -29,7 +31,7 @@ export interface ActionItem {
   canStart: boolean;
   canReportAmount: boolean;
   /** information: the fact the person is asked for. */
-  asks: string | null;
+  asks: FactField | null;
 }
 
 export interface PlanModel {
@@ -45,12 +47,20 @@ function bucketName(bucket: string, goals: readonly Goal[]) {
   return g ? `the ${g.name.toLowerCase()} fund` : 'the goal fund';
 }
 
-function reportedBalance(d: Derived, bucket: string, entries: readonly ProgressEntry[]) {
+type PlanApp = {
+  actions: readonly Action[];
+  goals: readonly Goal[];
+  progress: readonly ProgressEntry[];
+  goalChanges: readonly GoalChange[];
+};
+
+/** Provenance comes from the ledger (reserve) or the append-only goal-change log (goals). */
+function reportedBalance(d: Derived, bucket: string, changes: readonly GoalChange[]) {
   const balance = bucketBalanceCents(d.engine, bucket);
   const fromReports =
     bucket === RESERVE_BUCKET
       ? d.inputs.sources.emergencySavings?.provenance.includes('user_reported_change') === true
-      : entries.some((e) => e.kind === 'contribution');
+      : changes.some((c) => c.goalId === bucket && c.provenance === 'user_reported');
   return { balance, reported: fromReports };
 }
 
@@ -75,11 +85,7 @@ function statusLabel(a: Action, v: ActionView): string {
   }
 }
 
-function waitingText(
-  a: Action,
-  d: Derived,
-  app: { actions: readonly Action[]; goals: readonly Goal[]; progress: readonly ProgressEntry[] },
-) {
+function waitingText(a: Action, d: Derived, app: PlanApp) {
   const unmet = a.dependsOn.filter((dep) => !dependencySatisfied(dep, d.plan));
   if (!unmet.length) return null;
   const parts = unmet.map((dep) => {
@@ -87,11 +93,7 @@ function waitingText(
     if (!p) return 'a step that is no longer in the plan';
     if (dep.condition === 'target_reached' && p.kind === 'contribution' && p.targetBucket) {
       const name = bucketName(p.targetBucket, app.goals);
-      const { balance, reported } = reportedBalance(
-        d,
-        p.targetBucket,
-        app.progress.filter((e) => e.actionId === p.id),
-      );
+      const { balance, reported } = reportedBalance(d, p.targetBucket, app.goalChanges);
       const now = balance === null ? '' : ` (now ${money(balance)}${reported ? ', reported' : ''})`;
       return `${name} reaches ${money(p.targetCents!)}${now}`;
     }
@@ -114,16 +116,13 @@ function logLine(e: ProgressEntry, a: Action, goals: readonly Goal[]) {
   return `You reported ${what} · not verified${ahead}`;
 }
 
-export function planModel(
-  app: { actions: readonly Action[]; goals: readonly Goal[]; progress: readonly ProgressEntry[] },
-  d: Derived,
-): PlanModel {
+export function planModel(app: PlanApp, d: Derived): PlanModel {
   const items = app.actions.map((a): ActionItem => {
     const view = d.views.get(a.id)!;
     const entries = app.progress.filter((e) => e.actionId === a.id);
     const balance =
       a.kind === 'contribution' && a.targetBucket
-        ? reportedBalance(d, a.targetBucket, entries)
+        ? reportedBalance(d, a.targetBucket, app.goalChanges)
         : null;
     const isTarget = view.progress === 'target_reached_reported';
     const name = a.targetBucket === RESERVE_BUCKET ? 'Reserve' : 'Home';
@@ -156,7 +155,7 @@ export function planModel(
       log: entries.map((e) => logLine(e, a, app.goals)),
       canStart: (a.kind === 'spending_change' || a.kind === 'contribution') && !a.startReport,
       canReportAmount: a.kind === 'contribution',
-      asks: a.kind === 'information' ? infoField(a) : null,
+      asks: a.kind === 'information' ? (a.requestedField ?? infoField(a)) : null,
     };
   });
   const by = (g: ActionView['group']) => items.filter((i) => i.view.group === g);
@@ -169,9 +168,9 @@ export function planModel(
 }
 
 /** buildPlan names information actions `<scenario>:info:<field>`; the field is what we ask for. */
-export function infoField(a: Action): string | null {
+export function infoField(a: Action): FactField | null {
   const m = /:info:([A-Za-z]+)$/.exec(a.id);
-  return m ? m[1] : null;
+  return m && (FACT_FIELDS as string[]).includes(m[1]) ? (m[1] as FactField) : null;
 }
 
 // ---- Compare wording ----

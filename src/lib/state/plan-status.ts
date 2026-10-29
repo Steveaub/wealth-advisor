@@ -1,0 +1,62 @@
+import { money } from '@/components/format';
+import type { Action } from '@/lib/actions/contracts';
+import { buildPlan, type Finding } from '@/lib/advice/contracts';
+import type { AppState } from './contracts';
+import type { HomeComparison } from './compare';
+
+export type PlanStatus =
+  | { status: 'current' }
+  /** The chosen scenario no longer fits today's room; accepted steps are kept, not replaced. */
+  | { status: 'infeasible'; text: string }
+  /** Still feasible, but the amounts or months the person accepted are out of date. */
+  | { status: 'changed'; text: string }
+  | { status: 'unavailable'; text: string };
+
+const SCHEDULED: readonly Action['kind'][] = ['contribution', 'spending_change'];
+const shape = (a: Action) =>
+  JSON.stringify([a.amountCents, a.fromMonth, a.throughMonth, a.targetBucket, a.targetCents]);
+
+/**
+ * Rechecks an accepted plan against the current inputs (Codex finding 2). Re-runs the chosen
+ * scenario through the engine; a plan that no longer fits, or whose scheduled amounts or months
+ * would now differ, is flagged for reassessment. Nothing here changes the plan: replacing it
+ * needs the person's explicit choice.
+ */
+export function planStatus(
+  app: Pick<AppState, 'actions' | 'selectedScenarioId'>,
+  comparison: HomeComparison | null,
+  findings: readonly Finding[],
+): PlanStatus {
+  const accepted = app.actions.filter((a) => a.decision === 'accepted');
+  if (!app.selectedScenarioId || !accepted.length) return { status: 'current' };
+  const row = comparison?.rows.find((r) => r.scenario.id === app.selectedScenarioId);
+  if (!row)
+    return {
+      status: 'unavailable',
+      text: 'This plan can no longer be checked against your numbers. Review your goal and numbers before relying on it.',
+    };
+  const o = row.outcome;
+  if (o.status === 'invalid')
+    return {
+      status: 'infeasible',
+      text: `This plan no longer fits your numbers: in month ${o.month} there is ${money(o.limitCents)} of room for its monthly set-aside. Your accepted steps are kept until you choose a plan that fits.`,
+    };
+  if (o.status === 'blocked')
+    return {
+      status: 'unavailable',
+      text: 'Some numbers this plan depends on are missing or unconfirmed, so it cannot be checked right now.',
+    };
+  const fresh = buildPlan(row.scenario, o.result, findings);
+  const stale = accepted
+    .filter((a) => SCHEDULED.includes(a.kind))
+    .some((a) => {
+      const now = fresh.find((f) => f.id === a.id);
+      return !now || shape(now) !== shape(a);
+    });
+  return stale
+    ? {
+        status: 'changed',
+        text: 'Your numbers changed, so this plan’s amounts or months would now be different. Review the updated plan; nothing changes until you accept it.',
+      }
+    : { status: 'current' };
+}

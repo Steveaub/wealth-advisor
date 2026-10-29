@@ -53,6 +53,10 @@ export function minimalSnapshot(s: Pick<PlanState, 'ledger' | 'goals'>): EngineS
             },
           },
     freedom: { status: 'blocked', missing: [], conflicts: [] },
+    todayBasis: 'preliminary',
+    goalsBasis: 'confirmed',
+    feasibility: { status: 'unknown' },
+    balances: { ...balances, ...(cash === null ? {} : { reserve: cash }) },
     goals: goals.length
       ? {
           months: [

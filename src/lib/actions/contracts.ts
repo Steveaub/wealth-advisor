@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { EngineSnapshot } from '@/lib/finance/snapshot';
+import { FACT_FIELDS, type FactField } from '@/lib/profile/facts';
 import { deriveActionView, deriveDependencySatisfied } from './lifecycle';
 
 const cents = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -30,6 +31,8 @@ export const actionSchema = z
     /** contribution: 'reserve' or a goal id. */
     targetBucket: z.string().optional(),
     targetCents: cents.optional(),
+    /** information: the profile field the person is asked for. */
+    requestedField: z.enum(FACT_FIELDS as [FactField, ...FactField[]]).optional(),
     /** Shown unselected; never pre-accepted. */
     optional: z.boolean(),
     dependsOn: z.array(dependencySchema),

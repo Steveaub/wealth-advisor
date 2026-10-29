@@ -1,12 +1,59 @@
 'use client';
 import { useState } from 'react';
-import type { FactField } from '@/lib/profile/facts';
-import type { AppAction } from '@/lib/state/reducer';
+import { FIELD_SPECS, type FactField, type Period } from '@/lib/profile/facts';
+import { letterId, type AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
 import { fieldLabel } from './labels';
 import { NOT_VERIFIED, type ActionItem, type PlanModel } from './plan-model';
 import { parseDollars } from './quick-numbers';
+
+type Spec =
+  | { kind: 'flow'; canonical: 'monthly' | 'annual'; positive?: true }
+  | { kind: 'balance' }
+  | { kind: 'count'; min: number; max: number; integer: boolean; exclusiveMin?: true }
+  | { kind: 'percent'; max: number }
+  | { kind: 'choice'; values: readonly string[] };
+const specOf = (f: FactField) => FIELD_SPECS[f] as Spec;
+
+/** The unit an information answer is entered in, from the field's own spec. */
+export function answerUnit(field: FactField): string {
+  const spec = specOf(field);
+  if (spec.kind === 'percent') return '%';
+  if (spec.kind === 'flow') return spec.canonical === 'annual' ? '$ per year' : '$ per month';
+  if (spec.kind === 'balance') return '$';
+  if (spec.kind === 'count') return 'number';
+  return 'choose one';
+}
+
+/** Parses an information answer in the field's own units; nothing is guessed. */
+export function parseAnswer(
+  field: FactField,
+  raw: string,
+): { value: number | string; period?: Period } | { error: string } {
+  const spec = specOf(field);
+  const text = raw.trim();
+  if (!text) return { error: 'Enter a value first.' };
+  if (spec.kind === 'choice')
+    return spec.values.includes(text) ? { value: text } : { error: 'Choose one of the options.' };
+  if (spec.kind === 'flow' || spec.kind === 'balance') {
+    const cents = parseDollars(text);
+    if (cents === null) return { error: 'Enter a dollar amount, like 100000.' };
+    if (spec.kind === 'flow' && spec.positive && cents === 0)
+      return { error: 'Enter an amount above $0.' };
+    return spec.kind === 'flow' ? { value: cents, period: spec.canonical } : { value: cents };
+  }
+  const n = Number(text.replace(/%$/, ''));
+  if (!Number.isFinite(n)) return { error: 'Enter a number.' };
+  if (spec.kind === 'percent')
+    return n >= 0 && n <= spec.max
+      ? { value: n }
+      : { error: `Enter a rate between 0 and ${spec.max}.` };
+  const okMin = spec.exclusiveMin ? n > spec.min : n >= spec.min;
+  if (!okMin || n > spec.max || (spec.integer && !Number.isInteger(n)))
+    return { error: `Enter a number from ${spec.min} to ${spec.max}.` };
+  return { value: n };
+}
 
 /**
  * S7–S8: proposed steps to accept one by one (the optional one unselected), then Next up /
@@ -75,6 +122,9 @@ function ActionCard({ item, dispatch }: { item: ActionItem; dispatch: (a: AppAct
   const { action: a, view } = item;
   const [amount, setAmount] = useState('');
   const [error, setError] = useState('');
+  // Fixed before submission: a repeated submit of the same form carries the same id and is
+  // rejected by the store; the next, intentional contribution gets a new id.
+  const [operationId, setOperationId] = useState(() => letterId('report'));
   const accepted = view.decision === 'accepted';
   const proposed = view.decision === 'proposed';
 
@@ -83,20 +133,20 @@ function ActionCard({ item, dispatch }: { item: ActionItem; dispatch: (a: AppAct
     if (cents === null || cents === 0) return setError('Enter an amount above $0.');
     setError('');
     if (proposed) dispatch({ type: 'decide', id: a.id, decision: 'accepted' });
-    dispatch({ type: 'reportContribution', id: a.id, amountCents: cents });
+    dispatch({ type: 'reportContribution', id: a.id, amountCents: cents, operationId });
     setAmount('');
+    setOperationId(letterId('report'));
   }
 
   function answer() {
     const field = item.asks;
-    const n = Number(amount.trim().replace(/%$/, ''));
-    if (!field || !amount.trim() || !Number.isFinite(n) || n < 0 || n > 100)
-      return setError('Enter a rate between 0 and 100.');
+    if (!field) return;
+    const parsed = parseAnswer(field, amount);
+    if ('error' in parsed) return setError(parsed.error);
     setError('');
     if (proposed) dispatch({ type: 'decide', id: a.id, decision: 'accepted' });
-    dispatch({ type: 'recordManual', entries: [{ field: field as FactField, value: n }] });
-    dispatch({ type: 'reportDone', id: a.id });
-    setAmount('');
+    // One store operation: the fact is saved and confirmed first, then the step is marked done.
+    dispatch({ type: 'answerInformation', id: a.id, ...parsed });
   }
 
   return (
@@ -215,8 +265,25 @@ function ActionCard({ item, dispatch }: { item: ActionItem; dispatch: (a: AppAct
           }}
         >
           <label className={styles.field}>
-            {fieldLabel(item.asks)[0].toUpperCase() + fieldLabel(item.asks).slice(1)} (%)
-            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            {fieldLabel(item.asks)[0].toUpperCase() + fieldLabel(item.asks).slice(1)} (
+            {answerUnit(item.asks)})
+            {specOf(item.asks).kind === 'choice' ? (
+              <select value={amount} onChange={(e) => setAmount(e.target.value)}>
+                <option value="">Choose…</option>
+                {(specOf(item.asks) as { values: readonly string[] }).values.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                inputMode="decimal"
+                value={amount}
+                data-field={item.asks}
+                onChange={(e) => setAmount(e.target.value)}
+              />
+            )}
           </label>
           <button className={styles.button}>{proposed ? 'Accept and save' : 'Save'}</button>
         </form>

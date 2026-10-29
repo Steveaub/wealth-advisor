@@ -31,7 +31,10 @@ export function AdvisorShell() {
   const [entry, setEntry] = useState<Entry | null>(null);
   const [tab, setTab] = useState<Tab>('chat');
   const [compareOpen, setCompareOpen] = useState(false);
-  const model = useMemo(() => pictureModel(derived, app.goals), [derived, app.goals]);
+  const model = useMemo(
+    () => pictureModel(derived, app.goals, app.goalChanges),
+    [derived, app.goals, app.goalChanges],
+  );
   const comparison = useMemo(
     () => compareHome(derived.inputs, derived.engine, app.goals),
     [derived, app.goals],

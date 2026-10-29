@@ -1,6 +1,7 @@
 import { actionSchema, type Action } from '@/lib/actions/contracts';
 import {
   ReportRejected,
+  answerInformation,
   decideAction,
   reportContribution,
   reportDone,
@@ -70,7 +71,9 @@ export type AppAction =
   | { type: 'reportStarted'; id: string }
   | { type: 'reportStopped'; id: string }
   | { type: 'reportDone'; id: string }
-  | { type: 'reportContribution'; id: string; amountCents: number }
+  /** `operationId` is fixed before dispatch; the same id is never applied twice. */
+  | { type: 'reportContribution'; id: string; amountCents: number; operationId: string }
+  | { type: 'answerInformation'; id: string; value: number | string; period?: Period }
   | { type: 'clear' };
 
 export interface StoreDeps {
@@ -117,8 +120,16 @@ function withEvents(app: AppState, events: AuditEvent[]): AppState {
 }
 
 function planState(app: AppState): PlanState {
-  return { ledger: app.ledger, goals: app.goals, actions: app.actions, progress: app.progress };
+  return {
+    ledger: app.ledger,
+    goals: app.goals,
+    actions: app.actions,
+    progress: app.progress,
+    goalChanges: app.goalChanges,
+  };
 }
+
+const isActive = (g: Goal) => g.status === 'confirmed' || g.status === 'cash_ready';
 
 function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
   const now = deps.now();
@@ -197,37 +208,106 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
         status: 'provisional',
         confirmedAt: undefined,
       });
-      const exists = app.goals.some((g) => g.id === goal.id);
+      const existing = app.goals.find((g) => g.id === goal.id);
+      // A change to a confirmed goal is held as a revision; the confirmed goal stays in use.
+      if (existing && isActive(existing))
+        return {
+          ...app,
+          goalRevisions: [...app.goalRevisions.filter((r) => r.id !== goal.id), goal],
+        };
       return {
         ...app,
-        goals: exists ? app.goals.map((g) => (g.id === goal.id ? goal : g)) : [...app.goals, goal],
+        goals: existing
+          ? app.goals.map((g) => (g.id === goal.id ? goal : g))
+          : [...app.goals, goal],
       };
     }
     case 'confirmGoals': {
       const at = now.toISOString();
+      let goalChanges = app.goalChanges;
+      const revisions = app.goalRevisions.filter((r) => action.ids.includes(r.id));
       const goals = app.goals.map((g) => {
         if (!action.ids.includes(g.id)) return g;
+        const revision = revisions.find((r) => r.id === g.id);
+        if (revision) {
+          // Contributions reported after the proposal was made keep their saved amount.
+          const reportedSince = app.goalChanges.some(
+            (c) =>
+              c.goalId === g.id && c.provenance === 'user_reported' && c.at > revision.recordedAt,
+          );
+          const savedCents = reportedSince ? g.savedCents : revision.savedCents;
+          if (savedCents !== g.savedCents && savedCents !== null && g.savedCents !== null)
+            goalChanges = [
+              ...goalChanges,
+              {
+                id: deps.newId('goalchange'),
+                goalId: g.id,
+                at,
+                previousCents: g.savedCents,
+                newCents: savedCents,
+                provenance: 'stated',
+              },
+            ];
+          return goalSchema.parse({
+            ...revision,
+            savedCents,
+            priority: g.priority,
+            status: 'confirmed',
+            confirmedAt: at,
+          });
+        }
         if (g.status !== 'provisional')
           throw new ReportRejected('Only a noted goal can be confirmed.');
         return goalSchema.parse({ ...g, status: 'confirmed', confirmedAt: at });
       });
       return withEvents(
-        { ...app, goals },
+        {
+          ...app,
+          goals,
+          goalChanges,
+          goalRevisions: app.goalRevisions.filter((r) => !action.ids.includes(r.id)),
+        },
         action.ids.map((id) => event(deps, 'goal_confirmed', id)),
       );
     }
-    case 'discardGoals':
+    case 'discardGoals': {
+      // Rejecting a proposed revision drops only the proposal; the confirmed goal is untouched.
+      const revised = new Set(app.goalRevisions.map((r) => r.id));
       return {
         ...app,
+        goalRevisions: app.goalRevisions.filter((r) => !action.ids.includes(r.id)),
         goals: app.goals.map((g) =>
-          action.ids.includes(g.id) ? { ...g, status: 'discarded' as const } : g,
+          action.ids.includes(g.id) && !revised.has(g.id)
+            ? { ...g, status: 'discarded' as const }
+            : g,
         ),
       };
+    }
     case 'updateGoal': {
-      const goals = app.goals.map((g) =>
-        g.id === action.id ? goalSchema.parse({ ...g, ...action.patch }) : g,
-      );
-      return { ...app, goals };
+      let goalChanges = app.goalChanges;
+      const goals = app.goals.map((g) => {
+        if (g.id !== action.id) return g;
+        const next = goalSchema.parse({ ...g, ...action.patch });
+        if (
+          next.savedCents !== g.savedCents &&
+          next.savedCents !== null &&
+          g.savedCents !== null &&
+          isActive(g)
+        )
+          goalChanges = [
+            ...goalChanges,
+            {
+              id: deps.newId('goalchange'),
+              goalId: g.id,
+              at: now.toISOString(),
+              previousCents: g.savedCents,
+              newCents: next.savedCents,
+              provenance: 'stated',
+            },
+          ];
+        return next;
+      });
+      return { ...app, goals, goalChanges };
     }
     case 'addTurn': {
       const turn = {
@@ -261,7 +341,8 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
           doneReport: undefined,
         }),
       );
-      return { ...app, actions, progress: [] };
+      // Progress and goal-change records are append-only; a new plan never erases them.
+      return { ...app, actions };
     }
     case 'decide': {
       const next = decideAction(planState(app), action.id, action.decision, now);
@@ -274,7 +355,7 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
       const s = planState(app);
       const next =
         action.type === 'reportContribution'
-          ? reportContribution(s, action.id, action.amountCents, reportDeps)
+          ? reportContribution(s, action.id, action.amountCents, reportDeps, action.operationId)
           : action.type === 'reportStarted'
             ? reportStarted(s, action.id, reportDeps)
             : action.type === 'reportStopped'
@@ -285,6 +366,15 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
         { ...app, ...next },
         added.map((p) => event(deps, 'progress_reported', p.id)),
       );
+    }
+    case 'answerInformation': {
+      const s = planState(app);
+      const next = answerInformation(s, action.id, action.value, reportDeps, action.period);
+      const added = next.progress.slice(s.progress.length);
+      return withEvents({ ...app, ...next }, [
+        ...next.ledger.slice(s.ledger.length).map((f) => event(deps, 'fact_confirmed', f.id)),
+        ...added.map((p) => event(deps, 'progress_reported', p.id)),
+      ]);
     }
     case 'clear':
       return withEvents(emptyAppState(), [event(deps, 'state_cleared')]);

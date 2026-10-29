@@ -5,6 +5,7 @@ import { postPurchase, simulateGoals, type GoalBucket } from '@/lib/finance/goal
 import { engineSnapshot } from '@/lib/finance/snapshot';
 import type { FactField } from '@/lib/profile/facts';
 import type { PlanningInputs } from '@/lib/profile/planning';
+import type { Basis } from '@/lib/profile/resolve';
 import type { Scenario, ScenarioOutcome, ScenarioResult, TradeoffCode } from './contracts';
 
 type Window = ScenarioResult['spendingChangeWindows'][number];
@@ -13,7 +14,8 @@ const sumActive = (m: number, windows: readonly Window[]) =>
   windows
     .filter((w) => m >= w.fromMonth && m <= w.throughMonth)
     .reduce((s, w) => s + w.deltaCents, 0);
-const label = (m: number | null | undefined) => (m ? `month ${m}` : 'not reached');
+const label = (m: number | null | undefined) =>
+  m === null || m === undefined ? 'not reached' : m === 0 ? 'already funded' : `month ${m}`;
 
 /**
  * Runs one savings scenario for the reserve and one home goal (spec §2.3):
@@ -83,14 +85,16 @@ export function runHomeScenario(
   const preSetAside = (m: number) => setAside - Math.min(0, sumActive(m, open));
   const pre = simulateGoals({ monthlyCents: preSetAside, buckets, horizonMonths: horizon });
   const purchase = pre.reachedMonth[goalId];
-  if (!purchase) return { status: 'blocked', missing: [] };
+  // Month 0 means the home cash is already there; only null (not within the horizon) blocks.
+  if (purchase === null || purchase === undefined) return { status: 'blocked', missing: [] };
   for (let m = 1; m <= purchase; m++) {
     const room = room0 - sumActive(m, open);
     if (preSetAside(m) > room) return { status: 'invalid', month: m, limitCents: room };
   }
 
   const hasReserve = buckets.some((b) => b.id === 'reserve');
-  const reserveAtPurchase = hasReserve ? pre.months[purchase - 1].balances.reserve : reserve0;
+  const reserveAtPurchase =
+    hasReserve && purchase > 0 ? pre.months[purchase - 1].balances.reserve : reserve0;
   const after = postPurchase(
     inputs.emergency,
     home,
@@ -141,6 +145,14 @@ export function runHomeScenario(
 
   const snapshot = engineSnapshot(inputs);
   const t = snapshot.traces;
+  // A complete set of inputs is not a confirmed one: any provisional or estimated input in use
+  // (or an unconfirmed set-aside) makes the scenario's inputs preliminary.
+  const inputsBasis: Basis =
+    snapshot.goalsBasis === 'confirmed' &&
+    (levers.monthlySetAsideCents !== undefined || inputs.setAsideBasis === 'confirmed') &&
+    goal.basis === 'confirmed'
+      ? 'confirmed'
+      : 'preliminary';
   return {
     status: 'ready',
     result: {
@@ -159,7 +171,7 @@ export function runHomeScenario(
         {
           goalId,
           reachedMonth: purchase,
-          deltaMonths: baseHome ? purchase - baseHome : null,
+          deltaMonths: baseHome === null || baseHome === undefined ? null : purchase - baseHome,
           onTarget,
         },
       ],
@@ -185,6 +197,7 @@ export function runHomeScenario(
       ],
       limitations: ['not_an_affordability_check'],
       basis: 'simulated',
+      inputsBasis,
       trace: {
         formulaVersion: FORMULA_VERSION,
         assumptionsVersion: inputs.assumptions.version,
