@@ -16,9 +16,9 @@ const REQUIRED_CHECKS = Object.freeze(['automation-tests', 'startup-isolation'])
 const GITHUB_ACTIONS_APP_ID = 15368;
 // App whose check runs the ruleset must require. Every workflow on every branch
 // reports as GitHub Actions (15368), so a same-named check from any workflow would
-// satisfy a 15368 pin (Codex review of b809a44). Until the founder chooses a
-// producer whose identity branch workflows cannot use (decision E), this is null
-// and governance can never be READY.
+// satisfy a 15368 pin (Codex review of b809a44). The founder approved a dedicated
+// attester GitHub App (decision E1, docs/AI_WORKFLOW.md); until it is implemented,
+// reviewed and verified live, this stays null and governance can never be READY.
 const TRUSTED_CHECK_APP_ID = null;
 // Sample files that must have a Code Owner. Approval for them is enforced only when
 // the default-branch ruleset requires Code Owner review.

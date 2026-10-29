@@ -2,6 +2,8 @@
 
 GitHub is the only hand-off channel between agents. No chat-to-chat relay, no orchestration service, no automatic merges.
 
+> **Status: disabled (fails closed).** The approved architecture for authenticating required checks is the dedicated attester GitHub App (*Governance → decision E1*). It is deferred until after the November 2, 2026 YC demo. Until it is implemented, independently reviewed and verified, preflight refuses every Claude run. No credentials or protection changes have been made for this automation.
+
 | Role | Does | Through |
 |---|---|---|
 | Founder | Approves specs and fixes; Code Owner for sensitive paths; owns major product, architecture, security and financial decisions | Labels, `@claude` comments, Code Owner reviews |
@@ -205,15 +207,16 @@ Development bases (stacked `feat/*`, `fix/*` and similar) are not governed by th
   - *C2:* a dedicated publisher GitHub App whose token starts all PR workflows. This is one new, narrowly scoped credential in `claude-publish`.
   - *C3:* add `workflow_dispatch` to `ci.yml` on the application branches so the publisher can dispatch it. That is an application-branch change, out of scope here.
 - **D. Routine approvals.** *0 (implemented, per the principle).* *1:* every PR needs another person's approval, which today blocks every founder-authored PR (see A).
-- **E. Trusted producer for required checks (blocks activation).** Required checks must come from the intended workflow at a reviewed revision, which a GitHub Actions app pin cannot express.
-  - *E1, attester GitHub App (recommended; no plan change):*
+- **E. Trusted producer for required checks (blocks activation). Decided 2026-10-29: E1 approved as the target architecture, not yet implemented.** Required checks must come from the intended workflow at a reviewed revision, which a GitHub Actions app pin cannot express.
+  - **E1, dedicated attester GitHub App (approved; implementation deferred until after the November 2, 2026 YC demo):**
     - Create a private GitHub App ("wealth-advisor-ci-attester") with `checks: write` and `contents: read`. Keep its key in an Environment that only `main` can deploy to, so branch workflows cannot obtain it.
     - A `workflow_run` workflow (always default-branch code) re-checks each completed `Automation checks` run: the expected workflow path, success of both jobs, and the workflow file's blob at the run's commit equal to `main`'s. It then posts `automation-tests` / `startup-isolation` as the App, and the ruleset pins the checks to that App's id. A collaborator's branch workflow can run, but it cannot post as the App.
     - Cost: one new credential, about 100 lines of trusted code, and its tests.
-  - *E2, organization ruleset "Require workflows to pass":* move the repository into a GitHub organization and require `automation-checks.yml` at a pinned ref there. Private repositories need an organization plan that supports required workflows (Team or Enterprise). This is a plan and ownership change.
-  - *E3, trust-based (no technical control):* accept that anyone with write access is trusted with CI integrity. Set `TRUSTED_CHECK_APP_ID` to 15368 in a reviewed PR and record the decision. This is only reasonable while you are the only collaborator.
+    - **Done means:** the attester is implemented in its own reviewed change. It must have adversarial tests (same-name checks from another workflow or branch, a modified workflow file, failed jobs). It must pass an independent Codex review. It must be verified live against GitHub's required-check behavior: a forged GitHub Actions check must not satisfy the ruleset, and the App's check must. Only then are the App credential and the ruleset source configured and `TRUSTED_CHECK_APP_ID` set to the App's id.
+  - *E2, organization ruleset "Require workflows to pass" (alternative, not selected):* move the repository into a GitHub organization and require `automation-checks.yml` at a pinned ref there. Private repositories need an organization plan that supports required workflows (Team or Enterprise). This is a plan and ownership change.
+  - *E3, trust-based (alternative, not selected):* accept that anyone with write access is trusted with CI integrity by setting `TRUSTED_CHECK_APP_ID` to 15368. This adds no technical control.
 
-  Until one is chosen, `TRUSTED_CHECK_APP_ID` stays `null` and preflight refuses every run.
+  **Current state:** `TRUSTED_CHECK_APP_ID` is `null`, so governance is never READY and preflight refuses every Claude run. The automation stays disabled until E1 is implemented, reviewed and verified. No App, credential or ruleset change has been made.
 
 ### Verified on this repository (2026-10-29)
 
