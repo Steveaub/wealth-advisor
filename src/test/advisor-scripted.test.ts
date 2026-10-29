@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { advisorTurnSchema, MODE_LABELS, type ProposedGoal } from '@/lib/advisor/contracts';
 import { goalFromProposals, planMonthToCalendar, toIntakeState } from '@/lib/advisor/context';
-import { GOLDEN_SCRIPT, HOME_GOAL_ID, SCRIPTED_NOTICE, scriptedTurn } from '@/lib/advisor/script';
+import { GOLDEN_SCRIPT, SCRIPTED_NOTICE, scriptedTurn } from '@/lib/advisor/script';
 import { advisorTurn } from '@/lib/advisor/turn';
 import { DEFAULT_ASSUMPTIONS } from '@/lib/finance/assumptions';
 import { engineSnapshot } from '@/lib/finance/snapshot';
