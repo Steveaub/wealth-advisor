@@ -1,0 +1,31 @@
+# Sensitive paths. On the default branch, the "Protect default branch" ruleset requires
+# a Code Owner approval for any PR that changes them; paths not listed here are routine
+# and merge after the required checks. CODEOWNERS is read from the PR's base branch and
+# only has effect where a ruleset requires Code Owner review. See docs/AI_WORKFLOW.md →
+# Governance. Owners must have write access.
+
+# Automation, CI, permissions and credentials handling
+/.github/                       @Steveaub
+
+# Agent instructions and security policy
+/AGENTS.md                      @Steveaub
+/CLAUDE.md                      @Steveaub
+/docs/AI_WORKFLOW.md            @Steveaub
+/docs/RELEASE_GATES.md          @Steveaub
+/scripts/check-secrets.py       @Steveaub
+
+# Core financial calculations, rules and provider integrations
+/docs/FINANCIAL_RULES.md        @Steveaub
+/src/lib/finance/               @Steveaub
+/src/lib/profile/               @Steveaub
+/src/lib/integrations/          @Steveaub
+
+# Major architecture and product decisions
+/docs/ARCHITECTURE.md           @Steveaub
+/docs/DECISIONS.md              @Steveaub
+/docs/MASTER_PRD.md             @Steveaub
+
+# Dependencies and runtime configuration
+/package.json                   @Steveaub
+/package-lock.json              @Steveaub
+/.env.example                   @Steveaub

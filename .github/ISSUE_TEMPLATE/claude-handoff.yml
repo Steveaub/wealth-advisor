@@ -1,0 +1,75 @@
+name: Claude handoff
+description: Founder-approved implementation task for Claude Code (see docs/AI_WORKFLOW.md)
+title: "[Claude] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Claude starts only when the repository owner applies the `ready-for-claude` label. Approval covers this exact
+        text: any later edit blocks the run until the label is applied again.
+        Keep headings unchanged: the preflight check parses them. Never paste credentials or real financial data.
+  - type: textarea
+    id: spec
+    attributes:
+      label: Approved specification
+      description: The scoped change Claude should implement. Link the user outcome and relevant Issue.
+    validations:
+      required: true
+  - type: input
+    id: base_branch
+    attributes:
+      label: Approved base branch
+      description: Branch Claude branches from and opens the PR against. Do not assume `main`.
+      placeholder: feat/a002-foundation-unified-profile
+    validations:
+      required: true
+  - type: input
+    id: base_sha
+    attributes:
+      label: Approved base SHA
+      description: Full 40-character head commit of the base branch. Claude stops if the branch has moved.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Linked decisions and docs
+      description: Relevant entries in docs/DECISIONS.md, docs/ARCHITECTURE.md, docs/FINANCIAL_RULES.md.
+  - type: textarea
+    id: exclusions
+    attributes:
+      label: Out of scope
+      description: What Claude must not change (architecture, dependencies, providers, files).
+  - type: textarea
+    id: security
+    attributes:
+      label: Security and financial constraints
+  - type: textarea
+    id: tests
+    attributes:
+      label: Required tests
+      description: Cases that must be covered by new or updated tests.
+  - type: input
+    id: test_command
+    attributes:
+      label: Test command
+      description: One shell line, run in a job with no credentials, e.g. `npm ci && npm run check`. Leave empty if the base has no tests.
+  - type: textarea
+    id: allowed_paths
+    attributes:
+      label: Allowed paths
+      description: Optional globs, one per line. When set, Claude's changes must stay inside them. Dependency manifests are rejected unless listed.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: true
+  - type: checkboxes
+    id: approval
+    attributes:
+      label: Founder approval
+      options:
+        - label: I approve this specification for implementation by Claude Code.
+          required: true
