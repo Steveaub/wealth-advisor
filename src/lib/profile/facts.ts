@@ -58,11 +58,48 @@ export const COMMITMENT_FIELDS: readonly FactField[] = [
 
 export const MAX_EVIDENCE_CHARS = 280;
 
+/**
+ * Identifiers and credentials that must never be kept in a fact. Evidence exists only to show
+ * which words a value came from; amounts never need nine or more digits written without
+ * separators, so such runs are treated as possible account, card or routing numbers.
+ */
+const SENSITIVE = [
+  /\b\d{3}-\d{2}-\d{4}\b/, // US SSN shape
+  /\d(?:[ -]?\d){8,}/, // 9+ digits, optionally space/dash separated (account/card/routing)
+  // A credential label and the value that follows it.
+  /\b(?:password|passcode|pin|api[_ -]?key|secret|token|access[_ -]?token)\s*[:=]\s*\S*/i,
+  /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/,
+  /AIza[\w-]{30,}/,
+];
+export function containsSensitive(text: string): boolean {
+  return SENSITIVE.some((p) => p.test(text));
+}
+/** Replaces sensitive spans with [redacted]; used before evidence is stored. */
+export function redactSensitive(text: string): string {
+  return SENSITIVE.reduce(
+    (out, p) =>
+      out.replace(
+        new RegExp(p.source, p.flags.includes('g') ? p.flags : `${p.flags}g`),
+        '[redacted]',
+      ),
+    text,
+  );
+}
+/** Opaque pointers only: no spaces, no free text, no identifier-shaped values. */
+const REF = /^[A-Za-z0-9:_.-]{1,120}$/;
+export function isOpaqueRef(value: string): boolean {
+  return REF.test(value) && !containsSensitive(value);
+}
+
 const sourceSchema = z
   .object({
     kind: z.enum(['conversation', 'manual', 'provider_import', 'fictional']),
     /** Opaque pointer (turn id, connection/account id, fixture id). Never a credential. */
-    ref: z.string().min(1).max(120).optional(),
+    ref: z
+      .string()
+      .regex(REF, 'Source reference must be an opaque id')
+      .refine((v) => !containsSensitive(v), 'Source reference looks like a sensitive identifier')
+      .optional(),
   })
   .strict();
 
@@ -80,7 +117,12 @@ export const financialFactSchema = z
     /** Who produced the value. 'ai' covers any automated interpretation of the person's words. */
     proposedBy: z.enum(['user', 'ai', 'provider', 'fixture']),
     /** Minimal supporting excerpt; long conversation text is never retained here. */
-    evidence: z.string().min(1).max(MAX_EVIDENCE_CHARS).optional(),
+    evidence: z
+      .string()
+      .min(1)
+      .max(MAX_EVIDENCE_CHARS)
+      .refine((v) => !containsSensitive(v), 'Evidence must be redacted before storage')
+      .optional(),
     recordedAt: iso,
     /** When the underlying value was true (balance date), if known. */
     asOf: iso.optional(),

@@ -1,5 +1,11 @@
 import type { Fact as IntakeFact } from '@/lib/intake/contracts';
-import { MAX_EVIDENCE_CHARS, type FactField, type FinancialFact } from './facts';
+import {
+  MAX_EVIDENCE_CHARS,
+  isOpaqueRef,
+  redactSensitive,
+  type FactField,
+  type FinancialFact,
+} from './facts';
 
 /** Intake fields map to unified fields; all intake money amounts are monthly by contract. */
 const MAP: Partial<Record<IntakeFact['field'], { field: FactField; monthly?: true }>> = {
@@ -48,9 +54,14 @@ export function fromIntakeFacts(facts: readonly IntakeFact[], now: Date): Financ
         ...(target.monthly ? { period: 'monthly' as const } : {}),
         estimated: f.estimated || f.status === 'estimated',
         status,
-        source: { kind: 'conversation', ref: f.turnId },
+        // Turn ids are client-generated; keep one only if it is an opaque id.
+        source: {
+          kind: 'conversation',
+          ...(isOpaqueRef(f.turnId) ? { ref: f.turnId } : {}),
+        },
         proposedBy: 'ai',
-        evidence: f.evidence.slice(0, MAX_EVIDENCE_CHARS),
+        // Redact before truncating so a cut can never leave half an identifier behind.
+        evidence: redactSensitive(f.evidence).slice(0, MAX_EVIDENCE_CHARS),
         recordedAt: at,
         ...(status === 'confirmed' ? { confirmedAt: at, confirmedBy: 'user' as const } : {}),
       },
