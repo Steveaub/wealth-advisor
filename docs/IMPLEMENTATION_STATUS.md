@@ -1,7 +1,13 @@
 # Current implementation status
 
-The current founder-review target is `release/fictional-demo-rc`, based on main and integrating the existing development stack plus security/review documentation. See [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md) for the dependency order, exact functional/simulated boundaries, current validation, known advisory #24 and preview blockers.
+**Active work:** `feat/a002-foundation-unified-profile` (Assignment 002), based on `fix/conversational-intake-reliability` @ `f70cd3f`. Nothing is merged into `main`; the earlier stacked PRs remain open and unchanged. The architecture audit that scoped this work is summarized in the PR description.
 
-The complete RC passed 91 unit/API tests and 24 desktop/mobile browser checks, lint, regenerated TypeScript validators and the production build. Production dependency audit and secret-pattern scans passed; the full development dependency audit retains the documented unpatched braces advisory. No main merge, public deployment, real account, trade or transfer has occurred. Existing PR branches remain open and preserved.
+Assignment 002 adds:
 
-Earlier scoped PRs and the immutable [Gemini historical review](reviews/2026-10-16-gemini-mvp-audit.md) describe their own snapshots. Their historical counts and limited capability claims must not be confused with current RC validation. [PR_DRAFTS.md](PR_DRAFTS.md) contains older drafting notes, not the current release decision.
+- A default-deny provider network policy; SnapTrade (real-account host) is off unless explicitly enabled, never in production, CI or tests. Unit tests cannot reach the network. See [INTEGRATIONS.md](INTEGRATIONS.md).
+- A unified, source-aware financial fact model and deterministic resolver. See [FINANCIAL_PROFILE.md](FINANCIAL_PROFILE.md).
+- Engine corrections: separately reported debt payments, one versioned assumption set. See [FINANCIAL_RULES.md](FINANCIAL_RULES.md).
+
+Unchanged: the three user experiences (`/`, `/prototype`, `/intake`), provider adapters' read behavior, AI providers, and the absence of authentication, persistence and live connections. The UI does not yet show preliminary/confirmed basis or confirmation needs.
+
+Earlier documents ([RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md), [CONVERSATION_FIRST_PROTOTYPE.md](CONVERSATION_FIRST_PROTOTYPE.md), [PR_DRAFTS.md](PR_DRAFTS.md) and the Gemini historical review) describe their own snapshots and test counts.

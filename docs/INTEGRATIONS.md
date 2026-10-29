@@ -44,11 +44,17 @@ Independently re-fetched official SDK `base.ts` (BASE_PATH line 76: `https://api
 
 `requiresReview` signals unresolved input quality/classification problems and an empty accepted subset. Explicit duplicate and disconnected/unauthorized exclusions do not block importing the remaining reviewed subset. Every exclusion still appears with its reason. If no records are included, manual inputs remain the fallback. Live-provider retrieval timestamps remain quarantined (`restricted: true`, `reviewed: false`) because request completion is not bank/broker freshness.
 
+## Provider network policy (Assignment 002)
+
+`src/lib/integrations/network-policy.server.ts` is default-deny. Provider transports that use the real network refuse to run under test runners (`VITEST`, `NODE_ENV=test`) or CI (`CI`), whatever credentials exist. SnapTrade has no separate sandbox host, so its only host serves real brokerage accounts: its network transport additionally requires `SNAPTRADE_PAPER_NETWORK_ENABLED=true` and is refused when `NODE_ENV=production`. The policy is re-checked on every request. Unit tests also replace global `fetch` with a blocker (`src/test/network-guard.ts`), so no unit test can reach any host. Injected mock transports are unaffected.
+
+`verify:snaptrade` now requires the test user to appear in a separate, server-owned `SNAPTRADE_APPROVED_PAPER_USER_IDS` allowlist. Previously the script built the allowlist from the same user id it was checking, so the user effectively approved itself.
+
 ## Explicit provider acceptance commands
 
 `npm run verify:plaid` requires `PLAID_CLIENT_ID` and `PLAID_SANDBOX_SECRET` supplied securely. It creates only a sandbox synthetic Item, exchanges its sandbox token, reads accounts, synchronizes up to five transaction pages, reports counts only, and removes the test Item in a finally block. A partial page batch is reported as incomplete. If cleanup fails, remove the test Item through the provider dashboard. It never prints credentials or provider response bodies and does not expose a linking route.
 
-`npm run verify:snaptrade` requires `SNAPTRADE_TEST_APPROVED=true`, `SNAPTRADE_CLIENT_ID`, `SNAPTRADE_CONSUMER_KEY`, `SNAPTRADE_TEST_USER_ID` and `SNAPTRADE_TEST_USER_SECRET`. The operator must first obtain provider confirmation that this is a paper/demo user. It reads existing accounts and positions only and reports counts. This flag is a local operator assertion, not proof of provider approval, and must never derive from a browser request. Do not run it with a real-money user.
+`npm run verify:snaptrade` requires `SNAPTRADE_PAPER_NETWORK_ENABLED=true`, the user id listed in `SNAPTRADE_APPROVED_PAPER_USER_IDS`, `SNAPTRADE_TEST_APPROVED=true`, `SNAPTRADE_CLIENT_ID`, `SNAPTRADE_CONSUMER_KEY`, `SNAPTRADE_TEST_USER_ID` and `SNAPTRADE_TEST_USER_SECRET`. The operator must first obtain provider confirmation that this is a paper/demo user. It reads existing accounts and positions only and reports counts. This flag is a local operator assertion, not proof of provider approval, and must never derive from a browser request. Do not run it with a real-money user.
 
 SnapTrade HMAC signing requires the **actual server-held** consumer key. A platform proxy placeholder cannot compute HMAC locally; use an approved secure runner/vault integration that can perform signing. Declaring a proxy-only binding does not resolve that requirement. No keys are requested in chat. Neither acceptance command runs during CI, installation or app startup. Their missing-configuration preflight is verified; authenticated provider acceptance remains unrun.
 
