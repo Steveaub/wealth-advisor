@@ -1,0 +1,54 @@
+/**
+ * The data-testid contract between the UI track and the golden-journey Playwright spec (B9a).
+ * Each id is used by one element; the walkthrough step that needs it is noted (spec §10).
+ */
+export const TEST_IDS = {
+  // Step 1 · landing and consent
+  startWithGoal: 'start-with-goal',
+  startWithNumbers: 'start-with-numbers',
+  loadDemoHousehold: 'load-demo-household',
+  fictionalConsent: 'fictional-consent',
+  modeBadge: 'mode-badge',
+  modeNotice: 'mode-notice',
+  // Steps 2–6 · chat and review
+  chatInput: 'chat-input',
+  chatSend: 'chat-send',
+  advisorBubble: 'advisor-bubble',
+  reviewCard: 'review-card',
+  reviewConfirmAll: 'review-confirm-all',
+  pendingChange: 'pending-change',
+  // Steps 3–4 · Picture
+  todaySpending: 'today-spending',
+  todayRoom: 'today-room',
+  todayUnassigned: 'today-unassigned',
+  todayPreliminary: 'today-preliminary',
+  safetyRunway: 'safety-runway',
+  safetyTarget: 'safety-target',
+  safetyGap: 'safety-gap',
+  freedomFunded: 'freedom-funded',
+  freedomBlocked: 'freedom-blocked',
+  howCalculated: 'how-calculated',
+  howCalculatedPanel: 'how-calculated-panel',
+  // Step 5 · goal verdict
+  homeVerdict: 'home-verdict',
+  // Step 7 · compare
+  compareOpen: 'compare-open',
+  scenarioCard: 'scenario-card',
+  scenarioChoose: 'scenario-choose',
+  cutWindow: 'cut-window',
+  sensitivityTable: 'sensitivity-table',
+  // Steps 8–9 · plan and progress
+  planAction: 'plan-action',
+  actionAccept: 'action-accept',
+  actionStarted: 'action-started',
+  actionReport: 'action-report',
+  actionReportAmount: 'action-report-amount',
+  actionStatus: 'action-status',
+  provenanceBadge: 'provenance-badge',
+  whatChanged: 'what-changed',
+  // Steps 10–11 · persistence and numbers path
+  clearEverything: 'clear-everything',
+  quickNumbersField: 'quick-numbers-field',
+  quickNumbersSave: 'quick-numbers-save',
+} as const;
+export type TestId = (typeof TEST_IDS)[keyof typeof TEST_IDS];
