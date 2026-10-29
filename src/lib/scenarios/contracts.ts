@@ -63,6 +63,8 @@ export interface ScenarioResult {
   postPurchase?: {
     runwayMonths: number;
     topUpCents: number;
+    /** The reserve target after purchase, at the post-purchase emergency budget. */
+    reserveTargetCents: number;
     roomCents: number;
     topUpMonths: { from: number; through: number } | null;
   };
