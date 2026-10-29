@@ -1,54 +1,58 @@
-import { calculateEmergency, calculateFreedom } from '@/lib/finance';
-import { confirmed, type IntakeState } from './contracts';
-export function intakeSummary(state: IntakeState) {
-  const c = confirmed(state);
+import { DEFAULT_ASSUMPTIONS, calculateEmergency, calculateFreedom, percent } from '@/lib/finance';
+import { fromIntakeFacts, resolveFacts, toCalculationInputs } from '@/lib/profile';
+import type { IntakeState } from './contracts';
+
+/**
+ * Intake observations now run through the unified fact model, so the same confirmed facts
+ * give the same engine inputs wherever they came from. Intake still shows confirmed facts only.
+ */
+export function intakeSummary(state: IntakeState, now = new Date()) {
+  const confirmedOnly = state.facts.filter((f) => f.status === 'confirmed');
+  const resolution = resolveFacts(fromIntakeFacts(confirmedOnly, now));
+  const inputs = toCalculationInputs(resolution, DEFAULT_ASSUMPTIONS);
+  const value = (f: keyof typeof resolution.fields) => {
+    const r = resolution.fields[f];
+    return r && r.state !== 'conflict' && typeof r.value === 'number' ? r.value : null;
+  };
   const observations: string[] = [];
-  const n = (k: keyof typeof c) => (typeof c[k] === 'number' ? (c[k] as number) : null);
-  const cash = n('emergencySavingsCents'),
-    essentials = n('monthlyEssentialsCents'),
-    committed = n('monthlyCommittedCents'),
-    extras = n('monthlyDiningEntertainmentCents');
   let runway: number | null = null,
     funded: number | null = null;
-  if (cash !== null && essentials !== null && committed !== null && extras !== null) {
-    const d = calculateEmergency({
-      emergencySavingsCents: cash,
-      monthlyEssentialsCents: essentials,
-      monthlyCommittedCents: committed,
-      monthlyDiningEntertainmentCents: extras,
-      monthlyDiscretionaryTravelCents: 0,
-      retainedDiningFraction: 0.5,
-      emergencyTargetMonths: 6,
-      monthlySavingsCents: 0,
-    });
-    runway = d.emergencyRunwayMonths;
+  if (inputs.emergency.status === 'ready') {
+    const e = inputs.emergency.input;
+    runway = calculateEmergency(e).emergencyRunwayMonths;
+    const debt = (e.monthlySeparateDebtPaymentsCents ?? 0) > 0 ? ', separate debt payments,' : '';
+    const kept = Math.round(e.retainedDiningFraction * 100);
     observations.push(
-      `Preliminary: confirmed fictional emergency cash covers about ${runway.toFixed(1)} months of a reduced budget: necessities and other must-pay bills plus half of meals out and fun. Optional travel is excluded. This is cash runway, not investment funding. Confirmed estimates remain estimates.`,
+      `Preliminary: confirmed fictional emergency cash covers about ${runway.toFixed(1)} months of a reduced budget: necessities and other must-pay bills${debt} plus ${kept === 50 ? 'half' : `${kept}%`} of meals out and fun. Optional travel is excluded. This is cash runway, not investment funding. Confirmed estimates remain estimates.`,
     );
   }
-  const spending = n('monthlyRetirementSpendingCents'),
-    investments = n('eligibleInvestmentsCents');
-  if (spending !== null && investments !== null) {
-    const f = calculateFreedom({
-      annualSpendingCents: spending * 12,
-      eligibleInvestmentsCents: investments,
-      withdrawalRate: 0.04,
-    });
-    funded = f.fundedMonthsPerYear;
+  if (inputs.freedom.status === 'ready') {
+    const f = inputs.freedom.input;
+    funded = calculateFreedom(f).fundedMonthsPerYear;
     observations.push(
-      `Preliminary: investments model ${funded.toFixed(1)} lifestyle months each year at your confirmed monthly retirement spending, using an illustrative 4% yearly withdrawal assumption. This is not a return forecast or a guarantee of safety; taxes, fees, inflation, access limits, horizon and market losses matter.`,
+      `Preliminary: investments model ${funded.toFixed(1)} lifestyle months each year at your confirmed monthly retirement spending, using an illustrative ${percent(f.withdrawalRate)}% yearly withdrawal assumption. This is not a return forecast or a guarantee of safety; taxes, fees, inflation, access limits, horizon and market losses matter.`,
     );
   }
-  const travel = n('monthlyDiscretionaryTravelCents');
+  const essentials = value('essentialSpending'),
+    committed = value('committedSpending'),
+    extras = value('diningEntertainmentSpending'),
+    travel = value('discretionaryTravelSpending');
+  const separateDebt =
+    inputs.emergency.status === 'ready'
+      ? (inputs.emergency.input.monthlySeparateDebtPaymentsCents ?? 0)
+      : value('debtPayment') !== null &&
+          resolution.fields.debtPaymentTreatment?.value === 'separate'
+        ? value('debtPayment')!
+        : 0;
   const monthlySpending =
     essentials !== null && committed !== null && extras !== null && travel !== null
-      ? essentials + committed + extras + travel
+      ? essentials + committed + extras + travel + separateDebt
       : null;
   return {
     observations,
     runway,
     funded,
-    income: n('monthlyIncomeCents'),
+    income: value('takeHomeIncome'),
     spending: monthlySpending,
   };
 }

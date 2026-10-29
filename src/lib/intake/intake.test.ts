@@ -113,6 +113,33 @@ describe('reviewed fictional intake', () => {
     expect(s.spending).toBeNull();
     expect(s.observations.join(' ')).toContain('not a return forecast');
   });
+  it('includes a confirmed separate debt payment in the emergency budget (regression)', () => {
+    const facts = [
+      accept('Emergency savings $30000', 'emergencySavingsCents', '30000'),
+      accept('Necessities $4000', 'monthlyEssentialsCents', '4000'),
+      accept('Other must-pay bills $500', 'monthlyCommittedCents', '500'),
+      accept('Meals out $1000', 'monthlyDiningEntertainmentCents', '1000'),
+      accept('Optional travel $0', 'monthlyDiscretionaryTravelCents', '0'),
+      accept('I pay $1000 a month on my card', 'monthlyDebtPaymentCents', '1000'),
+    ];
+    const treatment = (value: 'separate' | 'included') => ({
+      ...facts[0],
+      id: `treatment-${value}`,
+      field: 'debtPaymentTreatment' as const,
+      value,
+      evidence: 'fictional',
+    });
+    // Previously the separate $1,000 was dropped: runway 6.0 instead of 5.0.
+    const separate = intakeSummary({ facts: [...facts, treatment('separate')], goals: [] });
+    expect(separate.runway).toBe(5);
+    expect(separate.spending).toBe(650000);
+    expect(separate.observations.join(' ')).toContain('separate debt payments');
+    const included = intakeSummary({ facts: [...facts, treatment('included')], goals: [] });
+    expect(included.runway).toBe(6);
+    expect(included.spending).toBe(550000);
+    // Unknown treatment: no runway is shown rather than a possibly overstated one.
+    expect(intakeSummary({ facts, goals: [] }).runway).toBeNull();
+  });
   it('rejects fabricated evidence, inferred numbers, overflow, invalid units and zero denominators', () => {
     const input = request('I take home $8.5k a month.');
     expect(proposedFact(input, 'monthlyIncomeCents', '8500', input.message)?.value).toBe(850000);
