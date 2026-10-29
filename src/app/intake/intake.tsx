@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { FlowPyramid } from '@/app/prototype/flow-pyramid';
+import { FlowPyramid } from '@/components/picture/flow-pyramid';
 import styles from '@/app/prototype/prototype.module.css';
 import {
   fields,
@@ -386,11 +386,31 @@ export function FinancialIntake() {
             inserted. Allocations wait for a later planning conversation.
           </p>
           <FlowPyramid
-            income={summary.income}
-            spending={summary.spending}
-            runway={summary.runway}
-            funded={summary.funded}
-            allocation={null}
+            income={summary.income === null ? 'Not confirmed' : money(summary.income)}
+            spending={summary.spending === null ? 'Not confirmed' : money(summary.spending)}
+            toSafety="Not proposed"
+            toLongTerm="Not proposed"
+            layers={[
+              { id: 'today', title: 'Today', detail: 'Bills & lifestyle', ariaLabel: '01 Today' },
+              {
+                id: 'safety',
+                title: 'Safety',
+                ariaLabel: '02 Safety',
+                detail:
+                  summary.runway === null
+                    ? 'Confirm cash and budget'
+                    : `${summary.runway.toFixed(1)} months of backup`,
+              },
+              {
+                id: 'optional',
+                title: 'Work Optional',
+                ariaLabel: '03 Work Optional',
+                detail:
+                  summary.funded === null
+                    ? 'Confirm lifestyle and investments'
+                    : `${summary.funded.toFixed(1)} lifestyle months / year`,
+              },
+            ]}
             layer={layer}
             onLayer={setLayer}
           />
@@ -424,8 +444,7 @@ export function FinancialIntake() {
         </aside>
       </div>
       <footer className={styles.footer}>
-        <Link href="/prototype">Scripted prototype</Link> ·{' '}
-        <Link href="/privacy">Demo data & limitations</Link>
+        <Link href="/">Advisor home</Link> · <Link href="/privacy">Demo data & limitations</Link>
       </footer>
     </main>
   );

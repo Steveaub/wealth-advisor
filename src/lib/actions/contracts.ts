@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { EngineSnapshot } from '@/lib/finance/snapshot';
+import { deriveActionView, deriveDependencySatisfied } from './lifecycle';
 
 const cents = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const iso = z.iso.datetime({ offset: true });
@@ -102,18 +103,12 @@ export interface PlanContext {
   planMonth: number;
 }
 
-/** B0 stub: the contract is fixed; B5 implements it (spec §4.5). */
-export function actionView(a: Action, _ctx: PlanContext): ActionView {
-  return {
-    decision: a.decision,
-    progress: null,
-    readiness: null,
-    group: 'not_in_plan',
-    aheadOfPlan: false,
-  };
+/** Derived on every render from the record, the engine and the plan month (spec §4.5). */
+export function actionView(a: Action, ctx: PlanContext): ActionView {
+  return deriveActionView(a, ctx);
 }
 
-/** B0 stub: true only when the prerequisite is itself ready and its progress meets the condition. */
-export function dependencySatisfied(_d: Dependency, _ctx: PlanContext): boolean {
-  return false;
+/** True only when the prerequisite is itself ready and its progress meets the condition. */
+export function dependencySatisfied(d: Dependency, ctx: PlanContext): boolean {
+  return deriveDependencySatisfied(d, ctx);
 }
