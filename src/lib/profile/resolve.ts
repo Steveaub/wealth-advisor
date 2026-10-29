@@ -5,7 +5,7 @@ import {
   freedomInputSchema,
   type AssumptionSet,
 } from '@/lib/finance';
-import type { z } from 'zod';
+import { ZodError, type z } from 'zod';
 import {
   COMMITMENT_FIELDS,
   FACT_FIELDS,
@@ -38,8 +38,9 @@ export interface ResolvedField {
   /** Canonical value; undefined when the field is in blocking conflict. */
   value?: number | string;
   estimated: boolean;
-  /** Ids of the active facts that support the resolved value. */
+  /** Ids of the active facts that support the resolved value, sorted. */
   factIds: string[];
+  /** Source kinds of those facts, sorted. */
   sources: FinancialFact['source']['kind'][];
 }
 export interface Conflict {
@@ -47,68 +48,119 @@ export interface Conflict {
   kind: 'confirmed_disagreement' | 'provisional_disagreement' | 'pending_change';
   /** Blocking conflicts leave the field unresolved. */
   blocking: boolean;
+  /** Sorted. */
   factIds: string[];
+}
+/** A fact that failed validation or unit conversion. It is excluded, never partly used. */
+export interface InvalidFact {
+  id: string;
+  field?: string;
+  issues: string[];
 }
 export interface Resolution {
   fields: Partial<Record<FactField, ResolvedField>>;
+  /** Ordered by catalog field order. */
   conflicts: Conflict[];
+  /** Sorted by id. */
+  invalid: InvalidFact[];
+  /** Fields with at least one invalid active fact; calculations using them report 'invalid'. */
+  invalidFields: FactField[];
 }
 
-export function resolveFacts(input: readonly FinancialFact[]): Resolution {
-  const facts = input.map((f) => financialFactSchema.parse(f));
+const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const sorted = <T extends string>(xs: Iterable<T>) => [...new Set(xs)].sort();
+
+/**
+ * Pure and order-independent: facts are validated, then sorted by id before grouping, and
+ * every list in the output is sorted, so any permutation of the input gives identical output.
+ * Never throws on bad facts; they are reported in `invalid`.
+ */
+export function resolveFacts(input: readonly unknown[]): Resolution {
+  const facts: { fact: FinancialFact; canonical: number | string }[] = [];
+  const invalid: InvalidFact[] = [];
+  const invalidFields = new Set<FactField>();
+  for (const raw of input) {
+    const parsed = financialFactSchema.safeParse(raw);
+    const r = (raw ?? {}) as { id?: unknown; field?: unknown; status?: unknown };
+    const id = typeof r.id === 'string' ? r.id : '(missing id)';
+    const field = typeof r.field === 'string' ? r.field : undefined;
+    const active = r.status === 'confirmed' || r.status === 'provisional';
+    const markField = () => {
+      if (active && field && (FACT_FIELDS as string[]).includes(field))
+        invalidFields.add(field as FactField);
+    };
+    if (!parsed.success) {
+      invalid.push({ id, field, issues: parsed.error.issues.map((i) => i.message).sort() });
+      markField();
+      continue;
+    }
+    try {
+      facts.push({ fact: parsed.data, canonical: canonicalValue(parsed.data) });
+    } catch (e) {
+      invalid.push({ id, field, issues: [e instanceof Error ? e.message : 'Invalid value'] });
+      markField();
+    }
+  }
+  facts.sort(
+    (a, b) => byId(a.fact, b.fact) || (JSON.stringify(a.fact) < JSON.stringify(b.fact) ? -1 : 1),
+  );
+  invalid.sort((a, b) => byId(a, b) || (a.issues.join() < b.issues.join() ? -1 : 1));
+
   const fields: Resolution['fields'] = {};
   const conflicts: Conflict[] = [];
   for (const field of FACT_FIELDS) {
     const active = facts.filter(
-      (f) => f.field === field && (f.status === 'confirmed' || f.status === 'provisional'),
+      ({ fact: f }) =>
+        f.field === field && (f.status === 'confirmed' || f.status === 'provisional'),
     );
-    if (!active.length) continue;
-    const confirmed = active.filter((f) => f.status === 'confirmed');
-    const provisional = active.filter((f) => f.status === 'provisional');
-    const groups = (list: FinancialFact[]) => {
-      const map = new Map<number | string, FinancialFact[]>();
-      for (const f of list) {
-        const v = canonicalValue(f);
-        map.set(v, [...(map.get(v) ?? []), f]);
-      }
+    if (!active.length || invalidFields.has(field)) continue;
+    const confirmed = active.filter(({ fact }) => fact.status === 'confirmed');
+    const provisional = active.filter(({ fact }) => fact.status === 'provisional');
+    const ids = (list: typeof active) => sorted(list.map(({ fact }) => fact.id));
+    const kinds = (list: typeof active) => sorted(list.map(({ fact }) => fact.source.kind));
+    const groups = (list: typeof active) => {
+      // Insertion order follows the sorted facts, so group order is stable too.
+      const map = new Map<number | string, typeof active>();
+      for (const item of list) map.set(item.canonical, [...(map.get(item.canonical) ?? []), item]);
       return map;
     };
-    const describe = (state: FieldState, value: number | string, support: FinancialFact[]) =>
+    const describe = (state: FieldState, value: number | string, support: typeof active) =>
       ({
         field,
         state,
         value,
         // An estimate stays an estimate unless some supporting fact is exact.
-        estimated: support.every((f) => f.estimated),
-        factIds: support.map((f) => f.id),
-        sources: [...new Set(support.map((f) => f.source.kind))],
+        estimated: support.every(({ fact }) => fact.estimated),
+        factIds: ids(support),
+        sources: kinds(support),
       }) satisfies ResolvedField;
+    const unresolved = (list: typeof active): ResolvedField => ({
+      field,
+      state: 'conflict',
+      estimated: false,
+      factIds: ids(list),
+      sources: kinds(list),
+    });
     const confirmedGroups = groups(confirmed);
     if (confirmedGroups.size > 1) {
       conflicts.push({
         field,
         kind: 'confirmed_disagreement',
         blocking: true,
-        factIds: confirmed.map((f) => f.id),
+        factIds: ids(confirmed),
       });
-      fields[field] = {
-        field,
-        state: 'conflict',
-        estimated: false,
-        factIds: confirmed.map((f) => f.id),
-        sources: [...new Set(confirmed.map((f) => f.source.kind))],
-      };
+      fields[field] = unresolved(confirmed);
       continue;
     }
     if (confirmedGroups.size === 1) {
       const [[value, support]] = [...confirmedGroups];
-      const differing = provisional.filter((f) => canonicalValue(f) !== value);
+      const differing = provisional.filter(({ canonical }) => canonical !== value);
       if (differing.length)
         conflicts.push({
           field,
           kind: 'pending_change',
           blocking: false,
-          factIds: [...support.map((f) => f.id), ...differing.map((f) => f.id)],
+          factIds: ids([...support, ...differing]),
         });
       fields[field] = describe('confirmed', value, support);
       continue;
@@ -119,21 +171,20 @@ export function resolveFacts(input: readonly FinancialFact[]): Resolution {
         field,
         kind: 'provisional_disagreement',
         blocking: true,
-        factIds: provisional.map((f) => f.id),
+        factIds: ids(provisional),
       });
-      fields[field] = {
-        field,
-        state: 'conflict',
-        estimated: false,
-        factIds: provisional.map((f) => f.id),
-        sources: [...new Set(provisional.map((f) => f.source.kind))],
-      };
+      fields[field] = unresolved(provisional);
       continue;
     }
     const [[value, support]] = [...provisionalGroups];
     fields[field] = describe('provisional', value, support);
   }
-  return { fields, conflicts };
+  return {
+    fields,
+    conflicts,
+    invalid,
+    invalidFields: FACT_FIELDS.filter((f) => invalidFields.has(f)),
+  };
 }
 
 // ---- Engine inputs ----
@@ -141,7 +192,7 @@ export function resolveFacts(input: readonly FinancialFact[]): Resolution {
 export type Basis = 'confirmed' | 'preliminary';
 export interface NeedsConfirmation {
   field: FactField;
-  reason: 'conflict' | 'pending_change' | 'commitment' | 'default_assumption' | 'range';
+  reason: 'conflict' | 'pending_change' | 'invalid' | 'commitment' | 'default_assumption' | 'range';
 }
 interface Ready<T> {
   status: 'ready';
@@ -156,7 +207,13 @@ interface Blocked {
   missing: FactField[];
   conflicts: FactField[];
 }
-export type Prepared<T> = Ready<T> | Blocked;
+/** A user-recoverable validation failure; other calculations are unaffected. */
+interface Invalid {
+  status: 'invalid';
+  fields: FactField[];
+  issues: string[];
+}
+export type Prepared<T> = Ready<T> | Blocked | Invalid;
 
 export interface CalculationInputs {
   assumptionsVersion: string;
@@ -186,20 +243,47 @@ export function toCalculationInputs(
   };
   for (const c of resolution.conflicts)
     add({ field: c.field, reason: c.blocking ? 'conflict' : 'pending_change' });
+  for (const f of resolution.invalidFields) add({ field: f, reason: 'invalid' });
 
   function prepare<T>(
     required: FactField[],
     optional: FactField[],
-    build: (get: (f: FactField) => number | string | undefined, used: string[]) => T,
+    build: (
+      get: (f: FactField) => number | string | undefined,
+      used: string[],
+      note: (n: NeedsConfirmation) => void,
+    ) => T,
     extraMissing: (get: (f: FactField) => number | string | undefined) => FactField[] = () => [],
   ): Prepared<T> {
+    const involved = [...required, ...optional];
+    const bad = involved.filter((f) => resolution.invalidFields.includes(f));
+    if (bad.length)
+      return {
+        status: 'invalid',
+        fields: bad,
+        issues: resolution.invalid
+          .filter((i) => bad.includes(i.field as FactField))
+          .flatMap((i) => i.issues),
+      };
     const conflicted = [...required, ...optional].filter((f) => fields[f]?.state === 'conflict');
     const get = (f: FactField) => (fields[f]?.state === 'conflict' ? undefined : fields[f]?.value);
     const missing = [...required.filter((f) => fields[f] === undefined), ...extraMissing(get)];
     if (conflicted.length || missing.length)
       return { status: 'blocked', missing, conflicts: conflicted };
     const assumptionsUsed: string[] = [];
-    const input = build(get, assumptionsUsed);
+    const notes: NeedsConfirmation[] = [];
+    let input: T;
+    try {
+      input = build(get, assumptionsUsed, (n) => notes.push(n));
+    } catch (e) {
+      // Engine schema or range rejection: report it here without affecting other calculations.
+      const issues =
+        e instanceof ZodError
+          ? e.issues.map((i) => `${i.path.join('.')}: ${i.message}`)
+          : [e instanceof Error ? e.message : 'Calculation input rejected'];
+      return { status: 'invalid', fields: [], issues };
+    }
+    notes.forEach(add);
     const fieldsUsed = [...required, ...optional].filter((f) => fields[f] !== undefined);
     const preliminary = fieldsUsed.some(
       (f) => fields[f]!.state === 'provisional' || fields[f]!.estimated,
@@ -219,7 +303,7 @@ export function toCalculationInputs(
   const emergency = prepare(
     ['emergencySavings', 'essentialSpending', 'committedSpending', 'diningEntertainmentSpending'],
     ['debtPayment', 'debtPaymentTreatment', 'emergencyTargetMonths', 'savingsContribution'],
-    (get, used) => {
+    (get, used, note) => {
       const payment = get('debtPayment') as number | undefined;
       const treatment = get('debtPaymentTreatment');
       if (payment === undefined)
@@ -232,7 +316,7 @@ export function toCalculationInputs(
         used.push(
           `Reserve target uses the default ${a.emergencyTargetMonths} months until chosen.`,
         );
-        add({ field: 'emergencyTargetMonths', reason: 'default_assumption' });
+        note({ field: 'emergencyTargetMonths', reason: 'default_assumption' });
       }
       used.push(
         `Emergency budget keeps ${Math.round(a.retainedDiningFraction * 100)}% of meals-out and fun spending.`,

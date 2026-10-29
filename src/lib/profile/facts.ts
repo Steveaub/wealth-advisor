@@ -10,19 +10,25 @@ export const PERIODS = ['weekly', 'biweekly', 'semimonthly', 'monthly', 'annual'
 export type Period = (typeof PERIODS)[number];
 
 type Spec =
-  | { kind: 'flow'; canonical: 'monthly' | 'annual' } // integer cents per period
+  | { kind: 'flow'; canonical: 'monthly' | 'annual'; positive?: true } // integer cents per period
   | { kind: 'balance' } // integer cents at a point in time
-  | { kind: 'count'; min: number; max: number; integer: boolean }
+  | { kind: 'count'; min: number; max: number; integer: boolean; exclusiveMin?: true }
   | { kind: 'percent'; max: number }
   | { kind: 'choice'; values: readonly string[] };
 
-/** Field catalog. Flow canonical periods are chosen so the common stated period converts exactly. */
+/**
+ * Field catalog. Flow canonical periods are chosen so the common stated period converts exactly.
+ * Constraints match both the intake contract (src/lib/intake/contracts.ts validValue) and the
+ * engine schemas (src/lib/finance/contracts.ts); src/test/a002-review-regressions.test.ts and
+ * schema-alignment.test.ts check that they stay aligned.
+ */
 export const FIELD_SPECS = {
   takeHomeIncome: { kind: 'flow', canonical: 'monthly' },
   incomeLow: { kind: 'flow', canonical: 'monthly' },
   incomeHigh: { kind: 'flow', canonical: 'monthly' },
   incomeType: { kind: 'choice', values: ['salary', 'variable', 'seasonal', 'mixed'] },
-  essentialSpending: { kind: 'flow', canonical: 'monthly' },
+  // The engine divides by the emergency budget, so essentials must be above zero.
+  essentialSpending: { kind: 'flow', canonical: 'monthly', positive: true },
   committedSpending: { kind: 'flow', canonical: 'monthly' },
   diningEntertainmentSpending: { kind: 'flow', canonical: 'monthly' },
   discretionaryTravelSpending: { kind: 'flow', canonical: 'monthly' },
@@ -30,14 +36,14 @@ export const FIELD_SPECS = {
   debtPayment: { kind: 'flow', canonical: 'monthly' },
   /** Whether debtPayment is already inside essential or committed spending. */
   debtPaymentTreatment: { kind: 'choice', values: ['included', 'separate'] },
-  currentLifestyleSpending: { kind: 'flow', canonical: 'annual' },
-  desiredLifestyleSpending: { kind: 'flow', canonical: 'annual' },
+  currentLifestyleSpending: { kind: 'flow', canonical: 'annual', positive: true },
+  desiredLifestyleSpending: { kind: 'flow', canonical: 'annual', positive: true },
   emergencySavings: { kind: 'balance' },
   eligibleInvestments: { kind: 'balance' },
   debtBalance: { kind: 'balance' },
   upcomingCommitments: { kind: 'balance' },
   debtInterestRate: { kind: 'percent', max: 100 },
-  emergencyTargetMonths: { kind: 'count', min: 0.5, max: 120, integer: false },
+  emergencyTargetMonths: { kind: 'count', min: 0, max: 120, integer: false, exclusiveMin: true },
   dependents: { kind: 'count', min: 0, max: 100, integer: true },
   retirementAge: { kind: 'count', min: 18, max: 100, integer: true },
 } as const satisfies Record<string, Spec>;
@@ -90,6 +96,7 @@ export const financialFactSchema = z
       if (!f.period) issue(`${f.field} needs a period`);
       if (typeof f.value !== 'number' || !Number.isSafeInteger(f.value) || f.value < 0)
         issue(`${f.field} must be non-negative integer cents`);
+      else if (spec.positive && f.value === 0) issue(`${f.field} must be above zero`);
     } else {
       if (f.period) issue(`${f.field} has no period`);
       if (
@@ -100,7 +107,7 @@ export const financialFactSchema = z
       if (spec.kind === 'count') {
         const ok =
           typeof f.value === 'number' &&
-          f.value >= spec.min &&
+          (spec.exclusiveMin ? f.value > spec.min : f.value >= spec.min) &&
           f.value <= spec.max &&
           (!spec.integer || Number.isInteger(f.value));
         if (!ok) issue(`${f.field} is out of range`);
@@ -131,23 +138,34 @@ export const financialFactSchema = z
   });
 export type FinancialFact = z.infer<typeof financialFactSchema>;
 
-/** Converts a stated value to the field's canonical unit. Deterministic integer arithmetic. */
+const PER_YEAR: Record<Period, bigint> = {
+  weekly: 52n,
+  biweekly: 26n,
+  semimonthly: 24n,
+  monthly: 12n,
+  annual: 1n,
+};
+
+/**
+ * Converts a stated value to the field's canonical unit.
+ * - A value already in the canonical period is returned unchanged (exact).
+ * - Otherwise the value is annualized with BigInt, then (for monthly fields) divided by 12
+ *   with a single half-up rounding. No floating-point step can alter a cent.
+ * - A result outside the safe-integer range throws RangeError; the resolver reports it as an
+ *   invalid fact rather than using a changed value.
+ */
 export function canonicalValue(fact: FinancialFact): number | string {
   const spec: Spec = FIELD_SPECS[fact.field];
   if (spec.kind !== 'flow') return fact.value;
   const v = fact.value as number;
-  // Per-period occurrences per year.
-  const perYear: Record<Period, number> = {
-    weekly: 52,
-    biweekly: 26,
-    semimonthly: 24,
-    monthly: 12,
-    annual: 1,
-  };
-  const annualized = v * perYear[fact.period!];
-  const result = spec.canonical === 'annual' ? annualized : Math.round(annualized / 12);
-  if (!Number.isSafeInteger(result)) throw new RangeError('Amount exceeds supported range');
-  return result;
+  if (!Number.isSafeInteger(v) || v < 0) throw new RangeError('Amount must be safe integer cents');
+  if (fact.period === spec.canonical) return v;
+  const annualized = BigInt(v) * PER_YEAR[fact.period!];
+  // Half-up rounding for non-negative values: floor((2a + 12) / 24) == round(a / 12).
+  const result = spec.canonical === 'annual' ? annualized : (annualized * 2n + 12n) / 24n;
+  if (result > BigInt(Number.MAX_SAFE_INTEGER))
+    throw new RangeError('Converted amount exceeds the supported range');
+  return Number(result);
 }
 
 // ---- Ledger operations (pure; return a new array, never mutate) ----
