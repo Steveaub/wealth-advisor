@@ -11,6 +11,7 @@ import {
   FACT_FIELDS,
   canonicalValue,
   financialFactSchema,
+  provenanceOf,
   type FactField,
   type FinancialFact,
 } from './facts';
@@ -42,6 +43,8 @@ export interface ResolvedField {
   factIds: string[];
   /** Source kinds of those facts, sorted. */
   sources: FinancialFact['source']['kind'][];
+  /** Provenance of those facts, sorted; absent provenance counts as 'stated'. */
+  provenance: ReturnType<typeof provenanceOf>[];
 }
 export interface Conflict {
   field: FactField;
@@ -118,6 +121,7 @@ export function resolveFacts(input: readonly unknown[]): Resolution {
     const provisional = active.filter(({ fact }) => fact.status === 'provisional');
     const ids = (list: typeof active) => sorted(list.map(({ fact }) => fact.id));
     const kinds = (list: typeof active) => sorted(list.map(({ fact }) => fact.source.kind));
+    const proven = (list: typeof active) => sorted(list.map(({ fact }) => provenanceOf(fact)));
     const groups = (list: typeof active) => {
       // Insertion order follows the sorted facts, so group order is stable too.
       const map = new Map<number | string, typeof active>();
@@ -133,6 +137,7 @@ export function resolveFacts(input: readonly unknown[]): Resolution {
         estimated: support.every(({ fact }) => fact.estimated),
         factIds: ids(support),
         sources: kinds(support),
+        provenance: proven(support),
       }) satisfies ResolvedField;
     const unresolved = (list: typeof active): ResolvedField => ({
       field,
@@ -140,6 +145,7 @@ export function resolveFacts(input: readonly unknown[]): Resolution {
       estimated: false,
       factIds: ids(list),
       sources: kinds(list),
+      provenance: proven(list),
     });
     const confirmedGroups = groups(confirmed);
     if (confirmedGroups.size > 1) {

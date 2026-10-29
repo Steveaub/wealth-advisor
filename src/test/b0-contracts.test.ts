@@ -141,16 +141,13 @@ describe('B0 contracts', () => {
     expect(appStateSchema.safeParse({ ...state, extra: 1 }).success).toBe(false);
   });
 
-  it('stubs report blocked rather than inventing numbers', () => {
-    const inputs = toPlanningInputs(
-      resolveFacts(jordanLedger()),
-      [jordanHomeGoal()],
-      DEFAULT_ASSUMPTIONS,
-    );
-    const snap = engineSnapshot(inputs);
+  it('reports blocked rather than inventing numbers for an empty profile', () => {
+    const snap = engineSnapshot(toPlanningInputs(resolveFacts([]), [], DEFAULT_ASSUMPTIONS));
     expect(snap.today.status).toBe('blocked');
     expect(snap.safety.status).toBe('blocked');
+    expect(snap.freedom.status).toBe('blocked');
     expect(snap.goals).toBeNull();
+    expect(jordanHomeGoal().status).toBe('confirmed');
   });
 
   it('has unique test ids', () => {
