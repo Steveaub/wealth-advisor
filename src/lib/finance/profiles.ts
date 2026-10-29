@@ -1,3 +1,4 @@
+import { DEFAULT_ASSUMPTIONS } from './assumptions';
 import type { FinancialProfile } from './contracts';
 
 const base: FinancialProfile = {
@@ -17,9 +18,9 @@ const base: FinancialProfile = {
   monthlySavingsCents: 150000,
   upcomingCommitmentsCents: 0,
   debtCents: 1800000,
-  emergencyTargetMonths: 6,
-  retainedDiningFraction: 0.5,
-  withdrawalRate: 0.04,
+  emergencyTargetMonths: DEFAULT_ASSUMPTIONS.emergencyTargetMonths,
+  retainedDiningFraction: DEFAULT_ASSUMPTIONS.retainedDiningFraction,
+  withdrawalRate: DEFAULT_ASSUMPTIONS.withdrawalRate,
   incomeType: 'salary',
   dependents: 1,
 };

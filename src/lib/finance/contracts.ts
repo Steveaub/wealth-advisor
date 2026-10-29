@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const FORMULA_VERSION = '2026-10-16.1';
+export const FORMULA_VERSION = '2026-10-28.1';
 export const MODEL_LIMITATIONS = [
   'Illustrative model, not a guarantee or investment advice.',
   'Taxes, withdrawal horizon, inflation, market and sequence-of-returns risk, and account access affect outcomes.',
@@ -23,6 +23,8 @@ export const financialProfileSchema = z.object({
   monthlyCommittedCents: cents,
   monthlyDiningEntertainmentCents: cents,
   monthlyDiscretionaryTravelCents: cents,
+  /** Required debt payments NOT already counted in essentials or committed costs. Absent = none outside them. */
+  monthlySeparateDebtPaymentsCents: cents.optional(),
   monthlyIncomeCents: cents,
   monthlySavingsCents: cents,
   upcomingCommitmentsCents: cents,
@@ -58,6 +60,7 @@ export const emergencyInputSchema = financialProfileSchema.pick({
   monthlyCommittedCents: true,
   monthlyDiningEntertainmentCents: true,
   monthlyDiscretionaryTravelCents: true,
+  monthlySeparateDebtPaymentsCents: true,
   emergencySavingsCents: true,
   emergencyTargetMonths: true,
   retainedDiningFraction: true,

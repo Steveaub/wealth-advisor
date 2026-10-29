@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { calculateDashboard, financialProfileSchema, type FinancialProfile } from '@/lib/finance';
 
 type NumericKey = {
-  [K in keyof FinancialProfile]: FinancialProfile[K] extends number ? K : never;
+  [K in keyof FinancialProfile]-?: FinancialProfile[K] extends number ? K : never;
 }[keyof FinancialProfile];
 const fields: {
   key: NumericKey;

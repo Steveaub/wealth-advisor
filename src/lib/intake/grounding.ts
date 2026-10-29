@@ -9,6 +9,7 @@
  * Processing only keeps or drops whole sentences. It never edits a sentence, so it cannot
  * change a figure; a final invariant check enforces that.
  */
+import { DEFAULT_ASSUMPTIONS, percent } from '@/lib/finance/assumptions';
 import type { Fact, Field, IntakeRequest } from './contracts';
 import { intakeSummary } from './finance';
 
@@ -32,7 +33,7 @@ export type ProseAdjustment =
   | 'invariant_failed';
 
 /** The illustrative withdrawal assumption the freedom engine applies (FINANCIAL_RULES). */
-export const WITHDRAWAL_ASSUMPTION_PERCENT = 4;
+export const WITHDRAWAL_ASSUMPTION_PERCENT = percent(DEFAULT_ASSUMPTIONS.withdrawalRate);
 
 // ---------------------------------------------------------------------------
 // Typed quantity reading

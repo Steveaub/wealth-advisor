@@ -11,3 +11,10 @@ export { calculateEmergency } from './emergency';
 export { cashflowWarnings, compareReserveScenarios } from './scenarios';
 export { calculateDashboard } from './dashboard';
 export { DEMO_PROFILES } from './profiles';
+export {
+  ASSUMPTIONS_VERSION,
+  DEFAULT_ASSUMPTIONS,
+  assumptionSetSchema,
+  percent,
+  type AssumptionSet,
+} from './assumptions';
