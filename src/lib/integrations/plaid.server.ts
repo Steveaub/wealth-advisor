@@ -1,4 +1,4 @@
-import { guardedProviderFetch } from './network-policy.server';
+import { providerTransport } from './network-policy.server';
 import { assertConsent, cents, type Connection, type ImportBatch } from './contracts';
 interface PlaidAccount {
   account_id: string;
@@ -12,10 +12,12 @@ function serverOnly() {
 async function sandboxPost(
   path: '/accounts/get' | '/transactions/sync',
   payload: Record<string, unknown>,
-  transport: typeof fetch,
+  transport: typeof fetch | undefined,
 ) {
+  // Policy and host are enforced on every request; injected transports only work in tests.
+  const send = providerTransport('plaid-sandbox', transport);
   try {
-    return await transport(`https://sandbox.plaid.com${path}`, {
+    return await send(`https://sandbox.plaid.com${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -35,7 +37,7 @@ export async function readPlaidSandboxAccounts(
     clientId: string;
     secret: string;
   },
-  transport: typeof fetch = guardedProviderFetch('plaid-sandbox'),
+  transport?: typeof fetch,
 ): Promise<ImportBatch> {
   serverOnly();
   assertConsent(input.connection, input.userId, 'accounts:read');
@@ -97,7 +99,7 @@ export async function readPlaidSandboxTransactions(
     secret: string;
     cursor?: string;
   },
-  transport: typeof fetch = guardedProviderFetch('plaid-sandbox'),
+  transport?: typeof fetch,
 ) {
   serverOnly();
   assertConsent(input.connection, input.userId, 'transactions:read');

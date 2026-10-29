@@ -78,7 +78,7 @@ describe('actual transports under the test runner', () => {
         clientId: 'fixture',
         secret: 'fixture',
       }),
-    ).rejects.toThrow('Plaid sandbox transport unavailable');
+    ).rejects.toThrow(/disabled in test environments/);
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });

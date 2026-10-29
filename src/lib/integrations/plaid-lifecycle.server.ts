@@ -1,4 +1,4 @@
-import { guardedProviderFetch } from './network-policy.server';
+import { providerTransport } from './network-policy.server';
 import { assertConsent, type Connection } from './contracts';
 import { readPlaidSandboxTransactions } from './plaid.server';
 interface Configuration {
@@ -8,10 +8,9 @@ interface Configuration {
   secret: string;
 }
 /** Server service methods only. Authenticated caller/vault and durable consent must wrap these before any route exposure. */
-export function createPlaidSandboxLifecycle(
-  config: Configuration,
-  transport: typeof fetch = guardedProviderFetch('plaid-sandbox'),
-) {
+export function createPlaidSandboxLifecycle(config: Configuration, transport?: typeof fetch) {
+  // Fail fast with the policy reason; every request below is checked again.
+  const send = providerTransport('plaid-sandbox', transport);
   async function post(path: string, body: Record<string, unknown>, revokeOnly = false) {
     if (typeof window !== 'undefined') throw new Error('Provider transport is server-only');
     if (revokeOnly) {
@@ -21,7 +20,7 @@ export function createPlaidSandboxLifecycle(
     if (config.connection.provider !== 'plaid' || !config.clientId || !config.secret)
       throw new Error('Plaid sandbox credentials required');
     try {
-      const response = await transport(`https://sandbox.plaid.com${path}`, {
+      const response = await send(`https://sandbox.plaid.com${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ client_id: config.clientId, secret: config.secret, ...body }),
