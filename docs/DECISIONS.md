@@ -52,3 +52,25 @@
 - **P-09 (Proposed):** Enforce staged demo, real-account and paid-launch release gates in `docs/RELEASE_GATES.md`; require evidence and qualified professional review when applicable rather than an AI's claim of compliance.
 - **P-10 (Proposed):** Have Gemini provide read-only reviews by default using `GEMINI.md`, without overlapping Codex development or automatically refactoring.
 - **Open:** Exact scope of US state/federal privacy, investment-adviser and consumer subscription laws; provider contracts and regulatory status need qualified case-specific assessment before live operations. Confirm identity, contact channel and legal entity details before publishing consumer policies.
+
+## Wealth Advisor 2.0 architecture — October 29, 2026
+
+Full specification: [`WEALTH_ADVISOR_2_ARCHITECTURE.md`](WEALTH_ADVISOR_2_ARCHITECTURE.md). Technical baseline: PR #34 @ `8db1889`.
+
+**Approved by the founder (via ChatGPT architecture review):**
+
+- **A-01:** Conversation-first hybrid experience: Chat, Picture (Today / Safety / Freedom) and Plan, with the overview, scenarios, plan and progress reachable without chatting.
+- **A-02:** Two entry paths, goal-first and finances-first, both in the November 2 scope, converging on one profile and one advisor shell.
+- **A-03:** Proactive, permission-based advisor; user authorization before any external execution. For November 2 all actions are tracked locally; no real-money execution or account connections.
+- **A-04:** One unified, source-aware financial profile (PR #34 fact ledger and resolver). AI-proposed facts never become confirmed without the person; batch confirmation and corrections in words are preferred.
+- **A-05:** Deterministic, typed, versioned engine owns all calculations, scenarios and assumptions; missing is never zero.
+- **A-06:** Recommendations are explainable and personalized; actions are user-approved and progress is measurable.
+- **A-07:** Provenance is preserved: user-reported, simulated and independently verified information are distinct; a report never claims a transfer or a verified balance.
+- **A-08:** A minimal "How this was calculated" explanation (inputs, assumptions, method, versions) is part of the November 2 scope.
+- **A-09:** Fictional data only for November 2; persisted state is validated, minimized and clearable; no server-side financial profile storage.
+- **A-10:** Live Gemini with a labeled deterministic scripted fallback; the full demo works without an API key and never presents scripted replies as live AI.
+- **A-11:** Modular Next.js monolith reusing PR #34's engine, resolver, ledger and security safeguards; no microservices, multi-agent frameworks or speculative infrastructure.
+
+**Proposed implementation details (not founder-approved; open to review):** T1–T7 in the specification (client `AppState` with `localStorage`, one structured-output model call per turn, typed intents, engine-rendered result cards, rule-based findings, first-class goals, scripted advisor mode); the `provenance` field; the scenario, finding and action schemas; the Tier 1 / Tier 2 cut line.
+
+**Open founder decisions:** recommendation rules and the 8% debt-rate *screening* default (F1); Tier 1 scope commitment (F2); Jordan home-purchase golden scenario (F3); single user-estimated post-purchase housing cost instead of a mortgage model (F4). See section 6 of the specification.

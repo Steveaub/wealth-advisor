@@ -1,5 +1,7 @@
 # Architecture Proposal — AI Wealth Advisor
 
+> **Wealth Advisor 2.0:** the approved architecture for the November 2 demonstration, with contracts, scope and acceptance criteria, is in [`WEALTH_ADVISOR_2_ARCHITECTURE.md`](WEALTH_ADVISOR_2_ARCHITECTURE.md). This document remains the long-term proposal, especially for integrations.
+
 **Status:** Proposed design; stack not yet decided. API-first integration and read-only sandbox connectivity are early engineering priorities. Minimize components while designing safe extension points for a real fintech company.
 
 ## 1. Proposed deployment shape
