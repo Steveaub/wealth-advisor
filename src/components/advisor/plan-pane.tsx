@@ -1,7 +1,17 @@
 'use client';
-import type { Finding } from '@/lib/advice/contracts';
+import { useState } from 'react';
+import { buildPlan, type Finding } from '@/lib/advice/contracts';
+import type { AppState } from '@/lib/state/contracts';
+import type { HomeComparison, ScenarioRow } from '@/lib/state/compare';
+import type { Derived } from '@/lib/state/derive';
+import type { AppAction } from '@/lib/state/reducer';
+import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
+import { PlanChecklist } from './plan-checklist';
+import { needs } from './labels';
+import { compareReady, findingText, planModel } from './plan-model';
 import type { PictureModel } from './picture-model';
+import { ScenarioCompare } from './scenario-compare';
 
 const SEVERITY: Record<Finding['severity'], string> = {
   act_now: 'Act now',
@@ -9,8 +19,45 @@ const SEVERITY: Record<Finding['severity'], string> = {
   consider: 'Consider',
 };
 
-/** S5 options in engine order; the comparison and checklist build on this pane (B8). */
-export function PlanPane({ model, findings }: { model: PictureModel; findings: Finding[] }) {
+function compareNeeds(c: HomeComparison | null): string {
+  if (!c)
+    return 'Needs: a confirmed home goal with its target, savings, target month and housing costs';
+  for (const r of c.rows) if (r.outcome.status === 'blocked') return needs(r.outcome.missing);
+  return 'No comparison is available yet';
+}
+
+/** S5–S8: options in engine order, the A–D comparison, then the checklist for the chosen one. */
+export function PlanPane({
+  app,
+  derived,
+  model,
+  comparison,
+  dispatch,
+}: {
+  app: AppState;
+  derived: Derived;
+  model: PictureModel;
+  comparison: HomeComparison | null;
+  dispatch: (a: AppAction) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState('');
+  const home = comparison ? app.goals.find((g) => g.id === comparison.goalId) : undefined;
+
+  function choose(row: ScenarioRow) {
+    if (row.outcome.status !== 'ready') return;
+    try {
+      const actions = buildPlan(row.scenario, row.outcome.result, derived.findings);
+      dispatch({ type: 'setScenarios', scenarios: comparison!.rows.map((r) => r.scenario) });
+      dispatch({ type: 'selectScenario', id: row.scenario.id });
+      dispatch({ type: 'proposePlan', actions });
+      setError('');
+      setOpen(false);
+    } catch {
+      setError('That plan could not be built; nothing was changed.');
+    }
+  }
+
   return (
     <>
       {model.goals.map((g) => (
@@ -18,11 +65,11 @@ export function PlanPane({ model, findings }: { model: PictureModel; findings: F
           <strong>{g.name}:</strong> {g.verdict ?? g.needs}
         </p>
       ))}
-      {findings.length ? (
-        <ol className={styles.list}>
-          {findings.map((f) => (
+      {derived.findings.length > 0 ? (
+        <ol className={styles.list} aria-label="What we noticed">
+          {derived.findings.map((f) => (
             <li key={f.id}>
-              <span className={styles.tag}>{SEVERITY[f.severity]}</span> {f.rule.replace(/_/g, ' ')}
+              <span className={styles.tag}>{SEVERITY[f.severity]}</span> {findingText(f)}
             </li>
           ))}
         </ol>
@@ -30,6 +77,42 @@ export function PlanPane({ model, findings }: { model: PictureModel; findings: F
         <p className={styles.muted}>
           Options appear once your numbers, a goal and a monthly set-aside are confirmed.
         </p>
+      )}
+      <div className={styles.row}>
+        <button
+          type="button"
+          className={styles.button}
+          data-testid={TEST_IDS.compareOpen}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Hide options' : 'Compare options'}
+        </button>
+      </div>
+      {open &&
+        (comparison && compareReady(comparison) ? (
+          <>
+            {app.actions.length > 0 && (
+              <p className={styles.muted}>Choosing a scenario replaces the current plan.</p>
+            )}
+            <ScenarioCompare
+              comparison={comparison}
+              selectedId={app.selectedScenarioId}
+              goalTargetCents={home?.targetCents ?? null}
+              travelCents={derived.inputs.cashflow.travelCents}
+              ledger={app.ledger}
+              onChoose={choose}
+            />
+          </>
+        ) : (
+          <p className={styles.needs}>{compareNeeds(comparison)}</p>
+        ))}
+      {error && <p className={styles.reason}>{error}</p>}
+      {app.actions.length > 0 && (
+        <>
+          <h3>Your plan{app.selectedScenarioId ? ` (scenario ${app.selectedScenarioId})` : ''}</h3>
+          <PlanChecklist model={planModel(app, derived)} dispatch={dispatch} />
+        </>
       )}
     </>
   );

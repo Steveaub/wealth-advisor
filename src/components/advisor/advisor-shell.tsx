@@ -1,15 +1,18 @@
 'use client';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { compareHome } from '@/lib/state/compare';
 import { useAppStore } from '@/lib/state/use-app-store';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
 import { ChatPane } from './chat-pane';
 import { Landing, type Entry } from './landing';
 import { PicturePane } from './picture-pane';
-import { opener, pictureModel } from './picture-model';
+import { opener, pictureModel, type PictureModel } from './picture-model';
+import { findingText, whatChanged } from './plan-model';
 import { PlanPane } from './plan-pane';
 import { QuickNumbersCard } from './quick-numbers-card';
+import { WhatChanged, type Change } from './what-changed';
 
 type Tab = 'chat' | 'picture' | 'plan';
 const TABS: { id: Tab; label: string }[] = [
@@ -27,6 +30,32 @@ export function AdvisorShell() {
   const [entry, setEntry] = useState<Entry | null>(null);
   const [tab, setTab] = useState<Tab>('chat');
   const model = useMemo(() => pictureModel(derived, app.goals), [derived, app.goals]);
+  const comparison = useMemo(
+    () => compareHome(derived.inputs, derived.engine, app.goals),
+    [derived, app.goals],
+  );
+
+  // "What changed" (S9): diff the previous and current engine views once per change. Derived
+  // during render from the previous value, so nothing is stored or replayed after a reload.
+  const [seen, setSeen] = useState<{ model: PictureModel; findingIds: string[] } | null>(null);
+  const [changes, setChanges] = useState<{ items: Change[]; findings: string[] }>({
+    items: [],
+    findings: [],
+  });
+  if (hydrated && seen?.model !== model) {
+    if (seen) {
+      // Figures appearing for the first time are not changes; only moved figures are. Findings
+      // are compared by id, so a reworded figure is not announced as a new finding.
+      const items = whatChanged(seen.model, model).filter((c) => c.from !== 'not shown');
+      const added = seen.findingIds.length
+        ? derived.findings
+            .filter((f) => !seen.findingIds.includes(f.id))
+            .map((f) => `New: ${findingText(f)}`)
+        : [];
+      if (items.length || added.length) setChanges({ items, findings: added });
+    }
+    setSeen({ model, findingIds: derived.findings.map((f) => f.id) });
+  }
   const resumed =
     app.consent.fictionalOnly &&
     (app.ledger.length > 0 || app.goals.length > 0 || app.turns.length > 0);
@@ -129,6 +158,11 @@ export function AdvisorShell() {
                   />
                 </details>
               )}
+              <WhatChanged
+                changes={changes.items}
+                findings={changes.findings}
+                onDismiss={() => setChanges({ items: [], findings: [] })}
+              />
               <ChatPane app={app} opener={opener(model)} dispatch={dispatch} />
             </section>
             <section
@@ -154,7 +188,13 @@ export function AdvisorShell() {
               data-active={tab === 'plan'}
             >
               <h2 className={styles.paneTitle}>Plan</h2>
-              <PlanPane model={model} findings={derived.findings} />
+              <PlanPane
+                app={app}
+                derived={derived}
+                model={model}
+                comparison={comparison}
+                dispatch={dispatch}
+              />
             </section>
           </div>
         </>

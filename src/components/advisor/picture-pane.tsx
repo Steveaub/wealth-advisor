@@ -125,6 +125,7 @@ export function PicturePane({
           </h3>
           {safety.status === 'ready' ? (
             <div className={styles.figures}>
+              <Figure label="Emergency cash" value={safety.cash} />
               <Figure
                 label="Runway (months)"
                 value={safety.runway}

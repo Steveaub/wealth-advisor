@@ -1,4 +1,5 @@
 import { money } from '@/components/format';
+import { RESERVE_BUCKET, bucketBalanceCents } from '@/lib/actions/lifecycle';
 import type { Trace } from '@/lib/finance/trace';
 import type { FactField } from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
@@ -33,6 +34,7 @@ export type TodayModel =
 export type SafetyModel =
   | {
       status: 'ready';
+      cash: string;
       runway: string;
       budget: string;
       target: string;
@@ -110,6 +112,7 @@ function safety(d: Derived): SafetyModel {
   const reported = d.inputs.sources.emergencySavings?.provenance.includes('user_reported_change');
   return {
     status: 'ready',
+    cash: money(bucketBalanceCents(d.engine, RESERVE_BUCKET)!),
     runway: oneDecimal(s.input.emergencyRunwayMonths),
     budget: money(s.input.monthlyEmergencyBudgetCents),
     target: money(s.input.reserveTargetCents),
