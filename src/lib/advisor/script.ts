@@ -202,8 +202,12 @@ const WHEN =
 /** Only an affirmative statement: "we've saved", "I have already saved". */
 const SAVED =
   /\b(?:we|i)(?:'ve|\s+have)?\s+(?:already\s+)?saved\s+(?:about\s+|around\s+)?\$(\d[\d,]*(?:\.\d{1,2})?)(\s?k)?\s+(?:toward|towards|for)\s+(?:it|the home|the house|a home|a house)\b/i;
-/** "saved" next to an amount that SAVED did not affirm (negated or hedged): ask instead. */
-const SAVED_MENTION = /\bsaved\b[^.?!]*\$\s?\d|\$\s?\d[^.?!]*\bsaved\b/i;
+/**
+ * A home-savings clause SAVED did not affirm (negated or hedged): ask instead. Savings for
+ * anything else ("saved $15k for retirement") is not this, and falls through to extraction.
+ */
+const SAVED_MENTION =
+  /\bsaved\s+(?:about\s+|around\s+)?\$\d[\d,]*(?:\.\d{1,2})?(?:\s?k)?\s+(?:toward|towards|for)\s+(?:it|the home|the house|a home|a house)\b/i;
 const UNSURE =
   /\b(?:not|never|no|haven't|hasn't|hadn't|didn't|if|hope|hoping|plan|planning|want|wish|would|could|might|maybe|need|will|going to)\b/i;
 

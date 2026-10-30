@@ -323,3 +323,28 @@ describe('opening home goal: Codex review of 8141f22', () => {
     expect(scriptedTurn(message, 't0')).toBeNull();
   });
 });
+
+describe('opening home goal: Codex review of f754def', () => {
+  it.each([
+    "We want to buy a home in three years. I've saved $15k for retirement.",
+    'We want to buy a home in three years. We have saved $12,000 for emergencies.',
+    'We want to buy a home in three years. We’ve saved $12,000 in emergency savings.',
+  ])('unrelated saved amounts stay on the structured-extraction path: "%s"', (message) => {
+    expect(scriptedTurn(message, 't0')).toBeNull();
+  });
+
+  it('negated home savings still asks; affirmative home savings is still proposed', () => {
+    const negated = scriptedTurn(
+      "We want to buy a home in three years. We haven't saved $15k toward it yet.",
+      't0',
+    )!;
+    expect(negated.goals[0]).toMatchObject({ targetInMonths: 36 });
+    expect(negated.goals[0].savedCents).toBeUndefined();
+    expect(negated.reply).toContain("If you've already saved toward it, tell me how much.");
+    const affirmed = scriptedTurn(
+      "We want to buy a home in three years. We've saved $15k toward it.",
+      't0',
+    )!;
+    expect(affirmed.goals[0]).toMatchObject({ targetInMonths: 36, savedCents: 1_500_000 });
+  });
+});
