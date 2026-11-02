@@ -81,7 +81,7 @@ export function PlanPane({
   const home =
     comparison?.kind === 'home' ? app.goals.find((g) => g.id === comparison.goalId) : undefined;
   const chosen = app.scenarios.find((s) => s.id === app.selectedScenarioId);
-  const status = planStatus(app, comparison, derived.findings);
+  const status = planStatus(app, comparison, derived.findings, derived.inputs);
   const preliminaryInputs = comparison?.rows.some(
     (r) => r.outcome.status === 'ready' && r.outcome.result.inputsBasis === 'preliminary',
   );

@@ -262,7 +262,9 @@ export function compareReserve(
           ? (outcome.result.result.goals?.reachedMonth.reserve ?? null)
           : null,
       keepsCents: Math.max(0, available - monthly),
-      recommended: scenario.id === RESERVE_PLANNED,
+      // A previously chosen 'planned' option is kept for plan checks, but recommended only when
+      // it meets every condition today (F-21).
+      recommended: scenario.id === RESERVE_PLANNED && noRecommendation === null,
     };
   });
   return {

@@ -42,6 +42,20 @@ const reserve = (app: AppState, custom = [] as ReturnType<typeof customReserveSc
   return { d, c: compareReserve(d.inputs, d.engine, app.goals, app.actions, custom)! };
 };
 
+/** Chooses and accepts the recommended amount, as the Plan view would. */
+function accept(app: AppState): AppState {
+  const { c } = reserve(app);
+  const row = c.rows.find((r) => r.scenario.id === 'planned')!;
+  if (row.outcome.status !== 'ready') throw new Error('not ready');
+  return step(
+    app,
+    { type: 'setScenarios', scenarios: c.rows.map((r) => r.scenario) },
+    { type: 'selectScenario', id: 'planned' },
+    { type: 'proposePlan', actions: buildPlan(row.scenario, row.outcome.result, []) },
+    { type: 'decide', id: 'planned:reserve', decision: 'accepted' },
+  );
+}
+
 const quick = (values: Record<string, string>) => {
   const r = quickEntries(values);
   if (!r.ok) throw new Error(JSON.stringify(r.errors));
@@ -182,7 +196,7 @@ describe('emergency-savings walkthrough (E1)', () => {
       reported: true,
     });
     // Progress moved the finish month (12 → 11) by design; the plan is still current.
-    expect(planStatus(app, reserve(app).c, after.findings).status).toBe('current');
+    expect(planStatus(app, reserve(app).c, after.findings, after.inputs).status).toBe('current');
     expect(d.findings.length).toBeGreaterThan(0);
 
     // A real change to the person's numbers is still flagged for review.
@@ -190,9 +204,47 @@ describe('emergency-savings walkthrough (E1)', () => {
       type: 'recordManual',
       entries: [{ field: 'savingsContribution', value: 120_000, period: 'monthly' }],
     });
-    expect(planStatus(changed, reserve(changed).c, derive(changed).findings).status).toBe(
-      'changed',
-    );
+    expect(
+      planStatus(changed, reserve(changed).c, derive(changed).findings, derive(changed).inputs)
+        .status,
+    ).toBe('changed');
+  });
+
+  it('Codex PR #42 P2: taking back part of a reported contribution asks for review', () => {
+    let app = accept(discovery());
+    app = step(app, {
+      type: 'reportContribution',
+      id: 'planned:reserve',
+      amountCents: 150_000,
+      operationId: 'op_3',
+    });
+    const status = (a: AppState) => {
+      const d = derive(a);
+      return planStatus(a, reserve(a).c, d.findings, d.inputs).status;
+    };
+    expect(status(app)).toBe('current');
+    // Back to $12,000: the reported $1,500 no longer explains the balance.
+    const corrected = step(app, {
+      type: 'recordManual',
+      entries: [{ field: 'emergencySavings', value: 1_200_000 }],
+    });
+    expect(status(corrected)).toBe('changed');
+  });
+
+  it('Codex PR #42 P2: a chosen plan amount above what is now available is not recommended', () => {
+    const app = accept(discovery());
+    const lower = step(app, {
+      type: 'recordManual',
+      entries: [{ field: 'takeHomeIncome', value: 710_000, period: 'monthly' }],
+    });
+    const chosen = lower.scenarios.filter((s) => s.id === lower.selectedScenarioId);
+    const { c } = reserve(lower, chosen);
+    expect(c.availableCents).toBe(90_000);
+    expect(c.recommendedId).toBeNull();
+    expect(c.noRecommendation).toBe('exceeds_available');
+    const planned = c.options.find((o) => o.id === 'planned')!;
+    expect(planned).toMatchObject({ recommended: false, reachedMonth: null });
+    expect(c.rows.find((r) => r.scenario.id === 'planned')?.outcome.status).toBe('invalid');
   });
 
   it('reaching the target by reports marks the plan complete', () => {
@@ -213,7 +265,9 @@ describe('emergency-savings walkthrough (E1)', () => {
         operationId: 'op_2',
       },
     );
-    expect(planStatus(app, reserve(app).c, derive(app).findings).status).toBe('complete');
+    expect(planStatus(app, reserve(app).c, derive(app).findings, derive(app).inputs).status).toBe(
+      'complete',
+    );
   });
 
   it('any goal keeps its own comparison: the home walkthrough never sees emergency options', () => {

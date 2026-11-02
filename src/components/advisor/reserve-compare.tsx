@@ -22,8 +22,8 @@ const reached = (m: number | null) =>
  * advisor asks for an amount instead of choosing one.
  */
 function advice(c: ReserveComparison): string {
-  const planned = c.options.find((o) => o.recommended);
-  if (planned) {
+  const planned = c.options.find((o) => o.recommended && o.reachedMonth !== null);
+  if (planned && planned.reachedMonth !== null) {
     const all = c.options.find((o) => o.id === 'all' && o.reachedMonth !== null);
     const sooner =
       all && planned.reachedMonth !== null && all.reachedMonth! < planned.reachedMonth

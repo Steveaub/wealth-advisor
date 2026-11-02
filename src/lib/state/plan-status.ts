@@ -1,6 +1,10 @@
 import { money } from '@/components/format';
 import type { Action } from '@/lib/actions/contracts';
 import { buildPlan, type Finding } from '@/lib/advice/contracts';
+import type { PlanningInputs } from '@/lib/profile/planning';
+import type { ScenarioOutcome } from '@/lib/scenarios/contracts';
+import { runReserveScenario } from '@/lib/scenarios/reserve';
+import { runHomeScenario } from '@/lib/scenarios/run';
 import type { AppState } from './contracts';
 import { planFindings, type Comparison } from './compare';
 
@@ -17,14 +21,62 @@ export type PlanStatus =
 const SCHEDULED: readonly Action['kind'][] = ['contribution', 'spending_change'];
 const shape = (a: Action) =>
   JSON.stringify([a.amountCents, a.fromMonth, a.throughMonth, a.targetBucket, a.targetCents]);
-/** What the person committed to, without the end dates that reported progress moves. */
-const amounts = (a: Action) =>
-  JSON.stringify([
-    a.amountCents,
-    a.targetBucket,
-    a.targetCents,
-    a.kind === 'spending_change' ? a.fromMonth : null,
-  ]);
+const acceptedAt = (a: Action) => a.history.findLast((h) => h.to === 'accepted')?.at;
+
+/**
+ * Contributions reported to each bucket on this plan's accepted steps since each was accepted.
+ * Progress is append-only and step ids repeat across rebuilt plans, so earlier reports (already
+ * in the balances the plan was built from) are left out.
+ */
+function reportedSinceAccepted(
+  app: Pick<AppState, 'actions' | 'progress'>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const p of app.progress) {
+    const a = app.actions.find((x) => x.id === p.actionId);
+    const since = a && a.decision === 'accepted' ? acceptedAt(a) : undefined;
+    if (p.kind !== 'contribution' || !a?.targetBucket || !since || p.at < since) continue;
+    out[a.targetBucket] = (out[a.targetBucket] ?? 0) + (p.amountCents ?? 0);
+  }
+  return out;
+}
+
+/**
+ * Today's inputs without the reported contributions: the balances the accepted plan was built
+ * from, if nothing else changed. null when a balance is now below what was reported (a
+ * correction or withdrawal), which is a change of numbers.
+ */
+function withoutReports(
+  inputs: PlanningInputs,
+  reported: Record<string, number>,
+): PlanningInputs | null {
+  const less = (cents: number, bucket: string) => cents - (reported[bucket] ?? 0);
+  if (
+    inputs.emergency.status === 'ready' &&
+    less(inputs.emergency.input.emergencySavingsCents, 'reserve') < 0
+  )
+    return null;
+  for (const g of inputs.goals)
+    if (g.status === 'ready' && less(g.input.savedCents, g.input.goalId) < 0) return null;
+  return {
+    ...inputs,
+    emergency:
+      inputs.emergency.status === 'ready'
+        ? {
+            ...inputs.emergency,
+            input: {
+              ...inputs.emergency.input,
+              emergencySavingsCents: less(inputs.emergency.input.emergencySavingsCents, 'reserve'),
+            },
+          }
+        : inputs.emergency,
+    goals: inputs.goals.map((g) =>
+      g.status === 'ready'
+        ? { ...g, input: { ...g.input, savedCents: less(g.input.savedCents, g.input.goalId) } }
+        : g,
+    ),
+  };
+}
 
 /**
  * Rechecks an accepted plan against the current inputs (Codex finding 2). Re-runs the chosen
@@ -36,6 +88,7 @@ export function planStatus(
   app: Pick<AppState, 'actions' | 'selectedScenarioId' | 'progress'>,
   comparison: Comparison | null,
   findings: readonly Finding[],
+  inputs: PlanningInputs,
 ): PlanStatus {
   const accepted = app.actions.filter((a) => a.decision === 'accepted');
   if (!app.selectedScenarioId || !accepted.length) return { status: 'current' };
@@ -81,31 +134,37 @@ export function planStatus(
       status: 'complete',
       text: 'Every savings target in this plan is reached, based on what you reported.',
     };
-  // Reported contributions move a plan's dates by design: a step finishes sooner, the next one
-  // starts sooner, and a cut lasting "until the top-up" ends sooner. Once progress is reported,
-  // a step is out of date only when what the person committed to would differ (amount, bucket,
-  // target, a cut's start), and a contribution whose target the reports reached is done, not
-  // stale. Without reports, end dates are compared too.
-  const reported = app.progress.some((p) => p.kind === 'contribution');
-  const balances = o.result.baseline.balances;
+  // Reported contributions move a plan's dates by design (a step finishes sooner, the next one
+  // starts sooner). So the accepted steps are compared, months included, with the plan rebuilt
+  // from today's numbers minus what was reported since acceptance: only shifts the reports
+  // explain are ignored; a correction, withdrawal or any other change is still flagged.
+  const reported = reportedSinceAccepted(app);
+  let expected = fresh;
+  if (Object.keys(reported).length) {
+    const base = withoutReports(inputs, reported);
+    let outcome: ScenarioOutcome | null = null;
+    if (base)
+      outcome =
+        comparison!.kind === 'home'
+          ? runHomeScenario(base, row.scenario, comparison!.goalId)
+          : runReserveScenario(base, row.scenario);
+    if (outcome?.status !== 'ready') return CHANGED;
+    try {
+      expected = buildPlan(row.scenario, outcome.result, planFindings(comparison!, findings));
+    } catch {
+      return CHANGED;
+    }
+  }
   const stale = accepted
     .filter((a) => SCHEDULED.includes(a.kind))
     .some((a) => {
-      const now = fresh.find((f) => f.id === a.id);
-      if (!now)
-        return !(
-          reported &&
-          a.kind === 'contribution' &&
-          a.targetBucket !== undefined &&
-          a.targetCents !== undefined &&
-          (balances[a.targetBucket] ?? 0) >= a.targetCents
-        );
-      return reported ? amounts(now) !== amounts(a) : shape(now) !== shape(a);
+      const now = expected.find((f) => f.id === a.id);
+      return !now || shape(now) !== shape(a);
     });
-  return stale
-    ? {
-        status: 'changed',
-        text: 'Your numbers changed, so this plan’s amounts or months would now be different. Review the updated plan; nothing changes until you accept it.',
-      }
-    : { status: 'current' };
+  return stale ? CHANGED : { status: 'current' };
 }
+
+const CHANGED: PlanStatus = {
+  status: 'changed',
+  text: 'Your numbers changed, so this plan’s amounts or months would now be different. Review the updated plan; nothing changes until you accept it.',
+};
