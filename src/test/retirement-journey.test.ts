@@ -5,7 +5,12 @@ import { whatChanged } from '@/components/advisor/plan-model';
 import { buildInvestmentPlan } from '@/lib/advice/contracts';
 import { GOLDEN_SCRIPT, RETIREMENT_SCRIPT, journeyFor, scriptedTurn } from '@/lib/advisor/script';
 import { customInvestScenario } from '@/lib/scenarios/retirement';
-import { compareHome, compareReserve, compareRetirement } from '@/lib/state/compare';
+import {
+  canChooseInvestment,
+  compareHome,
+  compareReserve,
+  compareRetirement,
+} from '@/lib/state/compare';
 import { provenanceOf } from '@/lib/profile/facts';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
@@ -246,5 +251,45 @@ describe('what changed after an investment report (R1)', () => {
       from: '0.4 of 12 months per year',
       to: '0.5 of 12 months per year (reported · not verified)',
     });
+  });
+});
+
+describe('Codex PR #43 P1: unconfirmed numbers never back an investment choice', () => {
+  it('with the goal confirmed but numbers unreviewed, amounts show as preliminary and cannot be chosen', () => {
+    let app = emptyAppState();
+    const [goalStep, numbers] = RETIREMENT_SCRIPT;
+    const g = proposalsFrom(
+      scriptedTurn(goalStep.message, 'turn_g')!,
+      goalStep.message,
+      now,
+      [],
+      id,
+    );
+    app = step(app, ...g.goals.map((goal): AppAction => ({ type: 'upsertGoal', goal })));
+    app = step(app, { type: 'confirmGoals', ids: app.goals.map((x) => x.id) });
+    const f = proposalsFrom(
+      scriptedTurn(numbers.message, 'turn_n')!,
+      numbers.message,
+      now,
+      app.goals,
+      id,
+    );
+    app = step(app, { type: 'proposeFacts', facts: f.facts });
+
+    const { c } = retirement(app);
+    expect(c).not.toBeNull();
+    expect(c.inputsBasis).toBe('preliminary');
+    expect(c.options.some((o) => o.fits)).toBe(true);
+    for (const o of c.options) expect(canChooseInvestment(c, o.id)).toBe(false);
+
+    // Once the numbers are confirmed, a fitting amount can be chosen.
+    const confirmed = step(app, {
+      type: 'confirmFacts',
+      ids: app.ledger.filter((x) => x.status === 'provisional').map((x) => x.id),
+    });
+    const after = retirement(confirmed).c;
+    expect(after.inputsBasis).toBe('confirmed');
+    expect(canChooseInvestment(after, 'invest-planned')).toBe(true);
+    expect(canChooseInvestment(after, 'invest-custom-500000')).toBe(false);
   });
 });

@@ -3,7 +3,12 @@ import { useState } from 'react';
 import { money } from '@/components/format';
 import { buildInvestmentPlan, buildPlan, type Finding } from '@/lib/advice/contracts';
 import type { AppState } from '@/lib/state/contracts';
-import { planFindings, type Comparison, type ScenarioRow } from '@/lib/state/compare';
+import {
+  canChooseInvestment,
+  planFindings,
+  type Comparison,
+  type ScenarioRow,
+} from '@/lib/state/compare';
 import type { Derived } from '@/lib/state/derive';
 import { planStatus } from '@/lib/state/plan-status';
 import type { AppAction } from '@/lib/state/reducer';
@@ -46,9 +51,8 @@ export function proposeScenario(
   dispatch: (a: AppAction) => void,
 ): boolean {
   if (comparison.kind === 'retirement') {
-    const option = comparison.options.find((o) => o.id === scenarioId);
     const scenario = comparison.scenarios.find((s) => s.id === scenarioId);
-    if (!option?.fits || !scenario) return false;
+    if (!scenario || !canChooseInvestment(comparison, scenarioId)) return false;
     dispatch({ type: 'setScenarios', scenarios: comparison.scenarios });
     dispatch({ type: 'selectScenario', id: scenario.id });
     dispatch({ type: 'proposePlan', actions: buildInvestmentPlan(scenario, comparison) });
@@ -96,10 +100,11 @@ export function PlanPane({
   const chosen = app.scenarios.find((s) => s.id === app.selectedScenarioId);
   const status = planStatus(app, comparison, derived.findings, derived.inputs);
   const preliminaryInputs =
-    comparison?.kind !== 'retirement' &&
-    comparison?.rows.some(
-      (r) => r.outcome.status === 'ready' && r.outcome.result.inputsBasis === 'preliminary',
-    );
+    comparison?.kind === 'retirement'
+      ? comparison.inputsBasis === 'preliminary'
+      : comparison?.rows.some(
+          (r) => r.outcome.status === 'ready' && r.outcome.result.inputsBasis === 'preliminary',
+        );
 
   function choose(scenarioId: string) {
     if (!comparison || !proposeScenario(comparison, scenarioId, derived.findings, dispatch))

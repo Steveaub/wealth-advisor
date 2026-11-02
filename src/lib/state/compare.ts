@@ -243,6 +243,11 @@ export interface RetirementComparison {
   gapCents: number;
   /** Emergency savings still needed to reach their target; null when Safety is not ready. */
   reserveShortfallCents: number | null;
+  /**
+   * 'preliminary' when the lifestyle, investments or cash flow in use are unconfirmed or
+   * estimated. Amounts can be compared then, but not chosen (see canChooseInvestment).
+   */
+  inputsBasis: 'confirmed' | 'preliminary';
 }
 
 export type Comparison = HomeComparison | ReserveComparison | RetirementComparison;
@@ -428,5 +433,19 @@ export function compareRetirement(
       inputs.emergency.status === 'ready'
         ? calculateEmergency(inputs.emergency.input).shortfallCents
         : null,
+    inputsBasis:
+      inputs.freedom.basis === 'confirmed' && inputs.cashflowBasis === 'confirmed'
+        ? 'confirmed'
+        : 'preliminary',
   };
+}
+
+/**
+ * Whether an investment amount can be chosen: it fits within what is available to save, and the
+ * numbers it rests on are confirmed. An investment commitment never rests on unconfirmed or
+ * estimated inputs (verified inputs, AGENTS.md).
+ */
+export function canChooseInvestment(c: RetirementComparison, scenarioId: string): boolean {
+  const option = c.options.find((o) => o.id === scenarioId);
+  return option?.fits === true && c.inputsBasis === 'confirmed';
 }

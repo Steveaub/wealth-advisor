@@ -1,7 +1,11 @@
 'use client';
 import { useState } from 'react';
 import { money } from '@/components/format';
-import type { InvestOption, RetirementComparison } from '@/lib/state/compare';
+import {
+  canChooseInvestment,
+  type InvestOption,
+  type RetirementComparison,
+} from '@/lib/state/compare';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
 import { oneDecimal } from './labels';
@@ -64,6 +68,12 @@ export function RetirementCompare({
         </p>
       )}
       {note && <p className={styles.needs}>{note}</p>}
+      {c.inputsBasis === 'preliminary' && (
+        <p className={styles.needs} data-testid={TEST_IDS.investConfirmFirst}>
+          Confirm your numbers in the chat to choose an amount. Until then these figures are
+          preliminary.
+        </p>
+      )}
       {c.options.map((o) => (
         <OptionCard
           key={o.id}
@@ -71,6 +81,7 @@ export function RetirementCompare({
           label={c.scenarios.find((s) => s.id === o.id)!.label}
           available={c.availableCents}
           selected={o.id === selectedId}
+          canChoose={canChooseInvestment(c, o.id)}
           onChoose={() => onChoose(o.id)}
         />
       ))}
@@ -110,12 +121,14 @@ function OptionCard({
   label,
   available,
   selected,
+  canChoose,
   onChoose,
 }: {
   option: InvestOption;
   label: string;
   available: number;
   selected: boolean;
+  canChoose: boolean;
   onChoose: () => void;
 }) {
   return (
@@ -148,16 +161,18 @@ function OptionCard({
             </div>
           </div>
           <p className={styles.muted}>A plain sum of your contributions, before any growth.</p>
-          <div className={styles.row}>
-            <button
-              type="button"
-              className={selected ? styles.button : styles.primary}
-              data-testid={TEST_IDS.scenarioChoose}
-              onClick={onChoose}
-            >
-              {selected ? 'Chosen — rebuild plan' : 'Choose this amount'}
-            </button>
-          </div>
+          {canChoose && (
+            <div className={styles.row}>
+              <button
+                type="button"
+                className={selected ? styles.button : styles.primary}
+                data-testid={TEST_IDS.scenarioChoose}
+                onClick={onChoose}
+              >
+                {selected ? 'Chosen — rebuild plan' : 'Choose this amount'}
+              </button>
+            </div>
+          )}
         </>
       )}
     </section>

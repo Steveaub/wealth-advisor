@@ -44,6 +44,7 @@ export const TEST_IDS = {
   investCustomInput: 'invest-custom-input',
   investCustomSubmit: 'invest-custom-submit',
   freedomInvestments: 'freedom-investments',
+  investConfirmFirst: 'invest-confirm-first',
   cutWindow: 'cut-window',
   sensitivityTable: 'sensitivity-table',
   // Steps 8–9 · plan and progress
