@@ -34,4 +34,4 @@ export interface Finding {
 }
 
 export { recommend } from './recommend';
-export { buildPlan, assertAcyclic } from './plan';
+export { buildPlan, buildInvestmentPlan, assertAcyclic } from './plan';

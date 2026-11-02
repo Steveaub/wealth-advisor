@@ -15,6 +15,8 @@ import type {
 
 /** The reserve bucket id used by contributions; any other bucket id is a goal id. */
 export const RESERVE_BUCKET = 'reserve';
+/** Eligible investments (Freedom). Contributions add to the investments balance, as reported. */
+export const INVESTMENTS_BUCKET = 'investments';
 
 /**
  * Current balance of a bucket as the engine resolved it, or null when the engine cannot tell.

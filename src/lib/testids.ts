@@ -40,6 +40,10 @@ export const TEST_IDS = {
   reserveRecommendation: 'reserve-recommendation',
   reserveCustomInput: 'reserve-custom-input',
   reserveCustomSubmit: 'reserve-custom-submit',
+  retirementSummary: 'retirement-summary',
+  investCustomInput: 'invest-custom-input',
+  investCustomSubmit: 'invest-custom-submit',
+  freedomInvestments: 'freedom-investments',
   cutWindow: 'cut-window',
   sensitivityTable: 'sensitivity-table',
   // Steps 8–9 · plan and progress

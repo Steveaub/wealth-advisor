@@ -6,6 +6,7 @@ import type { PlanningInputs } from '@/lib/profile/planning';
 import type { Goal } from '@/lib/profile/goals';
 import type { Scenario, ScenarioOutcome, ScenarioResult } from '@/lib/scenarios/contracts';
 import { calculateEmergency } from '@/lib/finance/emergency';
+import { calculateFreedom } from '@/lib/finance/freedom';
 import { homeScenarios } from '@/lib/scenarios/home';
 import {
   RESERVE_ALL,
@@ -14,6 +15,12 @@ import {
   reserveScenario,
   runReserveScenario,
 } from '@/lib/scenarios/reserve';
+import {
+  INVEST_ALL,
+  INVEST_PLANNED,
+  investScenario,
+  isInvestScenario,
+} from '@/lib/scenarios/retirement';
 import { runHomeScenario } from '@/lib/scenarios/run';
 
 /**
@@ -200,7 +207,45 @@ export interface ReserveComparison {
   targetMonths: number;
 }
 
-export type Comparison = HomeComparison | ReserveComparison;
+/** One monthly investment amount and what it would add to Lifestyle coverage, in today's terms. */
+export interface InvestOption {
+  id: string;
+  monthlyCents: number;
+  /** Within what is available to save each month. */
+  fits: boolean;
+  keepsCents: number;
+  /** Twelve months at this amount, as a plain sum (no growth or interest). */
+  yearCents: number;
+  /** Lifestyle coverage (months per year at the withdrawal rate) after adding `yearCents`. */
+  coverageAfterYearMonths: number;
+}
+
+/**
+ * Retirement (Guided Experiences R1): today's Freedom figures from calculateFreedom, and monthly
+ * investment amounts to choose from. No recommendation (none is approved for R1), no growth,
+ * no retirement date: each amount shows only the plain sum of twelve months and the coverage
+ * that sum would add at the illustrative withdrawal rate.
+ */
+export interface RetirementComparison {
+  kind: 'retirement';
+  goalId: string;
+  scenarios: Scenario[];
+  options: InvestOption[];
+  /** Why the planned amount is not offered as an option, or null when it is. */
+  plannedMissing: NoRecommendation | null;
+  availableCents: number;
+  investmentsCents: number;
+  annualSpendingCents: number;
+  withdrawalRate: number;
+  coverageMonths: number;
+  annualFundingCents: number;
+  targetPortfolioCents: number;
+  gapCents: number;
+  /** Emergency savings still needed to reach their target; null when Safety is not ready. */
+  reserveShortfallCents: number | null;
+}
+
+export type Comparison = HomeComparison | ReserveComparison | RetirementComparison;
 
 /**
  * Emergency-savings options (Guided Experiences E1) when there is no other goal: the person's
@@ -295,4 +340,93 @@ function calculateReserve(inputs: PlanningInputs) {
  * add noise to it.
  */
 export const planFindings = (c: Comparison, findings: readonly Finding[]) =>
-  c.kind === 'reserve' ? [] : findings;
+  c.kind === 'home' ? findings : [];
+
+/** Whether any option can be chosen now (the Plan view appears for it). */
+export function hasReadyOption(c: Comparison | null): boolean {
+  if (!c) return false;
+  return c.kind === 'retirement'
+    ? c.options.some((o) => o.fits)
+    : c.rows.some((r) => r.outcome.status === 'ready');
+}
+
+/**
+ * The retirement comparison, when the person has a confirmed retirement goal (and no home goal,
+ * whose comparison comes first). Options follow the same shape as emergency savings: confirmed
+ * planned monthly savings when positive, within available to save and not committed to another
+ * accepted step; everything available to save; and any amount typed (`custom`). An amount above
+ * what is available to save is shown as not fitting and cannot be chosen.
+ */
+export function compareRetirement(
+  inputs: PlanningInputs,
+  engine: EngineSnapshot,
+  goals: readonly Goal[],
+  actions: readonly Action[],
+  custom: readonly Scenario[],
+): RetirementComparison | null {
+  const goal = goals.find((g) => g.kind === 'retirement' && g.status === 'confirmed');
+  const available = engine.today.roomCents;
+  if (
+    !goal ||
+    inputs.freedom.status !== 'ready' ||
+    engine.today.status !== 'complete' ||
+    available === null
+  )
+    return null;
+  const base = inputs.freedom.input;
+  const now = calculateFreedom(base);
+  const coverage = (investments: number) =>
+    calculateFreedom({ ...base, eligibleInvestmentsCents: investments }).fundedMonthsPerYear;
+  const planned = inputs.setAsideBasis === 'confirmed' ? inputs.setAsideCents : null;
+  const committed = actions.some(
+    (a) =>
+      a.decision === 'accepted' &&
+      a.kind === 'contribution' &&
+      a.targetBucket !== undefined &&
+      a.targetBucket !== 'investments',
+  );
+  const plannedMissing: NoRecommendation | null =
+    planned === null || planned <= 0
+      ? 'no_planned_savings'
+      : planned > available
+        ? 'exceeds_available'
+        : committed
+          ? 'committed_elsewhere'
+          : null;
+  const scenarios: Scenario[] = [];
+  if (plannedMissing === null) scenarios.push(investScenario(INVEST_PLANNED, planned!));
+  if (available > 0 && available !== (plannedMissing === null ? planned : null))
+    scenarios.push(investScenario(INVEST_ALL, available));
+  for (const sc of custom)
+    if (isInvestScenario(sc.id) && !scenarios.some((x) => x.id === sc.id)) scenarios.push(sc);
+  const options = scenarios.map((sc): InvestOption => {
+    const monthly = sc.levers.monthlySetAsideCents!;
+    return {
+      id: sc.id,
+      monthlyCents: monthly,
+      fits: monthly > 0 && monthly <= available,
+      keepsCents: Math.max(0, available - monthly),
+      yearCents: monthly * 12,
+      coverageAfterYearMonths: coverage(base.eligibleInvestmentsCents + monthly * 12),
+    };
+  });
+  return {
+    kind: 'retirement',
+    goalId: goal.id,
+    scenarios,
+    options,
+    plannedMissing,
+    availableCents: available,
+    investmentsCents: base.eligibleInvestmentsCents,
+    annualSpendingCents: base.annualSpendingCents,
+    withdrawalRate: base.withdrawalRate,
+    coverageMonths: now.fundedMonthsPerYear,
+    annualFundingCents: now.modeledAnnualFundingCents,
+    targetPortfolioCents: now.targetPortfolioCents,
+    gapCents: now.fundingGapCents,
+    reserveShortfallCents:
+      inputs.emergency.status === 'ready'
+        ? calculateEmergency(inputs.emergency.input).shortfallCents
+        : null,
+  };
+}

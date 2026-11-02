@@ -153,3 +153,33 @@ export function buildPlan(
 
   return assertAcyclic(actions);
 }
+
+/**
+ * The retirement plan (Guided Experiences R1): one proposed monthly investment step toward the
+ * amount that would cover the whole year at the illustrative withdrawal rate. It carries no
+ * months: without return assumptions no honest end date exists. Nothing is accepted here.
+ */
+export function buildInvestmentPlan(
+  scenario: Scenario,
+  target: { targetPortfolioCents: number; withdrawalRate: number },
+): Action[] {
+  const monthly = scenario.levers.monthlySetAsideCents;
+  if (!monthly || monthly <= 0) throw new Error('An investment plan needs a monthly amount');
+  const pct = Math.round(target.withdrawalRate * 1000) / 10;
+  return [
+    actionSchema.parse({
+      id: `${scenario.id}:invest`,
+      scenarioId: scenario.id,
+      kind: 'contribution',
+      title: `Invest ${dollars(monthly)} a month in your eligible investments`,
+      why: `Toward ${dollars(target.targetPortfolioCents)}, which would cover 12 of 12 months a year at an illustrative ${pct}% withdrawal rate. No end date is shown: that would need return assumptions.`,
+      amountCents: monthly,
+      targetBucket: 'investments',
+      targetCents: target.targetPortfolioCents,
+      optional: false,
+      decision: 'proposed',
+      history: [],
+      dependsOn: [],
+    }),
+  ];
+}

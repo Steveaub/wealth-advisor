@@ -48,7 +48,15 @@ export type SafetyModel =
   | { status: 'blocked' | 'invalid'; needs: string };
 
 export type FreedomModel =
-  | { status: 'ready'; funded: string; annualFunding: string; preliminary: boolean }
+  | {
+      status: 'ready';
+      funded: string;
+      annualFunding: string;
+      investments: string;
+      /** The investments balance includes contributions the person reported (never verified). */
+      reported: boolean;
+      preliminary: boolean;
+    }
   | { status: 'blocked' | 'invalid'; needs: string };
 
 export interface GoalModel {
@@ -136,6 +144,12 @@ function freedom(d: Derived): FreedomModel {
     status: 'ready',
     funded: oneDecimal(f.input.cappedFundedMonthsPerYear),
     annualFunding: money(f.input.modeledAnnualFundingCents),
+    investments:
+      d.inputs.freedom.status === 'ready'
+        ? money(d.inputs.freedom.input.eligibleInvestmentsCents)
+        : '',
+    reported:
+      d.inputs.sources.eligibleInvestments?.provenance.includes('user_reported_change') === true,
     preliminary: f.basis === 'preliminary',
   };
 }
@@ -163,6 +177,18 @@ function goals(d: Derived, all: readonly Goal[], changes: readonly GoalChange[])
         target: g.targetCents === null ? null : money(g.targetCents),
       };
       if (g.status === 'provisional') return { ...base, verdict: null, needs: 'Needs: your OK' };
+      // Retirement is measured by Lifestyle coverage, not a lump sum or a funded month.
+      if (g.kind === 'retirement') {
+        const f = freedom(d);
+        const pct = Math.round(d.inputs.assumptions.withdrawalRate * 1000) / 10;
+        return f.status === 'ready'
+          ? {
+              ...base,
+              verdict: `Lifestyle coverage today: ${f.funded} of 12 months per year at an illustrative ${pct}% withdrawal rate`,
+              needs: null,
+            }
+          : { ...base, verdict: null, needs: f.needs };
+      }
       const own = goalNeeds(g);
       if (own.length) return { ...base, verdict: null, needs: `Needs: ${own.join(', ')}` };
       const f = d.engine.feasibility;

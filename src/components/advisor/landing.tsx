@@ -31,7 +31,7 @@ const PROMPTS: { label: string; hint: string; icon: keyof typeof ICONS; text: st
     label: 'Plan for retirement',
     hint: 'What your investments could cover',
     icon: 'sun',
-    text: 'We want to plan for retirement',
+    text: 'We want to plan for retirement in about 20 years.',
   },
 ];
 

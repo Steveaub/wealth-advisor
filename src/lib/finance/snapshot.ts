@@ -108,6 +108,8 @@ export function engineSnapshot(inputs: PlanningInputs): EngineSnapshot {
   const balances: Record<string, number> = {};
   if (inputs.emergency.status === 'ready')
     balances.reserve = inputs.emergency.input.emergencySavingsCents;
+  if (inputs.freedom.status === 'ready')
+    balances.investments = inputs.freedom.input.eligibleInvestmentsCents;
   for (const g of goals) balances[g.goalId] = g.savedCents;
   const goalsBasis: Basis =
     todayBasis === 'confirmed' && safety.status === 'ready' && safety.basis === 'confirmed'
