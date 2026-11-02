@@ -160,10 +160,13 @@ export function ChatPane({
           void send();
         }}
       >
-        <label htmlFor="chat-message">Your fictional message</label>
+        <label htmlFor="chat-message" className={styles.visuallyHidden}>
+          Your fictional message
+        </label>
         <textarea
           id="chat-message"
           maxLength={1400}
+          placeholder="Share details or ask a question…"
           value={message}
           data-testid={TEST_IDS.chatInput}
           onChange={(e) => setMessage(e.target.value)}

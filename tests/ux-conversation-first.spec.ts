@@ -61,15 +61,21 @@ test('the landing is one question, one input and three suggestions', async ({ pa
     page.getByRole('heading', { name: 'What would you like your money to help you accomplish?' }),
   ).toBeVisible();
   await expect(page.getByTestId(T.landingInput)).toBeVisible();
-  await expect(
-    landing.getByRole('group', { name: 'Suggested goals' }).getByRole('button'),
-  ).toHaveText(['Buy a home', 'Build emergency savings', 'Plan for retirement']);
+  const prompts = landing.getByRole('group', { name: 'Suggested goals' }).getByRole('button');
+  await expect(prompts).toHaveCount(3);
+  for (const [i, name] of [
+    'Buy a home',
+    'Build emergency savings',
+    'Plan for retirement',
+  ].entries())
+    await expect(prompts.nth(i)).toHaveAccessibleName(name);
   // No dashboard before there is anything to show, and starting still needs the fictional box.
-  await expect(page.locator('svg')).toHaveCount(0);
+  await expect(page.locator('svg[aria-label^="Monthly income flows"]')).toHaveCount(0);
   await expect(page.getByRole('tab')).toHaveCount(0);
   await expect(page.getByTestId(T.startWithGoal)).toBeDisabled();
   const words = (await landing.innerText()).split(/\s+/).filter(Boolean).length;
-  expect(words).toBeLessThan(70);
+  // Three short goal cards included; the landing stays a question, not a page of copy.
+  expect(words).toBeLessThan(80);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
   ).toBe(true);

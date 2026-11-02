@@ -124,7 +124,13 @@ export function AdvisorShell() {
     <main className={styles.shell}>
       <header className={styles.top}>
         <Link href="/" className={styles.brand}>
-          wealth advisor <span>/ fictional demo</span>
+          <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M20 4C10 4 4 9 4 16c0 1.4.3 2.7.8 4C7 13 11 9.5 16 8c-4 2.5-7 6-8.6 11.4C8.6 19.8 9.8 20 11 20c6 0 9-6 9-16Z"
+              fill="#1f5a43"
+            />
+          </svg>
+          Wealth Advisor <span className={styles.pill}>Fictional demo</span>
         </Link>
         <div className={styles.row}>
           <Link href="/privacy" className={styles.muted}>

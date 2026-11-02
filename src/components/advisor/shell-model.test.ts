@@ -82,7 +82,7 @@ describe('Quick numbers path', () => {
     expect(m.today).toMatchObject({ status: 'complete', spending: '$6,200', room: '$2,300' });
   });
 
-  it('blank set-aside shows "Needs: monthly set-aside" instead of any timeline', () => {
+  it('blank planned savings shows "Needs: planned monthly savings" instead of any timeline', () => {
     const app = run([{ type: 'loadDemo' }]);
     const withoutSetAside = {
       ...app,
@@ -90,7 +90,7 @@ describe('Quick numbers path', () => {
     };
     const m = pictureModel(derive(withoutSetAside), withoutSetAside.goals);
     expect(m.today).toMatchObject({ status: 'complete', setAside: null, unassigned: null });
-    expect(m.goals[0]).toMatchObject({ verdict: null, needs: 'Needs: monthly set-aside' });
+    expect(m.goals[0]).toMatchObject({ verdict: null, needs: 'Needs: planned monthly savings' });
   });
 
   it('the demo home goal reads month 42, 6 months after the target', () => {

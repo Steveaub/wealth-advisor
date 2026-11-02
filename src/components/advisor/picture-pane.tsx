@@ -10,11 +10,25 @@ import { HowCalculated } from './how-calculated';
 import type { GoalModel, PictureModel } from './picture-model';
 import { parseDollars } from './quick-numbers';
 
-function Figure({ label, value, testId }: { label: string; value: string; testId?: string }) {
+function Figure({
+  label,
+  value,
+  unit,
+  testId,
+}: {
+  label: string;
+  value: string;
+  /** Smaller words after the number, e.g. "months per year"; part of the same text. */
+  unit?: string;
+  testId?: string;
+}) {
   return (
     <div className={styles.figure}>
       <span>{label}</span>
-      <strong data-testid={testId}>{value}</strong>
+      <strong data-testid={testId}>
+        {value}
+        {unit && <small> {unit}</small>}
+      </strong>
     </div>
   );
 }
@@ -39,13 +53,14 @@ export function PicturePane({
   // below and in the layer's accessible name, so nothing is hidden.
   const todayDetail =
     today.status === 'complete'
-      ? `${today.room} of room`
+      ? `${today.room} to save`
       : today.status === 'preliminary'
         ? 'Preliminary'
         : 'Needs numbers';
   const todayNeeds = today.status === 'blocked' ? today.needs : todayDetail;
-  const safetyDetail = safety.status === 'ready' ? `${safety.runway} months of backup` : null;
-  const freedomDetail = freedom.status === 'ready' ? `${freedom.funded} of 12 months funded` : null;
+  const safetyDetail = safety.status === 'ready' ? `${safety.runway} months covered` : null;
+  const freedomDetail =
+    freedom.status === 'ready' ? `${freedom.funded} of 12 months per year` : null;
   // The triangle appears once there is a number to place in it; before that, goals lead.
   const numbers = ledger.some((f) => f.status !== 'discarded');
   return (
@@ -67,7 +82,7 @@ export function PicturePane({
           }
           toSafety={today.status === 'complete' && today.setAside ? `${today.setAside}/mo` : '—'}
           toLongTerm="—"
-          longTermFlowLabel="Set aside"
+          safetyFlowLabel="Planned savings"
           layers={[
             {
               id: 'today',
@@ -112,32 +127,45 @@ export function PicturePane({
               {today.status === 'complete' && (
                 <>
                   <div className={styles.figures}>
-                    <Figure label="Money in" value={today.income} />
+                    <Figure label="Monthly income" value={today.income} />
                     <Figure
-                      label="Spending"
+                      label="Monthly spending"
                       value={today.spending}
                       testId={TEST_IDS.todaySpending}
                     />
-                    <Figure label="Room" value={today.room} testId={TEST_IDS.todayRoom} />
-                    {today.setAside && <Figure label="Set aside" value={today.setAside} />}
+                    <Figure
+                      label="Available to save"
+                      value={today.room}
+                      testId={TEST_IDS.todayRoom}
+                    />
+                    {today.setAside && (
+                      <Figure label="Planned monthly savings" value={today.setAside} />
+                    )}
                     {today.unassigned && (
                       <Figure
-                        label="Room not assigned"
+                        label="Not yet allocated"
                         value={today.unassigned}
                         testId={TEST_IDS.todayUnassigned}
                       />
                     )}
                   </div>
-                  {!today.setAside && <p className={styles.needs}>Needs: monthly set-aside</p>}
+                  {!today.setAside && (
+                    <p className={styles.needs}>Needs: planned monthly savings</p>
+                  )}
                   {today.setAsideExceedsRoom && (
-                    <p className={styles.reason}>Your set-aside is more than this month’s room.</p>
+                    <p className={styles.reason}>
+                      Your planned monthly savings are more than you have available to save.
+                    </p>
                   )}
                 </>
               )}
               {today.status === 'preliminary' && (
                 <div className={styles.figures}>
-                  <Figure label="Money in" value={today.income} />
-                  <Figure label={`Room before ${today.missing}`} value={today.roomBeforeMissing} />
+                  <Figure label="Monthly income" value={today.income} />
+                  <Figure
+                    label={`Available to save before ${today.missing}`}
+                    value={today.roomBeforeMissing}
+                  />
                   <Figure label={today.missing} value="not given" />
                 </div>
               )}
@@ -161,19 +189,19 @@ export function PicturePane({
               </h3>
               {safety.status === 'ready' ? (
                 <div className={styles.figures}>
-                  <Figure label="Emergency cash" value={safety.cash} />
+                  <Figure label="Emergency savings" value={safety.cash} />
                   <Figure
-                    label="Runway (months)"
+                    label="Months of coverage"
                     value={safety.runway}
                     testId={TEST_IDS.safetyRunway}
                   />
-                  <Figure label="Hard-month budget" value={safety.budget} />
+                  <Figure label="Budget in a hard month" value={safety.budget} />
                   <Figure
                     label="Reserve target"
                     value={safety.target}
                     testId={TEST_IDS.safetyTarget}
                   />
-                  <Figure label="Gap" value={safety.gap} testId={TEST_IDS.safetyGap} />
+                  <Figure label="Still needed" value={safety.gap} testId={TEST_IDS.safetyGap} />
                 </div>
               ) : (
                 <p className={styles.needs}>{safety.needs}</p>
@@ -193,11 +221,12 @@ export function PicturePane({
               {freedom.status === 'ready' ? (
                 <div className={styles.figures}>
                   <Figure
-                    label="Lifestyle months funded each year"
+                    label="Lifestyle coverage"
                     value={`${freedom.funded} of 12`}
+                    unit="months per year"
                     testId={TEST_IDS.freedomFunded}
                   />
-                  <Figure label="Modeled yearly funding" value={freedom.annualFunding} />
+                  <Figure label="Yearly amount at 4%" value={freedom.annualFunding} />
                 </div>
               ) : (
                 <p className={styles.needs} data-testid={TEST_IDS.freedomBlocked}>
@@ -205,7 +234,9 @@ export function PicturePane({
                 </p>
               )}
               <p className={styles.muted}>
-                Illustrative 4% withdrawal; not a forecast or guarantee.
+                How much of each year your investments could pay for at an illustrative 4% annual
+                withdrawal rate, without working. Not how long they would last if spent down, and
+                not a forecast or guarantee.
               </p>
               <HowCalculated trace={model.traces['freedom.funded']} ledger={ledger} />
             </section>

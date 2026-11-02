@@ -234,19 +234,20 @@ export function compareReady(c: HomeComparison | null) {
 function headlines(m: PictureModel): Record<string, string> {
   const out: Record<string, string> = {};
   if (m.today.status === 'complete') {
-    out['Spending'] = m.today.spending;
-    out['Room'] = m.today.room;
-    if (m.today.unassigned) out['Room not assigned'] = m.today.unassigned;
+    out['Monthly spending'] = m.today.spending;
+    out['Available to save'] = m.today.room;
+    if (m.today.unassigned) out['Not yet allocated'] = m.today.unassigned;
   } else if (m.today.status === 'preliminary')
-    out['Room before missing items'] = m.today.roomBeforeMissing;
+    out['Available to save before missing items'] = m.today.roomBeforeMissing;
   if (m.safety.status === 'ready') {
     const tag = m.safety.reported ? ` (${NOT_VERIFIED})` : '';
-    out['Emergency cash'] = `${m.safety.cash}${tag}`;
-    out['Runway'] = `${m.safety.runway} months${tag}`;
+    out['Emergency savings'] = `${m.safety.cash}${tag}`;
+    out['Months of coverage'] = `${m.safety.runway} months${tag}`;
     out['Reserve target'] = m.safety.target;
-    out['Reserve gap'] = m.safety.gap;
+    out['Still needed for reserve'] = m.safety.gap;
   }
-  if (m.freedom.status === 'ready') out['Freedom'] = `${m.freedom.funded} of 12 months`;
+  if (m.freedom.status === 'ready')
+    out['Lifestyle coverage'] = `${m.freedom.funded} of 12 months per year`;
   for (const g of m.goals) if (g.verdict) out[g.name] = g.verdict;
   return out;
 }
@@ -282,12 +283,12 @@ export function findingText(f: Finding): string {
         : `Some results are waiting on: ${f.gaps.map(fieldLabel).join(', ')}.`;
     case 'goal_off_target':
       return x.monthsLate === undefined
-        ? 'At your current set-aside this goal is not reached within the planning horizon.'
-        : `At your current set-aside, home cash is ready in month ${x.reachedMonth}, ${months(x.monthsLate)} after your target. You could compare ways to close that.`;
+        ? 'At your planned monthly savings, this goal is not reached within the planning horizon.'
+        : `At your planned monthly savings, home cash is ready in month ${x.reachedMonth}, ${months(x.monthsLate)} after your target. You could compare ways to close that.`;
     case 'reserve_gap':
-      return `Emergency cash is ${money(x.shortfallCents)} short of the ${money(x.reserveTargetCents)} target (${(x.runwayMonthsTenths / 10).toFixed(1)} months today).`;
+      return `Emergency savings are ${money(x.shortfallCents)} short of the ${money(x.reserveTargetCents)} target (${(x.runwayMonthsTenths / 10).toFixed(1)} months today).`;
     case 'unassigned_room':
-      return `${money(x.unassignedRoomCents)} of monthly room isn’t assigned to anything yet.`;
+      return `${money(x.unassignedRoomCents)} a month available to save isn’t allocated yet.`;
     case 'debt_rate_screen':
       return 'This debt’s rate is at or above the screening level; you could compare paying it down with your goals.';
     default:

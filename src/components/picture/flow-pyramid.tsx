@@ -20,6 +20,7 @@ export function FlowPyramid({
   spending,
   toSafety,
   toLongTerm,
+  safetyFlowLabel = 'To Safety',
   longTermFlowLabel = 'To investments',
   layers,
   layer,
@@ -29,6 +30,7 @@ export function FlowPyramid({
   spending: string;
   toSafety: string;
   toLongTerm: string;
+  safetyFlowLabel?: string;
   longTermFlowLabel?: string;
   layers: readonly [PyramidLayer, PyramidLayer, PyramidLayer];
   layer: string;
@@ -99,23 +101,23 @@ export function FlowPyramid({
         <text x="8" y="66" data-testid="monthly-income">
           {income}
         </text>
-        <text x="495" y="38">
-          Spending out
+        <text x="632" y="38" textAnchor="end">
+          Monthly spending
         </text>
-        <text x="495" y="66">
+        <text x="632" y="66" textAnchor="end">
           {spending}
         </text>
         {/* Right-aligned to end before the Today shape, whatever the spending text's length. */}
         <text x="250" y="121" textAnchor="end" {...fit(`${layers[0].title} ${spending}`, 19, 230)}>
           {layers[0].title} {spending}
         </text>
-        <text x="20" y="202">
-          To Safety
+        <text x="20" y="199">
+          {safetyFlowLabel}
         </text>
         <text x="20" y="226" data-testid="reserve-flow">
           {toSafety}
         </text>
-        <text x="20" y="350">
+        <text x="20" y="347">
           {longTermFlowLabel}
         </text>
         <text x="20" y="374" data-testid="investment-flow">

@@ -107,12 +107,12 @@ describe('compare → plan → progress (spec §8 step 8)', () => {
     );
     const changes = whatChanged(view(before).picture, picture);
     expect(changes).toContainEqual({
-      label: 'Runway',
+      label: 'Months of coverage',
       from: '2.4 months',
       to: '2.8 months (reported · not verified)',
     });
     expect(changes).toContainEqual({
-      label: 'Emergency cash',
+      label: 'Emergency savings',
       from: '$12,000',
       to: '$14,000 (reported · not verified)',
     });
@@ -200,7 +200,7 @@ describe('scenario tradeoffs and findings wording', () => {
     expect(text[0]).toContain('$18,000 debt');
     expect(text[1]).toContain('month 42, 6 months after your target');
     expect(text[2]).toContain('$18,000 short of the $30,000 target (2.4 months today)');
-    expect(text[3]).toContain('$800 of monthly room');
+    expect(text[3]).toContain('$800 a month available to save isn’t allocated yet');
     expect(text.join(' ')).not.toMatch(/should/i);
   });
 });

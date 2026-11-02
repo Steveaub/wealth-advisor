@@ -58,7 +58,7 @@ test('golden journey: goal → profile → picture → compare → plan → prog
   await expect(figure(page, T.safetyRunway)).toHaveText('2.4');
   await expect(figure(page, T.safetyTarget)).toHaveText('$30,000');
   await expect(figure(page, T.safetyGap)).toHaveText('$18,000');
-  await expect(figure(page, T.freedomFunded)).toHaveText('0.4 of 12');
+  await expect(figure(page, T.freedomFunded)).toHaveText('0.4 of 12 months per year');
   await expect(figure(page, T.todayUnassigned)).toHaveText('$800');
   await page.getByTestId(T.howCalculated).first().click();
   const panel = page.getByTestId(T.howCalculatedPanel).first();
