@@ -25,7 +25,7 @@ const PROMPTS: { label: string; hint: string; icon: keyof typeof ICONS; text: st
     label: 'Build emergency savings',
     hint: 'A cushion for hard months',
     icon: 'shield',
-    text: 'We want to build up our emergency savings',
+    text: 'We want to build up our emergency savings.',
   },
   {
     label: 'Plan for retirement',

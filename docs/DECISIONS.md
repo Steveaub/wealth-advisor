@@ -27,6 +27,7 @@
 
 - **F-19:** Advisor screens use plain financial terms: **Monthly income**, **Monthly spending**, **Available to save** (was “room”), **Planned monthly savings** (was “set-aside”) and **Not yet allocated** (was “room not assigned”). Definitions are unchanged; only labels changed. Source: Guided Experiences approval (visual refinement PR on branch `feat/wa2-visual-refinement`).
 - **F-20:** The Freedom figure is labeled **Lifestyle coverage** and shown as “X of 12 months per year”: how much of each year eligible investments could pay for at the illustrative 4% annual withdrawal rate, without working. It must never be presented as how long the portfolio would last if spent down (see FINANCIAL_RULES.md). The Today / Safety / Freedom layer names stay (F-02).
+- **F-21:** Emergency-savings recommendation (E1): suggest the person’s **confirmed** planned monthly savings when positive, no more than available to save, and not already committed to another plan step; always show the alternative of all available to save and allow a custom amount (never above available to save); explain the trade-off (sooner target vs money kept for other goals); with no suitable amount, ask instead of choosing. Nothing is allocated until the person accepts the plan step. Months come from the existing reserve target and goal simulation; no new formula.
 
 ## Proposed engineering/product decisions (not founder-approved)
 

@@ -254,9 +254,11 @@ export function PicturePane({
               dispatch={dispatch}
             />
           ))}
-          <p className={styles.muted}>
-            “Home cash ready” is not a mortgage approval or an affordability check.
-          </p>
+          {goals.some((g) => g.kind === 'home' && g.status !== 'discarded') && (
+            <p className={styles.muted}>
+              “Home cash ready” is not a mortgage approval or an affordability check.
+            </p>
+          )}
         </section>
       </div>
     </>

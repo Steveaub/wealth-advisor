@@ -551,3 +551,10 @@
   justify-self: start;
   text-align: left;
 }
+/* The advisor's recommendation: the sentence to read first, not another figure. */
+.recommendation {
+  background: var(--wa-green-soft);
+  border-radius: var(--wa-radius-sm);
+  padding: 12px 14px;
+  font-weight: 500;
+}

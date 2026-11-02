@@ -10,7 +10,7 @@ import type { Finding } from '@/lib/advice/contracts';
 import { FACT_FIELDS, type FactField } from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
 import type { GoalChange } from '@/lib/state/contracts';
-import type { HomeComparison, ScenarioSummary } from '@/lib/state/compare';
+import type { Comparison, ScenarioSummary } from '@/lib/state/compare';
 import type { Derived } from '@/lib/state/derive';
 import type { Scenario } from '@/lib/scenarios/contracts';
 import { fieldLabel, oneDecimal } from './labels';
@@ -224,8 +224,9 @@ export function tradeoffLines(
   return out;
 }
 
-export function compareReady(c: HomeComparison | null) {
-  return c !== null && c.rows.some((r) => r.summary);
+export function compareReady(c: Comparison | null) {
+  if (c === null) return false;
+  return c.kind === 'reserve' ? c.rows.length > 0 : c.rows.some((r) => r.summary);
 }
 
 // ---- What changed ----

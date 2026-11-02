@@ -150,7 +150,9 @@ describe('Finding 2 — infeasible set-asides give no timeline; accepted plans a
     const d = derive(app);
     const status = planStatus(app, compareHome(d.inputs, d.engine, app.goals), d.findings);
     expect(status.status).toBe('infeasible');
-    expect(status.status !== 'current' && status.text).toMatch(/\$800 of room/);
+    expect(status.status !== 'current' && status.text).toMatch(
+      /only \$800 a month is available to save/,
+    );
     expect(app.actions).toEqual(before);
     expect(planned.length).toBe(6);
   });

@@ -2,7 +2,7 @@ import { money } from '@/components/format';
 import type { Action } from '@/lib/actions/contracts';
 import { buildPlan, type Finding } from '@/lib/advice/contracts';
 import type { AppState } from './contracts';
-import type { HomeComparison } from './compare';
+import { planFindings, type Comparison } from './compare';
 
 export type PlanStatus =
   | { status: 'current' }
@@ -17,6 +17,14 @@ export type PlanStatus =
 const SCHEDULED: readonly Action['kind'][] = ['contribution', 'spending_change'];
 const shape = (a: Action) =>
   JSON.stringify([a.amountCents, a.fromMonth, a.throughMonth, a.targetBucket, a.targetCents]);
+/** What the person committed to, without the end dates that reported progress moves. */
+const amounts = (a: Action) =>
+  JSON.stringify([
+    a.amountCents,
+    a.targetBucket,
+    a.targetCents,
+    a.kind === 'spending_change' ? a.fromMonth : null,
+  ]);
 
 /**
  * Rechecks an accepted plan against the current inputs (Codex finding 2). Re-runs the chosen
@@ -25,8 +33,8 @@ const shape = (a: Action) =>
  * needs the person's explicit choice.
  */
 export function planStatus(
-  app: Pick<AppState, 'actions' | 'selectedScenarioId'>,
-  comparison: HomeComparison | null,
+  app: Pick<AppState, 'actions' | 'selectedScenarioId' | 'progress'>,
+  comparison: Comparison | null,
   findings: readonly Finding[],
 ): PlanStatus {
   const accepted = app.actions.filter((a) => a.decision === 'accepted');
@@ -41,7 +49,7 @@ export function planStatus(
   if (o.status === 'invalid')
     return {
       status: 'infeasible',
-      text: `This plan no longer fits your numbers: in month ${o.month} there is ${money(o.limitCents)} of room for its monthly set-aside. Your accepted steps are kept until you choose a plan that fits.`,
+      text: `This plan no longer fits your numbers: in month ${o.month} only ${money(o.limitCents)} a month is available to save, less than this plan sets aside. Your accepted steps are kept until you choose a plan that fits.`,
     };
   if (o.status === 'blocked')
     return {
@@ -50,7 +58,7 @@ export function planStatus(
     };
   let fresh: Action[];
   try {
-    fresh = buildPlan(row.scenario, o.result, findings);
+    fresh = buildPlan(row.scenario, o.result, planFindings(comparison!, findings));
   } catch {
     // A failed rebuild must never break the plan view; the accepted plan stays on screen.
     return {
@@ -63,7 +71,7 @@ export function planStatus(
   if (after && after.topUpCents > 0 && after.topUpMonths === null)
     return {
       status: 'infeasible',
-      text: `This plan no longer fits your numbers: emergency cash still needs ${money(after.topUpCents)} after the purchase, and there is ${money(Math.max(0, after.roomCents))} of monthly room to add it. Your accepted steps are kept until you choose a plan that fits.`,
+      text: `This plan no longer fits your numbers: emergency cash still needs ${money(after.topUpCents)} after the purchase, and there is ${money(Math.max(0, after.roomCents))} a month available to save to add it. Your accepted steps are kept until you choose a plan that fits.`,
     };
   // Complete only when every target is funded: the home now and no reserve shortfall.
   const funded =
@@ -73,11 +81,26 @@ export function planStatus(
       status: 'complete',
       text: 'Every savings target in this plan is reached, based on what you reported.',
     };
+  // Reported contributions move a plan's dates by design: a step finishes sooner, the next one
+  // starts sooner, and a cut lasting "until the top-up" ends sooner. Once progress is reported,
+  // a step is out of date only when what the person committed to would differ (amount, bucket,
+  // target, a cut's start), and a contribution whose target the reports reached is done, not
+  // stale. Without reports, end dates are compared too.
+  const reported = app.progress.some((p) => p.kind === 'contribution');
+  const balances = o.result.baseline.balances;
   const stale = accepted
     .filter((a) => SCHEDULED.includes(a.kind))
     .some((a) => {
       const now = fresh.find((f) => f.id === a.id);
-      return !now || shape(now) !== shape(a);
+      if (!now)
+        return !(
+          reported &&
+          a.kind === 'contribution' &&
+          a.targetBucket !== undefined &&
+          a.targetCents !== undefined &&
+          (balances[a.targetBucket] ?? 0) >= a.targetCents
+        );
+      return reported ? amounts(now) !== amounts(a) : shape(now) !== shape(a);
     });
   return stale
     ? {
