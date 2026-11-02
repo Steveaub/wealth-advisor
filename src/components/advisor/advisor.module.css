@@ -94,7 +94,8 @@
 @media (max-width: 899px) {
   .tabs {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     position: sticky;
     top: 0;
     z-index: 2;
@@ -123,31 +124,61 @@
 
 /* Landing */
 .landing {
-  max-width: 720px;
-  margin: 24px auto;
+  max-width: 640px;
+  margin: clamp(24px, 8vh, 72px) auto 24px;
   display: grid;
-  gap: 18px;
+  gap: 14px;
 }
-.choices {
+.landing h1 {
+  font-size: clamp(28px, 5vw, 40px);
+  line-height: 1.15;
+}
+.landingForm {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
 }
-.choice {
-  text-align: left;
-  border: 1px solid var(--line);
-  background: var(--white);
-  border-radius: 10px;
-  padding: 14px;
-  display: grid;
-  gap: 4px;
-}
-.choice strong {
+.landingForm textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  font: inherit;
   font-size: 17px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--white);
 }
-.choice span {
-  color: var(--muted);
+.landingForm button {
+  padding: 12px 22px;
+}
+.prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.prompts button {
   font-size: 14px;
+  padding: 6px 14px;
+}
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* Fewer panes before there is anything to show: the conversation leads. */
+@media (min-width: 900px) {
+  .panes[data-count='1'] {
+    grid-template-columns: minmax(0, 760px);
+    justify-content: center;
+  }
+  .panes[data-count='2'] {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
 }
 .check {
   display: flex;

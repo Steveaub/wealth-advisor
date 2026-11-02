@@ -135,7 +135,7 @@ describe('Quick numbers path', () => {
     expect(m.today).toEqual({ status: 'blocked', needs: 'Needs: take-home income, necessities' });
     expect(m.safety.status).toBe('blocked');
     expect(JSON.stringify(m)).not.toContain('$0');
-    expect(opener(m)).toBe('What would you like your money to make possible?');
+    expect(opener(m)).toBe('What would you like your money to help you accomplish?');
   });
 
   it('the finances-first opener reads Today and Safety and names what is missing', () => {
@@ -143,7 +143,7 @@ describe('Quick numbers path', () => {
     expect(text).toContain('$6,200');
     expect(text).toContain('2.4 months');
     expect(text).toContain('Still missing: desired lifestyle');
-    expect(text).toMatch(/make possible\?$/);
+    expect(text).toMatch(/help you accomplish\?$/);
   });
 });
 

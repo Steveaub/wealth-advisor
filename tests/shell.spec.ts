@@ -28,6 +28,6 @@ test('starting needs the fictional-data box, and the data notice is one link awa
   await expect(page.getByText(/No bank or brokerage is connected/)).toBeVisible();
   await page.getByRole('link', { name: 'Back to the fictional demo', exact: false }).click();
   await expect(
-    page.getByRole('heading', { name: 'What would you like your money to make possible?' }),
+    page.getByRole('heading', { name: 'What would you like your money to help you accomplish?' }),
   ).toBeVisible();
 });

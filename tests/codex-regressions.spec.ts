@@ -54,6 +54,8 @@ test('finding 1: unconfirmed numbers are labeled preliminary on Today', async ({
       'We take home $8,500 a month. Necessities are $4,000 including $2,200 rent, other bills are $500 for the car payment, and we spend $1,000 on meals out and fun and $700 on travel.',
     );
   await page.getByTestId(T.chatSend).click();
+  // Wait for the reply: its intent moves the view, and the other tabs appear with the figures.
+  await expect(page.getByTestId(T.advisorBubble)).toHaveCount(2);
   await show(page, 'Chat');
   await expect(page.getByTestId(T.reviewCard)).toBeVisible();
   // Not confirmed yet: the figures appear, but labeled preliminary.

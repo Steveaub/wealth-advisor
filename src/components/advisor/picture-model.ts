@@ -221,7 +221,7 @@ export function pictureModel(
   };
 }
 
-export const GOAL_QUESTION = 'What would you like your money to make possible?';
+export const GOAL_QUESTION = 'What would you like your money to help you accomplish?';
 
 /**
  * The advisor's first line. Finances-first, it reads Today and Safety in one sentence from engine

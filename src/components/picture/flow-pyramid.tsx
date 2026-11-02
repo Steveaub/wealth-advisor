@@ -34,14 +34,24 @@ export function FlowPyramid({
   layer: string;
   onLayer: (id: string) => void;
 }) {
+  // `fit` is a little under the shape's width at the top of the detail line's glyphs, so a long
+  // detail cannot cross its edges.
   const geometry = [
-    { points: '320,25 260,155 380,155', y: 113, fill: '#e7d1a8', ink: '#242424', size: [24, 14] },
+    {
+      points: '320,25 260,155 380,155',
+      y: 113,
+      fill: '#e7d1a8',
+      ink: '#242424',
+      size: [24, 13],
+      fit: 88,
+    },
     {
       points: '257,163 197,300 443,300 383,163',
       y: 218,
       fill: '#c7d2d9',
       ink: '#242424',
       size: [25, 18],
+      fit: 176,
     },
     {
       points: '194,308 132,448 508,448 446,308',
@@ -49,8 +59,14 @@ export function FlowPyramid({
       fill: '#343f52',
       ink: 'white',
       size: [25, 18],
+      fit: 300,
     },
   ];
+  /** Squeezes text only when its estimated width would exceed `max` (SVG text never wraps). */
+  const fit = (text: string, fontSize: number, max: number) =>
+    text.length * fontSize * 0.56 > max
+      ? { textLength: max, lengthAdjust: 'spacingAndGlyphs' as const }
+      : {};
   return (
     <svg
       className={styles.flowDiagram}
@@ -89,7 +105,8 @@ export function FlowPyramid({
         <text x="495" y="66">
           {spending}
         </text>
-        <text x="90" y="121">
+        {/* Right-aligned to end before the Today shape, whatever the spending text's length. */}
+        <text x="250" y="121" textAnchor="end" {...fit(`${layers[0].title} ${spending}`, 19, 230)}>
           {layers[0].title} {spending}
         </text>
         <text x="20" y="202">
@@ -134,7 +151,12 @@ export function FlowPyramid({
             <text x="320" y={geometry[i].y} fontSize={geometry[i].size[0]}>
               {l.title}
             </text>
-            <text x="320" y={geometry[i].y + 27} fontSize={geometry[i].size[1]}>
+            <text
+              x="320"
+              y={geometry[i].y + 27}
+              fontSize={geometry[i].size[1]}
+              {...fit(l.detail, geometry[i].size[1], geometry[i].fit)}
+            >
               {l.detail}
             </text>
           </g>
