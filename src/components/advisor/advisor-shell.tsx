@@ -9,7 +9,7 @@ import { ChatPane } from './chat-pane';
 import { Landing, type Entry } from './landing';
 import { PicturePane } from './picture-pane';
 import { opener, pictureModel, type PictureModel } from './picture-model';
-import { findingText, whatChanged } from './plan-model';
+import { findingText, findingsNeedPlan, whatChanged } from './plan-model';
 import { PlanPane, proposeScenario } from './plan-pane';
 import type { AdvisorTurn } from '@/lib/advisor/contracts';
 import { QuickNumbersCard } from './quick-numbers-card';
@@ -32,6 +32,8 @@ export function AdvisorShell() {
   const [firstMessage, setFirstMessage] = useState<string | undefined>();
   const [tab, setTab] = useState<Tab>('chat');
   const [compareOpen, setCompareOpen] = useState(false);
+  // Set when the advisor sends the person to the plan, even if nothing could be proposed yet.
+  const [planAsked, setPlanAsked] = useState(false);
   const model = useMemo(
     () => pictureModel(derived, app.goals, app.goalChanges),
     [derived, app.goals, app.goalChanges],
@@ -67,30 +69,46 @@ export function AdvisorShell() {
     (app.ledger.length > 0 || app.goals.length > 0 || app.turns.length > 0);
   const inShell = entry !== null || resumed;
   // Progressive disclosure: the conversation leads, and each view appears once it has something
-  // to show. Nothing is removed: every view is the same component it always was.
+  // to show. Nothing is removed: every view is the same component it always was. Plan stays
+  // reachable whenever a finding lives there, so a warning never depends on a dismissible notice.
   const visible: Tab[] = [
     'chat',
     ...(app.ledger.length > 0 || app.goals.length > 0 ? (['picture'] as const) : []),
-    ...(compareOpen ||
+    ...(planAsked ||
+    compareOpen ||
     app.actions.length > 0 ||
+    findingsNeedPlan(derived.findings) ||
     comparison?.rows.some((r) => r.outcome.status === 'ready')
       ? (['plan'] as const)
       : []),
   ];
   const active: Tab = visible.includes(tab) ? tab : 'chat';
 
+  function showPlan() {
+    setPlanAsked(true);
+    setTab('plan');
+  }
+
   /** Advisor intents only move the view or propose a plan; nothing is accepted for the person. */
   function applyIntents(intents: AdvisorTurn['intents']) {
     for (const intent of intents) {
-      if (intent.type === 'show') setTab(intent.view === 'plan' ? 'plan' : 'picture');
+      if (intent.type === 'show') {
+        if (intent.view === 'plan') showPlan();
+        else setTab('picture');
+      }
       if (intent.type === 'compare') {
         setCompareOpen(true);
-        setTab('plan');
+        showPlan();
       }
-      if (intent.type === 'propose_actions' && comparison) {
-        if (proposeScenario(comparison, intent.scenarioId, derived.findings, dispatch))
+      // An explicit request reveals Plan even when the proposal cannot be built yet, so its
+      // missing-input guidance is shown instead of leaving the person on Chat.
+      if (intent.type === 'propose_actions') {
+        if (
+          comparison &&
+          proposeScenario(comparison, intent.scenarioId, derived.findings, dispatch)
+        )
           setCompareOpen(false);
-        setTab('plan');
+        showPlan();
       }
     }
   }
@@ -119,6 +137,8 @@ export function AdvisorShell() {
             onClick={() => {
               dispatch({ type: 'clear' });
               setEntry(null);
+              setPlanAsked(false);
+              setCompareOpen(false);
               setTab('chat');
             }}
           >

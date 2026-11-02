@@ -262,6 +262,14 @@ export function whatChanged(before: PictureModel, after: PictureModel) {
 
 // ---- Findings ----
 
+/**
+ * Whether any finding needs the Plan view, its only lasting home. The one exception is the
+ * missing-results gap: the Picture already names those inputs as "Needs: …".
+ */
+export function findingsNeedPlan(findings: readonly Finding[]): boolean {
+  return findings.some((f) => f.id !== 'info_gap:results');
+}
+
 /** One sentence per finding, using only its figures; "could", never "should" (spec §4.4). */
 export function findingText(f: Finding): string {
   const x = f.figures;

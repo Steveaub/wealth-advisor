@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { GOLDEN_SCRIPT, scriptedTurn } from '../src/lib/advisor/script';
 import { TEST_IDS as T } from '../src/lib/testids';
 
 /** Conversation-first refinement: a minimal landing, views that appear when useful, a stable triangle. */
@@ -164,4 +165,70 @@ test('the demo household shows every view, with a readable triangle', async ({ p
   await expectTriangleReadable(page);
   await show(page, 'Plan');
   await expect(page.getByTestId(T.compareOpen)).toBeVisible();
+});
+
+test('Codex PR #40 P1: a deficit from quick numbers alone keeps Plan reachable, after reload too', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByTestId(T.fictionalConsent).check();
+  await page.getByTestId(T.startWithNumbers).click();
+  for (const [f, v] of [
+    ['takeHomeIncome', '3000'],
+    ['essentialSpending', '4000'],
+    ['committedSpending', '0'],
+    ['diningEntertainmentSpending', '0'],
+    ['discretionaryTravelSpending', '0'],
+  ])
+    await page.locator(`[data-testid="${T.quickNumbersField}"][data-field="${f}"]`).fill(v);
+  await page.getByTestId(T.quickNumbersSave).click();
+
+  // No goal and no comparison: the warning's lasting home is still reachable.
+  const warning = page.getByRole('list', { name: 'What we noticed' });
+  for (const pass of ['saved', 'reloaded']) {
+    await show(page, 'Plan');
+    await expect(page.locator('#pane-plan'), pass).toBeVisible();
+    await expect(warning).toContainText('Act now');
+    await expect(warning).toContainText('$1,000 a month above income');
+    if (pass === 'saved') await page.reload();
+  }
+});
+
+test('Codex PR #40 P2: "Let\'s go with C." reveals Plan even when no plan can be built yet', async ({
+  page,
+}) => {
+  // The scripted advisor, answered in the test so the suite's shared rate limit is untouched.
+  await page.route('**/api/advisor', async (route) => {
+    const { message, turnId } = route.request().postDataJSON();
+    await route.fulfill({ json: scriptedTurn(message, turnId) });
+  });
+  const send = async (text: string, replies: number) => {
+    await show(page, 'Chat');
+    await page.getByTestId(T.chatInput).fill(text);
+    await page.getByTestId(T.chatSend).click();
+    await expect(page.getByTestId(T.advisorBubble)).toHaveCount(replies);
+  };
+  const confirmAll = async () => {
+    await show(page, 'Chat');
+    await page.getByTestId(T.reviewConfirmAll).click();
+    await expect(page.getByTestId(T.reviewCard)).toHaveCount(0);
+  };
+  const step = (id: string) => GOLDEN_SCRIPT.find((s) => s.id === id)!.message;
+
+  await page.goto('/');
+  await page.getByTestId(T.fictionalConsent).check();
+  await page.getByTestId(T.landingInput).fill(step('goal'));
+  await page.getByTestId(T.startWithGoal).click();
+  await expect(page.getByTestId(T.advisorBubble)).toHaveCount(2);
+  await confirmAll();
+  await send(step('home'), 3);
+  await confirmAll();
+  // A complete home goal, but no cash flow: every scenario is blocked and Plan is not shown yet.
+  await expect(page.locator('#pane-plan')).toHaveCount(0);
+
+  await send(step('choose'), 4);
+  const plan = page.locator('#pane-plan');
+  await expect(plan).toBeVisible();
+  await expect(plan).toContainText('Needs:');
+  await expect(page.getByTestId(T.planAction)).toHaveCount(0);
 });
