@@ -4,6 +4,8 @@
   --wa-surface: #ffffff;
   --wa-surface-soft: #f4f7f3;
   --wa-line: #e2e8e1;
+  /* Input boundaries need 3:1 against white and the soft surface (WCAG 1.4.11). */
+  --wa-input-line: #75847c;
   --wa-ink: #16302a;
   --wa-muted: #5b6b64;
   --wa-green: #1f5a43;
@@ -131,7 +133,7 @@
 }
 .shell textarea,
 .shell input:not([type='checkbox']) {
-  border: 1px solid #cdd7d0;
+  border: 1px solid var(--wa-input-line);
   border-radius: var(--wa-radius-sm);
   background: var(--wa-surface);
   color: var(--wa-ink);
@@ -235,7 +237,7 @@
   gap: 8px;
   align-items: end;
   background: var(--wa-surface);
-  border: 1px solid var(--wa-line);
+  border: 1px solid var(--wa-input-line);
   border-radius: var(--wa-radius);
   box-shadow: var(--wa-shadow);
   padding: 8px;
