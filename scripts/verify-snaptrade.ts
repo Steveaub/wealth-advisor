@@ -2,6 +2,10 @@
 import { createSnapTradeTestTransport } from '../src/lib/integrations/snaptrade-transport.server';
 import { readSnapTradeTestAccount } from '../src/lib/integrations/snaptrade.server';
 import type { Connection } from '../src/lib/integrations/contracts';
+import {
+  approvedSnapTradePaperUsers,
+  providerNetworkBlockReason,
+} from '../src/lib/integrations/network-policy.server';
 const {
   SNAPTRADE_CLIENT_ID: clientId,
   SNAPTRADE_CONSUMER_KEY: consumerKey,
@@ -17,6 +21,16 @@ if (
 ) {
   console.error(
     'Provider-approved test entitlement and server credentials are required. No provider request made. See docs/INTEGRATIONS.md.',
+  );
+  process.exit(2);
+}
+// The allowlist is a separate server-owned setting, so a test user can never approve itself.
+const approvedTestUsers = approvedSnapTradePaperUsers();
+const blocked = providerNetworkBlockReason('snaptrade-paper');
+if (blocked || !approvedTestUsers.includes(providerUserId)) {
+  console.error(
+    blocked ??
+      'SNAPTRADE_TEST_USER_ID is not in SNAPTRADE_APPROVED_PAPER_USER_IDS. No provider request made.',
   );
   process.exit(2);
 }
@@ -37,7 +51,7 @@ try {
     consumerKey,
     providerUserId,
     userSecret,
-    approvedTestUsers: [providerUserId],
+    approvedTestUsers,
   });
   const batch = await readSnapTradeTestAccount(
     { userId, connection, providerUserId, userSecret, approvedTestAccount: true },

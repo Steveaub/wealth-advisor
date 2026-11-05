@@ -9,6 +9,7 @@
  * Processing only keeps or drops whole sentences. It never edits a sentence, so it cannot
  * change a figure; a final invariant check enforces that.
  */
+import { DEFAULT_ASSUMPTIONS, percent } from '@/lib/finance/assumptions';
 import type { Fact, Field, IntakeRequest } from './contracts';
 import { intakeSummary } from './finance';
 
@@ -29,10 +30,11 @@ export type ProseAdjustment =
   | 'guarantee_claim'
   | 'repeated_question'
   | 'question_replaced'
+  | 'unsupported_cashflow_claim'
   | 'invariant_failed';
 
 /** The illustrative withdrawal assumption the freedom engine applies (FINANCIAL_RULES). */
-export const WITHDRAWAL_ASSUMPTION_PERCENT = 4;
+export const WITHDRAWAL_ASSUMPTION_PERCENT = percent(DEFAULT_ASSUMPTIONS.withdrawalRate);
 
 // ---------------------------------------------------------------------------
 // Typed quantity reading
@@ -314,9 +316,52 @@ export function assertsGuarantee(sentence: string): boolean {
 // Sentence-level bounding
 // ---------------------------------------------------------------------------
 
-function problem(sentence: string, sources: Source[]): ProseAdjustment | null {
+// ---------------------------------------------------------------------------
+// Spending versus income: only the deterministic cashflow status may support a comparison
+// ---------------------------------------------------------------------------
+
+export type CashflowStatus = 'within' | 'exceeds' | 'incomplete';
+const SPEND = String.raw`\b(?:spending|spend|expenses|outgoings|bills|costs)\b`;
+const INCOME = String.raw`\b(?:income|take-home|paycheck|pay|earnings)\b`;
+const GAP = String.raw`[^.;:!?]{0,60}?`;
+const WITHIN = [
+  new RegExp(
+    String.raw`${SPEND}${GAP}\b(?:below|under|less than|lower than|within|fits?|fitting|does not exceed|doesn't exceed|(?:is |are )?covered by)\b${GAP}${INCOME}`,
+  ),
+  new RegExp(
+    String.raw`${INCOME}${GAP}\b(?:covers?|covering|exceeds?|is above|is more than|is greater than|is higher than|outpaces?)\b${GAP}${SPEND}`,
+  ),
+  /\b(?:surplus|money left over|left over each month|living within your means)\b/,
+];
+const EXCEEDS = [
+  new RegExp(
+    String.raw`${SPEND}${GAP}\b(?:exceeds?|exceeding|above|more than|over|higher than|greater than|outpaces?)\b${GAP}${INCOME}`,
+  ),
+  new RegExp(
+    String.raw`${INCOME}${GAP}\b(?:does not cover|doesn't cover|falls short|below|less than|lower than)\b${GAP}${SPEND}`,
+  ),
+  /\b(?:shortfall each month|spending gap|living beyond your means)\b/,
+];
+
+/** Which spending-versus-income conclusion a sentence asserts, if any. */
+export function cashflowClaim(sentence: string): 'within' | 'exceeds' | 'both' | null {
+  const s = sentence.toLowerCase().replace(/’/g, "'");
+  // Negated verbs belong to the opposite conclusion: "does not exceed" is WITHIN and
+  // "does not cover" is EXCEEDS. Remove each before testing the other side's wording.
+  const within = WITHIN.some((r) => r.test(s.replace(/\b(?:does not|doesn't) cover\b/g, '')));
+  const exceeds = EXCEEDS.some((r) => r.test(s.replace(/\b(?:does not|doesn't) exceed\b/g, '')));
+  return within && exceeds ? 'both' : within ? 'within' : exceeds ? 'exceeds' : null;
+}
+
+function problem(
+  sentence: string,
+  sources: Source[],
+  cashflow: CashflowStatus,
+): ProseAdjustment | null {
   if (sentence.includes('?')) return 'embedded_question';
   if (assertsGuarantee(sentence)) return 'guarantee_claim';
+  const claim = cashflowClaim(sentence);
+  if (claim && claim !== cashflow) return 'unsupported_cashflow_claim';
   if (quantities(sentence).some((q) => !isGrounded(q, sources))) return 'ungrounded_number';
   return null;
 }
@@ -332,9 +377,12 @@ export function boundProse(
   text: string,
   sources: Source[],
   adjustments: Set<ProseAdjustment>,
+  // Unknown unless the caller passes the deterministic status, so claims are dropped by default.
+  options: { cashflow?: CashflowStatus } = {},
 ): string {
+  const cashflow = options.cashflow ?? 'incomplete';
   const kept = sentences(text).filter((s) => {
-    const p = problem(s.text, sources);
+    const p = problem(s.text, sources, cashflow);
     if (p) adjustments.add(p);
     return p === null;
   });
@@ -351,7 +399,7 @@ export function boundProse(
     return i >= 0;
   });
   const verbatim = kept.every((s) => text.slice(s.start, s.start + s.text.length) === s.text);
-  if (!subset || !verbatim || sentences(output).some((s) => problem(s.text, sources))) {
+  if (!subset || !verbatim || sentences(output).some((s) => problem(s.text, sources, cashflow))) {
     adjustments.add('invariant_failed');
     return '';
   }

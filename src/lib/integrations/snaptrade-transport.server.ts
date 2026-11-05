@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { assertConsent, type Connection } from './contracts';
 import type { SnapTradeReadClient } from './snaptrade.server';
+import { providerTransport } from './network-policy.server';
 /** Matches official requestAfterHook.ts for read-only GETs: sorted content/path/query and encodeURI key. */
 export function signSnapTradeGet(path: string, query: string, consumerKey: string): string {
   return createHmac('sha256', encodeURI(consumerKey))
@@ -20,12 +21,15 @@ interface TestConfiguration {
 /** Real-money users are never admitted. No configurable hostname, payments, orders or trading endpoints. */
 export function createSnapTradeTestTransport(
   config: TestConfiguration,
-  transport: typeof fetch = fetch,
+  transport?: typeof fetch,
   now = () => Date.now(),
 ): SnapTradeReadClient & {
   readActivitiesPage(accountId: string, offset?: number): Promise<unknown>;
 } {
   if (typeof window !== 'undefined') throw new Error('Provider transport is server-only');
+  // Single execution boundary: policy and exact host checked on every request.
+  // Injected transports are test doubles and are refused outside a test runner.
+  const send = providerTransport('snaptrade-paper', transport);
   function authorize(scope: 'accounts:read' | 'holdings:read' | 'transactions:read') {
     assertConsent(config.connection, config.userId, scope);
     if (
@@ -51,7 +55,7 @@ export function createSnapTradeTestTransport(
       timestamp: Math.round(now() / 1000).toString(),
     }).toString();
     try {
-      const response = await transport(`https://api.snaptrade.com${path}?${query}`, {
+      const response = await send(`https://api.snaptrade.com${path}?${query}`, {
         method: 'GET',
         headers: {
           Signature: signSnapTradeGet(path, query, config.consumerKey),

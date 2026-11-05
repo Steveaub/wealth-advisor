@@ -331,3 +331,11 @@ describe('safe provider error classification', () => {
     expect(JSON.stringify(r)).not.toContain(secret);
   });
 });
+
+describe('shared assumptions', () => {
+  it('quotes the same withdrawal rate the engine uses', async () => {
+    const { DEFAULT_ASSUMPTIONS } = await import('@/lib/finance');
+    const { WITHDRAWAL_ASSUMPTION_PERCENT } = await import('./grounding');
+    expect(WITHDRAWAL_ASSUMPTION_PERCENT).toBe(DEFAULT_ASSUMPTIONS.withdrawalRate * 100);
+  });
+});

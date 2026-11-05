@@ -30,15 +30,18 @@ Inputs:
 - `q`: retained fraction of dining+entertainment, default demo 0.5, range 0 to 1
 - `L`: accessible designated emergency liquid savings, ≥0
 - `m`: personalized emergency-fund target months, configurable, generally explored over ~3 to 12
+- `B`: required monthly debt payments **not already included** in `E` or `C`, ≥0 (formula 2026-10-28.1)
 
 Formulas:
-- `monthly_emergency_budget = E + C + q × D`. Exclude discretionary travel `T` from default emergency budget; **do not** exclude work-critical or medical travel that belongs in essential/committed.
+- `monthly_emergency_budget = E + C + B + q × D`. If a debt payment is reported but it is unknown whether it is already in `E` or `C`, ask; do not calculate runway on a guess. Exclude discretionary travel `T` from default emergency budget; **do not** exclude work-critical or medical travel that belongs in essential/committed.
 - `emergency_runway_months = L / monthly_emergency_budget`
 - `emergency_reserve_target = m × monthly_emergency_budget`
 - `emergency_shortfall = max(0, emergency_reserve_target − L)`
 - Refill duration from steady surplus `s>0`: `ceil(shortfall / s)` months, as a simplified projection ignoring interest/inflation/new emergencies. If `s≤0`, show 'not currently refillable' rather than infinity/NaN.
 
 Example: Essentials $4,000; committed $500; dining+entertainment $1,000; emergency cash $30,000; q=0.5; m=6 → monthly emergency budget $5,000; runway 6 months; target $30,000. Travel $700 is excluded only if discretionary.
+
+Default values for `r`, `q` and `m` live in one versioned assumption set (`src/lib/finance/assumptions.ts`); a person's confirmed choice overrides the default. See `docs/FINANCIAL_PROFILE.md` for how inputs are resolved from source-aware facts.
 
 ## C. Household and income risk
 

@@ -6,6 +6,7 @@ export function calculateEmergency(input: z.infer<typeof emergencyInputSchema>) 
   const budget =
     p.monthlyEssentialsCents +
     p.monthlyCommittedCents +
+    (p.monthlySeparateDebtPaymentsCents ?? 0) +
     p.monthlyDiningEntertainmentCents * p.retainedDiningFraction;
   const target = budget * p.emergencyTargetMonths;
   const shortfall = Math.max(0, target - p.emergencySavingsCents);

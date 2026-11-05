@@ -50,6 +50,7 @@ export function cashflowWarnings(profile: FinancialProfile): string[] {
   const expenseTotal =
     profile.monthlyEssentialsCents +
     profile.monthlyCommittedCents +
+    (profile.monthlySeparateDebtPaymentsCents ?? 0) +
     profile.monthlyDiningEntertainmentCents +
     profile.monthlyDiscretionaryTravelCents;
   money(expenseTotal);
