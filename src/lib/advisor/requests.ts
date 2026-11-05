@@ -44,22 +44,41 @@ export type DropReason =
   | 'amount_not_quoted'
   | 'amount_out_of_range'
   | 'several_drafts'
+  | 'not_a_choice'
   | 'too_many';
 
 type Intent = AdvisorTurn['intents'][number];
 const VIEWS = ['today', 'safety', 'freedom', 'goals', 'plan'] as const;
 const MAX_CENTS = 100_000_000;
-const AMOUNT = /\$\s?(\d[\d,]*(?:\.\d{1,2})?)(\s?k\b)?/i;
+/** A whole dollar amount as written: every digit, separator, decimal and a "k" suffix. */
+const MONEY_TOKEN = /\$\s?\d[\d,]*(?:\.\d+)?(?:\s?k\b)?/gi;
+const AMOUNT = /^\$\s?(\d[\d,]*(?:\.\d{1,2})?)(\s?k)?$/i;
+
+/** The complete dollar amount starting at `index` in `text`, as written. */
+function tokenAt(text: string, index: number): string | null {
+  const re = new RegExp(MONEY_TOKEN.source, 'gi');
+  re.lastIndex = index;
+  const m = re.exec(text);
+  return m && m.index === index ? m[0] : null;
+}
 
 /**
- * The amount in an exact quote from the person's message, or null: the quote must appear in the
- * message as written and carry exactly one dollar amount. A model can never supply a number the
- * person did not say.
+ * The amount in an exact quote from the person's message, or null. The quote must appear in the
+ * message as written and carry exactly one dollar amount, and that amount must be a COMPLETE
+ * amount in the message: "$5" quoted from "$500", or "$2.5" from "$2.5k", is refused
+ * (Codex PR #45). A model can never supply a number the person did not say.
  */
 export function quotedCents(evidence: string | undefined, message: string): number | null {
-  if (!evidence || !message.includes(evidence)) return null;
-  if ((evidence.match(/\$\s?\d/g) ?? []).length !== 1) return null;
-  const m = AMOUNT.exec(evidence);
+  if (!evidence) return null;
+  const tokens = [...evidence.matchAll(new RegExp(MONEY_TOKEN.source, 'gi'))];
+  if (tokens.length !== 1) return null;
+  const token = tokens[0][0];
+  const offset = tokens[0].index!;
+  let complete = false;
+  for (let at = message.indexOf(evidence); at >= 0; at = message.indexOf(evidence, at + 1))
+    if (tokenAt(message, at + offset) === token) complete = true;
+  if (!complete) return null;
+  const m = AMOUNT.exec(token);
   if (!m) return null;
   const dollars = Number(m[1].replace(/,/g, '')) * (m[2] ? 1000 : 1);
   return Number.isFinite(dollars) ? Math.round(dollars * 100) : null;
@@ -129,6 +148,8 @@ export function validateRequests(
         const state = optionAvailable(context, r.optionId);
         if (state === 'unknown') return 'unknown_option';
         if (state === 'unavailable') return 'option_not_available';
+        // From the model too: a question or "if" about an option is exploring, not choosing.
+        if (!affirmativeChoice(message)) return 'not_a_choice';
         return { type: 'propose_actions', scenarioId: r.optionId };
       }
       case 'draft_accept': {
@@ -182,9 +203,21 @@ const BUCKET_WORDS: [RegExp, (id: string) => boolean][] = [
   [/\b(?:home|house|down payment|deposit)\b/i, (b) => b.includes(':goal:')],
 ];
 
-/** The sentence around a match, to check it is not negated ("we haven't moved $500"). */
-const clauseBefore = (text: string, index: number) =>
-  text.slice(Math.max(0, text.lastIndexOf('.', index) + 1), index);
+/** Where the money went ("to emergency savings", "into our investments"), after the amount. */
+const DESTINATION = /\b(?:into|to|towards?)\s+(?:my |our |the )?([a-z' ]{1,40})/i;
+/** Where it came from ("from emergency savings"), after the amount. */
+const SOURCE =
+  /\b(?:from|out of)\s+(?:my |our |the )?([a-z']+(?: [a-z']+){0,3}?)(?=\s+(?:into|to|towards?)\b|[.,;!?]|$)/i;
+
+/** A plain, settled choice: no question, condition, negation or "this or that". */
+export function affirmativeChoice(message: string): boolean {
+  return (
+    !message.includes('?') &&
+    !NEGATED.test(message) &&
+    !HYPOTHETICAL.test(message) &&
+    !/\bor\b/i.test(message)
+  );
+}
 
 /**
  * Requests for the most common ways people ask to see options, try an amount, pick an option,
@@ -204,10 +237,19 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
 
   const report = REPORT.exec(message);
   if (report) {
-    const clause = clauseBefore(message, report.index) + report[0];
-    if (NEGATED.test(clause) || HYPOTHETICAL.test(clause)) return out;
+    // The whole message, not just the words up to the amount: a condition, a question or a
+    // correction anywhere ("…if the transfer went through", "…? No, I did not.") means the
+    // contribution is not a settled fact, so nothing is drafted (Codex PR #45).
+    if (NEGATED.test(message) || HYPOTHETICAL.test(message) || message.includes('?')) return out;
+    const after = message.slice(report.index + report[0].length);
+    // Money taken from one of the person's own buckets is never a contribution to it, and a
+    // stated destination must be a supported one ("to pay rent" is not).
+    const source = SOURCE.exec(after)?.[1];
+    if (source && BUCKET_WORDS.some(([w]) => w.test(source))) return out;
+    const destination = DESTINATION.exec(after)?.[1];
+    const named = destination ? BUCKET_WORDS.find(([w]) => w.test(destination)) : undefined;
+    if (destination && !named) return out;
     const accepted = steps.filter((s) => s.kind === 'contribution' && s.decision === 'accepted');
-    const named = BUCKET_WORDS.find(([w]) => w.test(message));
     const matching = named ? accepted.filter((s) => named[1](s.id)) : accepted;
     if (matching.length === 1)
       out.push({ type: 'draft_report', stepId: matching[0].id, evidence: report[1] });
@@ -220,9 +262,18 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
     return out;
   }
 
-  if (CHOOSE.test(message) && !NEGATED.test(message) && c?.options) {
+  if (CHOOSE.test(message) && c?.options) {
+    // Choosing proposes a new plan, so only a plain statement counts: never a question, an
+    // "if", a negation or a choice between options (Codex PR #45).
+    if (!affirmativeChoice(message)) return out;
     const o = c.options;
-    const letter = /\b(?:option|scenario|plan)\s+([A-D])\b/i.exec(message)?.[1]?.toUpperCase();
+    const letters = new Set(
+      [...message.matchAll(/\b(?:option|scenario|plan)\s+([A-D])\b/gi)].map((m) =>
+        m[1].toUpperCase(),
+      ),
+    );
+    if (letters.size > 1) return out;
+    const letter = [...letters][0];
     const id =
       o.kind === 'home'
         ? letter

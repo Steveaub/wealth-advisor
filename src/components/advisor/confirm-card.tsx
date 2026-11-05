@@ -14,7 +14,9 @@ import { NOT_VERIFIED, bucketName } from './plan-model';
  */
 export type Draft =
   | { kind: 'accept'; stepId: string }
-  | { kind: 'report'; stepId: string; amountCents: number; operationId: string };
+  | { kind: 'report'; stepId: string; amountCents: number; operationId: string }
+  /** Choosing an option while steps are accepted would replace them: asked, never assumed. */
+  | { kind: 'replace'; optionId: string; label: string };
 
 /**
  * The confirmation card for a conversational request. It re-reads the step from the person's
@@ -25,14 +27,31 @@ export function ConfirmCard({
   draft,
   app,
   dispatch,
+  onChoose,
   onDone,
 }: {
   draft: Draft;
   app: AppState;
   dispatch: (a: AppAction) => void;
+  /** Proposes the chosen option's plan (the Plan view's Choose); false when it cannot. */
+  onChoose: (optionId: string) => boolean;
   onDone: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  if (draft.kind === 'replace')
+    return (
+      <Card
+        question={`Replace your current plan with “${draft.label}”? The steps you accepted would be replaced by newly proposed ones; anything you reported stays on record.`}
+        yes="Replace plan"
+        busy={busy}
+        onYes={() => {
+          setBusy(true);
+          onChoose(draft.optionId);
+          onDone();
+        }}
+        onNo={onDone}
+      />
+    );
   const step = app.actions.find((a) => a.id === draft.stepId);
   const close = (text: string) => (
     <div className={styles.card} data-testid={TEST_IDS.confirmCard} role="status">
@@ -83,6 +102,22 @@ export function ConfirmCard({
     onDone();
   }
 
+  return <Card question={question} yes={yes} busy={busy} onYes={confirm} onNo={onDone} />;
+}
+
+function Card({
+  question,
+  yes,
+  busy,
+  onYes,
+  onNo,
+}: {
+  question: string;
+  yes: string;
+  busy: boolean;
+  onYes: () => void;
+  onNo: () => void;
+}) {
   return (
     <div
       className={styles.card}
@@ -97,7 +132,7 @@ export function ConfirmCard({
           className={styles.primary}
           data-testid={TEST_IDS.confirmYes}
           disabled={busy}
-          onClick={confirm}
+          onClick={onYes}
         >
           {yes}
         </button>
@@ -105,7 +140,7 @@ export function ConfirmCard({
           type="button"
           className={styles.button}
           data-testid={TEST_IDS.confirmNo}
-          onClick={onDone}
+          onClick={onNo}
         >
           Not now
         </button>

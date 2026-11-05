@@ -458,3 +458,56 @@ describe('Gemini (stubbed): its requests reach the validator, and only valid one
     expect(turn.reply).toContain('Here is how that amount compares');
   });
 });
+
+describe('Codex PR #45 review: no misreadings of amounts, reports or choices', () => {
+  const demoCtx = () => ctx(step(emptyAppState(), { type: 'loadDemo' }));
+
+  it('P2: a quoted amount must be a complete amount in the message', () => {
+    expect(quotedCents('$5', 'I moved $500 to emergency savings')).toBeNull();
+    expect(quotedCents('$2.5', 'I moved $2.5k today')).toBeNull();
+    expect(quotedCents('$1,00', 'What if we saved $1,000?')).toBeNull();
+    expect(quotedCents('$500', 'I moved $500 to emergency savings')).toBe(50_000);
+    expect(quotedCents('$2.5k', 'I moved $2.5k today')).toBe(250_000);
+    expect(quotedCents('moved $500', 'I moved $5000 today')).toBeNull();
+  });
+
+  it('P2: a condition, question or correction anywhere means no report', () => {
+    for (const message of [
+      'I moved $500 to emergency savings if my scheduled transfer went through',
+      'I moved $500 to emergency savings? No, I did not.',
+      'I moved $500 to emergency savings, or maybe that was last month?',
+    ])
+      expect(localRequests(message, ctx(emergencyAccepted()))).toEqual([]);
+  });
+
+  it('P2: money taken from a bucket is not a contribution to it; destinations must be supported', () => {
+    expect(
+      localRequests('I moved $500 from emergency savings to pay rent', ctx(emergencyAccepted())),
+    ).toEqual([]);
+    expect(localRequests('I moved $500 to pay rent', ctx(emergencyAccepted()))).toEqual([]);
+    expect(
+      localRequests('I moved $500 from checking to emergency savings', ctx(emergencyAccepted())),
+    ).toEqual([{ type: 'draft_report', stepId: 'planned:reserve', evidence: '$500' }]);
+  });
+
+  it('P2: exploring or comparing options never chooses one', () => {
+    for (const message of [
+      'If we choose option C, what would change?',
+      'Should we choose option C or option A?',
+      "Let's go with option C or A",
+    ])
+      expect(localRequests(message, demoCtx())).toEqual([]);
+    expect(localRequests("Let's go with option C", demoCtx())).toEqual([
+      { type: 'choose_option', optionId: 'C' },
+    ]);
+    // A model asking to choose on an exploratory question is dropped too.
+    const app = step(emptyAppState(), { type: 'loadDemo' });
+    expect(
+      valid(
+        [{ type: 'choose_option', optionId: 'C' }],
+        app,
+        'If we choose option C, what would change?',
+      ).dropped,
+    ).toEqual(['not_a_choice']);
+  });
+});

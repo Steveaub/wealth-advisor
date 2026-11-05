@@ -159,3 +159,29 @@ test('retirement in your own words: a typed amount, choose, accept and report by
   await expect(page.getByTestId(T.freedomFunded).first()).toHaveText('0.5 of 12 months per year');
   await expect(page.getByTestId(T.freedomInvestments).first()).toHaveText('$108,000');
 });
+
+test('with accepted steps, choosing another option asks before replacing the plan', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByTestId(T.fictionalConsent).check();
+  await page.getByTestId(T.loadDemoHousehold).click();
+  await say(page, "Let's go with option C");
+  await show(page, 'Plan');
+  const reserve = page.locator(`[data-testid="${T.planAction}"][data-action="C:reserve"]`);
+  await reserve.getByTestId(T.actionAccept).click();
+
+  await say(page, "Let's go with option A");
+  const card = page.getByTestId(T.confirmCard);
+  await expect(card).toContainText('Replace your current plan with');
+  await card.getByTestId(T.confirmNo).click();
+  await show(page, 'Plan');
+  await expect(reserve.getByTestId(T.actionStatus)).not.toHaveText('Proposed');
+
+  await say(page, "Let's go with option A");
+  await page.getByTestId(T.confirmCard).getByTestId(T.confirmYes).click();
+  await show(page, 'Plan');
+  await expect(
+    page.locator(`[data-testid="${T.planAction}"][data-action="A:topup"]`),
+  ).toBeVisible();
+});

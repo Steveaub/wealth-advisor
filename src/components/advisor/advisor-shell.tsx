@@ -93,6 +93,16 @@ export function AdvisorShell() {
   ];
   const active: Tab = visible.includes(tab) ? tab : 'chat';
 
+  /** An option's label in the active comparison, or null when it is not there. */
+  function optionLabel(id: string): string | null {
+    if (!comparison) return null;
+    const scenarios =
+      comparison.kind === 'retirement'
+        ? comparison.scenarios
+        : comparison.rows.map((r) => r.scenario);
+    return scenarios.find((s) => s.id === id)?.label ?? null;
+  }
+
   function showPlan() {
     setPlanAsked(true);
     setTab('plan');
@@ -112,6 +122,14 @@ export function AdvisorShell() {
       // An explicit request reveals Plan even when the proposal cannot be built yet, so its
       // missing-input guidance is shown instead of leaving the person on Chat.
       if (intent.type === 'propose_actions') {
+        // Choosing replaces the plan, so with accepted steps the person is asked first, on a
+        // card in the chat (the view stays on Chat so the card is seen, on a phone too).
+        const label = optionLabel(intent.scenarioId);
+        if (app.actions.some((a) => a.decision === 'accepted') && label) {
+          setDraft({ kind: 'replace', optionId: intent.scenarioId, label });
+          setTab('chat');
+          continue;
+        }
         if (
           comparison &&
           proposeScenario(comparison, intent.scenarioId, derived.findings, dispatch)
@@ -253,10 +271,20 @@ export function AdvisorShell() {
                 confirm={
                   draft && (
                     <ConfirmCard
-                      key={draft.kind === 'report' ? draft.operationId : draft.stepId}
+                      key={
+                        draft.kind === 'report'
+                          ? draft.operationId
+                          : draft.kind === 'replace'
+                            ? `replace:${draft.optionId}`
+                            : draft.stepId
+                      }
                       draft={draft}
                       app={app}
                       dispatch={dispatch}
+                      onChoose={(optionId) =>
+                        !!comparison &&
+                        proposeScenario(comparison, optionId, derived.findings, dispatch)
+                      }
                       onDone={() => setDraft(null)}
                     />
                   )
