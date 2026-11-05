@@ -11,6 +11,7 @@ import {
 import { EMERGENCY_SCRIPT, RETIREMENT_SCRIPT, scriptedTurn } from '@/lib/advisor/script';
 import { advisorRequestBody } from '@/lib/advisor/state-wire';
 import { advisorTurn } from '@/lib/advisor/turn';
+import { localDiscovery } from '@/lib/intake/discovery';
 import { emptyState, requestSchema, type IntakeResponse } from '@/lib/intake/contracts';
 import { compareHome, compareReserve, compareRetirement } from '@/lib/state/compare';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
@@ -641,5 +642,52 @@ describe('Codex PR #45 (537d655): an option named only to reject it is never cho
     expect(localRequests("Let's go with all of it", emergency)).toEqual([
       { type: 'choose_option', optionId: 'all' },
     ]);
+  });
+});
+
+describe('Codex PR #45 (8aa1223): a contribution is never also offered as a new balance', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const body = (app: AppState, message: string) =>
+    requestSchema.parse(
+      JSON.parse(
+        advisorRequestBody(
+          {
+            message,
+            turnId: 'turn_r',
+            history: [],
+            state: emptyState(),
+            consent: true,
+            providerConsent: false,
+          },
+          app,
+        ),
+      ),
+    );
+
+  it('local: “I invested $18,000 this year” drafts the report and proposes no $18,000 balance', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const request = body(retirementAccepted(), 'I invested $18,000 this year');
+    // The real local extractor does read "invested $18,000" as an investments balance…
+    const intake = localDiscovery(request);
+    expect(intake.facts.some((f) => f.field === 'eligibleInvestmentsCents')).toBe(true);
+    // …but the turn keeps only the contribution card.
+    const turn = advisorTurn(intake, request);
+    expect(turn.intents).toEqual([
+      { type: 'draft_report', stepId: 'invest-planned:invest', amountCents: 1_800_000 },
+    ]);
+    expect(turn.facts).toEqual([]);
+    expect(turn.reply).toBe(
+      'Please confirm the amount below. It will be labeled reported, not verified.',
+    );
+  });
+
+  it('a different balance stated in the same message is still proposed for review', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const request = body(
+      retirementAccepted(),
+      'I invested $18,000 this year. Our emergency savings are $14,000.',
+    );
+    const turn = advisorTurn(localDiscovery(request), request);
+    expect(turn.facts.map((f) => [f.field, f.value])).toEqual([['emergencySavings', 1_400_000]]);
   });
 });

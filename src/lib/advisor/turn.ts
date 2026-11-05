@@ -76,15 +76,24 @@ function withRequests(
   if (dropped.length)
     console.warn(`[advisor] requests dropped: ${[...new Set(dropped)].sort().join(',')}`);
   if (!intents.length) return turn;
+  // An amount read as a contribution (or an amount to try) is not also a new balance or
+  // planned-savings figure: "I invested $18,000" must not propose investments of $18,000
+  // beside the report card (Codex PR #45). A different amount stated in the same message stays.
+  const used = new Set(
+    intents.flatMap((i) =>
+      i.type === 'draft_report' ? [i.amountCents] : i.type === 'try_amount' ? [i.monthlyCents] : [],
+    ),
+  );
+  const facts = turn.facts.filter((f) => !(typeof f.value === 'number' && used.has(f.value)));
   const lines = intents.map(requestLine).filter((l): l is string => l !== null);
-  const nothingNoted = !turn.facts.length && !turn.goals.length;
+  const nothingNoted = !facts.length && !turn.goals.length;
   const reply =
     turn.mode === 'local'
       ? nothingNoted
         ? lines.join(' ')
         : [turn.reply, ...lines].join(' ')
       : turn.reply;
-  return advisorTurnSchema.parse({ ...turn, reply: reply.slice(0, 1800), intents });
+  return advisorTurnSchema.parse({ ...turn, facts, reply: reply.slice(0, 1800), intents });
 }
 
 /**
