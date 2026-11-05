@@ -260,20 +260,26 @@ export function statedChoice(message: string, c: AdvisorContext | null): string 
   );
   if (letters.size > 1) return undefined;
   if (o.kind === 'home') return [...letters][0];
-  if (/\b(?:recommend(?:ed|ation)?|planned|our plan(?:ned)? savings)\b/i.test(message))
-    return o.kind === 'emergency' ? (o.recommendedId ?? undefined) : 'invest-planned';
-  if (/\b(?:all|everything|the most)\b/i.test(message))
-    return o.kind === 'emergency' ? 'all' : 'invest-all';
+  const planned = /\b(?:recommend(?:ed|ation)?|planned|our plan(?:ned)? savings)\b/i.test(message);
+  const all = /\b(?:all|everything|the most)\b/i.test(message);
+  // Naming both ("all available instead of the planned amount") cannot be resolved safely:
+  // one of them may be named only to reject it, so nothing is chosen (Codex PR #45).
+  if (planned && all) return undefined;
+  if (planned) return o.kind === 'emergency' ? (o.recommendedId ?? undefined) : 'invest-planned';
+  if (all) return o.kind === 'emergency' ? 'all' : 'invest-all';
   return undefined;
 }
 
-/** A plain, settled choice: no question, condition, negation or "this or that". */
+/**
+ * A plain, settled choice: no question, condition, negation, "this or that", or contrast
+ * ("instead of", "rather than", "but", "over", "except"), which names an option to reject it.
+ */
 export function affirmativeChoice(message: string): boolean {
   return (
     !message.includes('?') &&
     !NEGATED.test(message) &&
     !HYPOTHETICAL.test(message) &&
-    !/\bor\b/i.test(message)
+    !/\b(?:or|instead|rather than|but|over|except|versus|vs)\b/i.test(message)
   );
 }
 

@@ -618,3 +618,28 @@ describe('Codex PR #45 review of 9712b22: the verb and every preposition name th
     ]);
   });
 });
+
+describe('Codex PR #45 (537d655): an option named only to reject it is never chosen', () => {
+  it.each([
+    "Let's choose all available instead of the planned amount",
+    "Let's go with all of it rather than the recommended one",
+    "Let's go with the recommended amount over all of it",
+    "Let's pick all of it, but keep the planned amount in mind",
+  ])('%s → nothing chosen', (message) => {
+    const emergency = ctx(play(EMERGENCY_SCRIPT, 2));
+    expect(localRequests(message, emergency)).toEqual([]);
+    for (const optionId of ['planned', 'all'])
+      expect(
+        validateRequests([{ type: 'choose_option', optionId }], emergency, message).intents,
+      ).toEqual([]);
+    const retirement = ctx(play(RETIREMENT_SCRIPT, 2));
+    expect(localRequests(message, retirement)).toEqual([]);
+  });
+
+  it('a single, plain choice still works', () => {
+    const emergency = ctx(play(EMERGENCY_SCRIPT, 2));
+    expect(localRequests("Let's go with all of it", emergency)).toEqual([
+      { type: 'choose_option', optionId: 'all' },
+    ]);
+  });
+});
