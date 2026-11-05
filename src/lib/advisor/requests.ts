@@ -231,8 +231,13 @@ const BUCKET_WORDS: [
   [/\b(?:home|house|down payment|deposit)\b/i, (b, kind) => kind(b) === 'home'],
 ];
 
-/** Where the money went ("to emergency savings", "into our investments"), after the amount. */
-const DESTINATION = /\b(?:into|to|towards?)\s+(?:my |our |the )?([a-z' ]{1,40})/i;
+/**
+ * Where the money went ("to emergency savings", "into our investments", "in my emergency fund",
+ * "for the house"), after the amount.
+ */
+const DESTINATION = /\b(?:into|in|to|towards?|for)\s+(?:my |our |the )?([a-z' ]{1,40})/i;
+/** A verb that itself names investments as the destination. */
+const INVESTED = /\binvest(?:ed)?\b/i;
 /** Where it came from ("from emergency savings"), after the amount. */
 const SOURCE =
   /\b(?:from|out of)\s+(?:my |our |the )?([a-z']+(?: [a-z']+){0,3}?)(?=\s+(?:into|to|towards?)\b|[.,;!?]|$)/i;
@@ -275,8 +280,15 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
     const source = SOURCE.exec(after)?.[1];
     if (source && BUCKET_WORDS.some(([w]) => w.test(source))) return out;
     const destination = DESTINATION.exec(after)?.[1];
-    const named = destination ? BUCKET_WORDS.find(([w]) => w.test(destination)) : undefined;
-    if (destination && !named) return out;
+    const byPhrase = destination ? BUCKET_WORDS.find(([w]) => w.test(destination)) : undefined;
+    if (destination && !byPhrase) return out;
+    // The verb can name the destination too: "invested" means investments (Codex PR #45).
+    const byVerb = INVESTED.test(report[0]) ? BUCKET_WORDS[1] : undefined;
+    if (byPhrase && byVerb && byPhrase !== byVerb) return out;
+    const named = byPhrase ?? byVerb;
+    // With no destination named, the only accepted step stands in only if nothing in the
+    // message points somewhere else; any other mention of a bucket makes it ambiguous.
+    if (!named && BUCKET_WORDS.some(([w]) => w.test(message))) return out;
     const accepted = steps.filter((s) => s.kind === 'contribution' && s.decision === 'accepted');
     const goalKind = (id: string) => c?.goals.find((g) => g.id === id)?.kind;
     // More than one matching step (say, the reserve and its top-up) is ambiguous: no card.

@@ -573,3 +573,29 @@ describe('Codex PR #45 review of 12be642: reports match the step’s actual buck
     ).toEqual([{ type: 'draft_report', stepId: 'C:goal:golden:jordan:home', evidence: '$2,000' }]);
   });
 });
+
+describe('Codex PR #45 review of 9712b22: the verb and every preposition name the destination', () => {
+  it('“invested” never lands in emergency savings', () => {
+    expect(localRequests('I invested $500', ctx(emergencyAccepted()))).toEqual([]);
+    expect(
+      localRequests('I invested $500 into emergency savings', ctx(emergencyAccepted())),
+    ).toEqual([]);
+    expect(localRequests('I invested $18,000', ctx(retirementAccepted()))).toEqual([
+      { type: 'draft_report', stepId: 'invest-planned:invest', evidence: '$18,000' },
+    ]);
+  });
+
+  it('“in” and “for” name destinations; another bucket mentioned without one is ambiguous', () => {
+    expect(localRequests('I put $500 in my emergency fund', ctx(emergencyAccepted()))).toEqual([
+      { type: 'draft_report', stepId: 'planned:reserve', evidence: '$500' },
+    ]);
+    expect(localRequests('I saved $500 for rent', ctx(emergencyAccepted()))).toEqual([]);
+    expect(
+      localRequests('I moved $500 today, our retirement can wait', ctx(emergencyAccepted())),
+    ).toEqual([]);
+    // Nothing named and nothing else mentioned: the only accepted step, as before.
+    expect(localRequests('I moved $500 today', ctx(emergencyAccepted()))).toEqual([
+      { type: 'draft_report', stepId: 'planned:reserve', evidence: '$500' },
+    ]);
+  });
+});
