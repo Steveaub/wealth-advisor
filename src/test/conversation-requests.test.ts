@@ -12,7 +12,7 @@ import { EMERGENCY_SCRIPT, RETIREMENT_SCRIPT, scriptedTurn } from '@/lib/advisor
 import { advisorRequestBody } from '@/lib/advisor/state-wire';
 import { advisorTurn } from '@/lib/advisor/turn';
 import { emptyState, requestSchema, type IntakeResponse } from '@/lib/intake/contracts';
-import { compareReserve, compareRetirement } from '@/lib/state/compare';
+import { compareHome, compareReserve, compareRetirement } from '@/lib/state/compare';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
 import { createAppReducer, type AppAction } from '@/lib/state/reducer';
@@ -536,5 +536,40 @@ describe('Codex PR #45 review of f28f823: only monthly amounts are tried', () =>
       expect(validateRequests(localRequests(message, ctx(app)), ctx(app), message).intents).toEqual(
         [{ type: 'try_amount', monthlyCents: 100_000 }],
       );
+  });
+});
+
+describe('Codex PR #45 review of 12be642: reports match the step’s actual bucket', () => {
+  /** Jordan's plan C with the given steps accepted. */
+  function planC(accept: string[]): AppState {
+    const demo = step(emptyAppState(), { type: 'loadDemo' });
+    const d = derive(demo);
+    const c = compareHome(d.inputs, d.engine, demo.goals)!;
+    const row = c.rows.find((r) => r.scenario.id === 'C')!;
+    if (row.outcome.status !== 'ready') throw new Error('C not ready');
+    return step(
+      demo,
+      { type: 'setScenarios', scenarios: c.rows.map((r) => r.scenario) },
+      { type: 'selectScenario', id: 'C' },
+      { type: 'proposePlan', actions: buildPlan(row.scenario, row.outcome.result, d.findings) },
+      ...accept.map((id): AppAction => ({ type: 'decide', id, decision: 'accepted' })),
+    );
+  }
+  const message = 'I moved $500 to emergency savings';
+
+  it('a post-purchase top-up into emergency savings is found by its bucket', () => {
+    expect(localRequests(message, ctx(planC(['C:topup'])))).toEqual([
+      { type: 'draft_report', stepId: 'C:topup', evidence: '$500' },
+    ]);
+  });
+
+  it('the reserve and its top-up both accepted is ambiguous: no card', () => {
+    expect(localRequests(message, ctx(planC(['C:reserve', 'C:topup'])))).toEqual([]);
+  });
+
+  it('a home fund step is found by its home goal', () => {
+    expect(
+      localRequests('I moved $2,000 to the house fund', ctx(planC(['C:goal:golden:jordan:home']))),
+    ).toEqual([{ type: 'draft_report', stepId: 'C:goal:golden:jordan:home', evidence: '$2,000' }]);
   });
 });

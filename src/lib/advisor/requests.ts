@@ -218,10 +218,17 @@ const ACCEPT =
   /\b(?:accept(?: it| that| the step)?|approve(?: it| that)?|add (?:it|that|the step) to (?:my|our) plan|yes,? (?:let'?s|please)? ?(?:do|add|accept) (?:it|that))\b/i;
 const CHOOSE = /\b(?:go with|choose|pick|let'?s do|we'?ll take|use)\b/i;
 
-const BUCKET_WORDS: [RegExp, (id: string) => boolean][] = [
-  [/\b(?:emergency|reserve|cushion|safety)\b/i, (b) => b.endsWith(':reserve')],
-  [/\b(?:invest|investments?|retirement|portfolio)\b/i, (b) => b.endsWith(':invest')],
-  [/\b(?:home|house|down payment|deposit)\b/i, (b) => b.includes(':goal:')],
+/**
+ * Words naming where a contribution goes, matched to a step by its actual target bucket (not its
+ * id), so a home plan's post-purchase top-up counts as emergency savings too (Codex PR #45).
+ */
+const BUCKET_WORDS: [
+  RegExp,
+  (bucket: string, goalKind: (id: string) => string | undefined) => boolean,
+][] = [
+  [/\b(?:emergency|reserve|cushion|safety)\b/i, (b) => b === 'reserve'],
+  [/\b(?:invest|investments?|retirement|portfolio)\b/i, (b) => b === 'investments'],
+  [/\b(?:home|house|down payment|deposit)\b/i, (b, kind) => kind(b) === 'home'],
 ];
 
 /** Where the money went ("to emergency savings", "into our investments"), after the amount. */
@@ -271,7 +278,11 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
     const named = destination ? BUCKET_WORDS.find(([w]) => w.test(destination)) : undefined;
     if (destination && !named) return out;
     const accepted = steps.filter((s) => s.kind === 'contribution' && s.decision === 'accepted');
-    const matching = named ? accepted.filter((s) => named[1](s.id)) : accepted;
+    const goalKind = (id: string) => c?.goals.find((g) => g.id === id)?.kind;
+    // More than one matching step (say, the reserve and its top-up) is ambiguous: no card.
+    const matching = named
+      ? accepted.filter((s) => s.targetBucket !== null && named[1](s.targetBucket, goalKind))
+      : accepted;
     if (matching.length === 1)
       out.push({ type: 'draft_report', stepId: matching[0].id, evidence: report[1] });
     return out;
