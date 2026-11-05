@@ -1,5 +1,5 @@
 /** Explicit opt-in connectivity check. Never prints headers, key values, prompts or provider bodies. */
-import { GEMINI_MODEL, converseIntake } from '../src/lib/intake/gemini';
+import { GEMINI_MODEL, converseIntake, providerErrorSummary } from '../src/lib/intake/gemini';
 import { emptyState } from '../src/lib/intake/contracts';
 if (
   !process.env.GEMINI_API_KEY ||
@@ -21,8 +21,9 @@ if (
       },
     );
     if (!response.ok) {
+      // Allowlisted status/reason tokens only; never the provider message or credentials.
       console.error(
-        `Model access check failed (HTTP ${response.status}); no generation attempted.`,
+        `Model access check failed (${await providerErrorSummary(response)}); no generation attempted.`,
       );
       process.exitCode = 1;
     } else {
@@ -50,7 +51,7 @@ if (
           !result.facts.some((f) => f.field === 'monthlyIncomeCents' && f.value === 850000)
         ) {
           console.error(
-            'Live intake contract not verified. Local fallback or incomplete extraction; no retry or paid model used.',
+            `Live intake contract not verified (${result.mode === 'local' ? `fallback: ${result.fallbackReason ?? 'unknown'}` : 'incomplete extraction'}); no retry or paid model used.`,
           );
           process.exitCode = 1;
         } else

@@ -34,13 +34,16 @@ if (
         await converseIntake({
           message,
           turnId: crypto.randomUUID(),
-          history: history.slice(-8),
+          history: history.slice(-12),
           state,
           consent: true,
           providerConsent: true,
         }),
       );
-      check(result.mode === 'gemini', 'Expected real Gemini, received fallback');
+      check(
+        result.mode === 'gemini',
+        `Expected real Gemini, received fallback (${result.fallbackReason ?? 'unknown'})`,
+      );
       history.push({ role: 'user', text: message }, { role: 'model', text: result.reply });
       return result;
     }

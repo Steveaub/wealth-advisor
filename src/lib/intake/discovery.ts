@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   confirmed,
+  matchEvidence,
   validValue,
+  type FallbackReason,
   type Field,
   type IntakeRequest,
   type IntakeResponse,
@@ -37,21 +39,17 @@ export const questions: Record<Field | 'goals', string> = {
   debtPaymentTreatment: 'Is that debt payment already included in your other bills?',
   monthlyRetirementSpendingCents:
     'What monthly lifestyle spending would you like retirement to cover, in today’s dollars?',
+  retirementAge: 'At what age would you like work to become optional?',
   emergencyTargetMonths: 'How many months of backup cash would feel right for your household?',
   goals: 'What would you like your money to help you do?',
 };
 export function nextField(input: IntakeRequest): Field | 'goals' {
   const c = confirmed(input.state);
-  const retirement = /retir|work optional/i.test(input.message);
+  // Retirement goes first only when THIS message is about retirement and it is still unanswered.
   if (
-    retirement &&
+    /retir|work optional/i.test(input.message) &&
     !currentFinancesRequested(input) &&
-    c.monthlyRetirementSpendingCents === undefined &&
-    !input.state.facts.some(
-      (f) =>
-        f.field === 'monthlyRetirementSpendingCents' &&
-        ['proposed', 'estimated'].includes(f.status),
-    )
+    !hasAnswer(input, 'monthlyRetirementSpendingCents')
   )
     return 'monthlyRetirementSpendingCents';
   const order: Field[] = [
@@ -91,7 +89,9 @@ export function proposedFact(
   evidence: string,
   estimated = false,
 ): Fact | null {
-  if (!input.message.includes(evidence) || !evidence.trim()) return null;
+  const quote = matchEvidence(input.message, evidence);
+  if (quote === null) return null;
+  evidence = quote;
   if (
     field.startsWith('monthly') &&
     /annual|yearly|per year|weekly|per week|fortnight|every two weeks/i.test(evidence)
@@ -134,7 +134,9 @@ export function proposedGoal(
   target: string | null = null,
   estimated = false,
 ): IntakeGoal | null {
-  if (!input.message.includes(evidence) || !evidence.trim()) return null;
+  const quote = matchEvidence(input.message, evidence);
+  if (quote === null) return null;
+  evidence = quote;
   if (
     input.state.goals.some(
       (g) =>
@@ -167,7 +169,9 @@ export function proposedGoal(
 export function localDiscovery(
   input: IntakeRequest,
   reason = 'Gemini is off or unavailable. No new message was sent to Google.',
+  fallbackReason?: FallbackReason,
 ): IntakeResponse {
+  const diagnostic = fallbackReason ? { fallbackReason } : {};
   const facts: Fact[] = [];
   const goals: IntakeGoal[] = [];
   const patterns: Partial<Record<Field, RegExp>> = {
@@ -190,8 +194,15 @@ export function localDiscovery(
     monthlyDebtPaymentCents:
       /(?:paying|payment(?: is| of)?)[^\d$]{0,15}(\$?\d[\d,]*(?:\.\d{1,2})?)\s*(?:a |per |each )month/i,
     monthlySavingsCents: /(?:set aside|save monthly)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
-    monthlyRetirementSpendingCents:
-      /(?:retirement spending|retire on|retirement lifestyle)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)\s*(?:a |per |each )?month/i,
+    monthlyRetirementSpendingCents: new RegExp(
+      [
+        String.raw`(?:retirement spending|retire on|retirement lifestyle)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)\s*(?:a |per |each )?month`,
+        String.raw`\bretire\b[^.!?]{0,40}?\b(?:spend|spending|live on)\b[^\d$.]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)\s*(?:a |per |each )?month`,
+        String.raw`\b(?:spend|spending|live on)\b[^\d$.]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)\s*(?:a |per |each )?month(?:ly)?\b[^.!?]{0,25}\bretire(?:ment|d)?\b`,
+      ].join('|'),
+      'i',
+    ),
+    retirementAge: /\bretire (?:at|by) (?:age )?(\d{2})\b/i,
   };
   for (const [field, pattern] of Object.entries(patterns)) {
     if (
@@ -202,7 +213,7 @@ export function localDiscovery(
       continue;
     const m = input.message.match(pattern);
     if (m) {
-      const fact = proposedFact(input, field as Field, m[1], m[0]);
+      const fact = proposedFact(input, field as Field, m.slice(1).find(Boolean)!, m[0]);
       if (fact) facts.push(fact);
     }
   }
@@ -235,6 +246,7 @@ export function localDiscovery(
   if (currentFinancesRequested(input))
     return {
       mode: 'local',
+      ...diagnostic,
       notice: reason,
       reply: currentFinancesReply(next),
       intent: 'current_finances',
@@ -249,6 +261,7 @@ export function localDiscovery(
   )
     return {
       mode: 'local',
+      ...diagnostic,
       intent: 'answer_question',
       notice: reason,
       reply:
@@ -266,6 +279,7 @@ export function localDiscovery(
   )
     return {
       mode: 'local',
+      ...diagnostic,
       notice: reason,
       reply:
         'We can focus on the home goal and come back to the other questions. What timing do you have in mind for the purchase?',
@@ -279,6 +293,7 @@ export function localDiscovery(
       : 'This local fallback has limited language understanding. You can rephrase or return to this topic when Gemini is available. ';
   return {
     mode: 'local',
+    ...diagnostic,
     notice: reason,
     reply: prefix + questions[nextField(next)],
     facts,

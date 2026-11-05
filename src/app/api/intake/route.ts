@@ -71,13 +71,19 @@ export async function POST(request: Request) {
     process.env.GEMINI_INTAKE_ENABLED === 'true' &&
     process.env.GEMINI_FREE_TIER_CONFIRMED === 'true' &&
     Boolean(process.env.GEMINI_API_KEY);
-  if (live && (active >= 1 || liveRequests >= 30))
+  if (live && (active >= 1 || liveRequests >= 30)) {
+    const reason = active >= 1 ? 'busy' : 'call_cap';
+    console.warn(`[intake] local fallback: ${reason}`);
     return reply(
       localDiscovery(
         input,
-        'Gemini demo call limit reached or another request is active. Local fallback; no paid model used.',
+        reason === 'busy'
+          ? 'Another Gemini request is still running. Local fallback; no paid model used.'
+          : 'This server process reached its 30-call Gemini demo limit; restart it to reset. Local fallback; no paid model used.',
+        reason,
       ),
     );
+  }
   try {
     if (live) {
       liveRequests++;

@@ -41,14 +41,19 @@ export function currentFinancesReply(input: IntakeRequest): string {
   parts.push(
     `Credit card debt may be costly; the balance alone does not tell us how urgent it is. Before suggesting changes, I need to clarify ${missing.join(', ')}.`,
   );
-  const question = !hasAnswer(input, 'debtRatePercent')
+  const question = reviewQuestion(input);
+  return [...parts, question].join(' ');
+}
+
+/** Review-relevant next question: debt cost, required payments, savings, upcoming cash. */
+export function reviewQuestion(input: IntakeRequest): string {
+  return !hasAnswer(input, 'debtRatePercent')
     ? 'What interest rates apply to your credit cards?'
     : !hasAnswer(input, 'monthlyCommittedCents')
       ? 'What minimum debt payments and other must-pay bills are not already counted?'
       : !hasAnswer(input, 'monthlySavingsCents')
         ? 'How much are you already committed to saving each month?'
         : 'What upcoming costs will you need cash for?';
-  return [...parts, question].join(' ');
 }
 
 // Conversation may acknowledge proposals. Calculators still receive confirmed() only.
@@ -67,4 +72,12 @@ export function pendingAcknowledgement(facts: Fact[]): string {
 }
 export function debtGoalTradeoff(): string {
   return 'If the reported card terms make this costly debt, reducing it is a strong priority to compare with saving for the house: it can reduce interest costs. Keep essential bills, required payments and emergency cash protected. Saving everything for the down payment could prolong expensive debt; paying debt faster could delay the purchase or mean a smaller down payment. This is a preliminary trade-off, not a payoff schedule or a final allocation. What down payment would you like to have by your house-purchase date?';
+}
+
+/** The one deterministic figure worth repeating in a current-finances answer. */
+export function runwayLine(input: IntakeRequest): string {
+  const { runway } = intakeSummary(input.state);
+  return runway === null
+    ? ''
+    : `From the notes you confirmed, emergency cash covers about ${runway.toFixed(1)} months of necessities, other must-pay bills and half of meals out and fun.`;
 }

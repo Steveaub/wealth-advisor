@@ -1,0 +1,384 @@
+/**
+ * Financial output validation for model prose.
+ *
+ * Every number in model text is read as a typed quantity (value + unit + period) and must
+ * match a typed source: what the person wrote, an active profile fact (typed by its field)
+ * or a deterministic engine result. A bare scalar match is never enough: age 60 cannot
+ * ground "60%", and an emergency balance cannot ground "$27,000 a month".
+ *
+ * Processing only keeps or drops whole sentences. It never edits a sentence, so it cannot
+ * change a figure; a final invariant check enforces that.
+ */
+import type { Fact, Field, IntakeRequest } from './contracts';
+import { intakeSummary } from './finance';
+
+export type Unit = 'usd' | 'percent' | 'months' | 'years' | 'age' | 'count' | 'none';
+export type Period = 'month' | 'year' | null;
+export interface Quantity {
+  value: number;
+  unit: Unit;
+  period: Period;
+  /** Exact source characters, used by the no-alteration invariant. */
+  text: string;
+  start: number;
+  end: number;
+}
+export type ProseAdjustment =
+  | 'ungrounded_number'
+  | 'embedded_question'
+  | 'guarantee_claim'
+  | 'repeated_question'
+  | 'question_replaced'
+  | 'invariant_failed';
+
+/** The illustrative withdrawal assumption the freedom engine applies (FINANCIAL_RULES). */
+export const WITHDRAWAL_ASSUMPTION_PERCENT = 4;
+
+// ---------------------------------------------------------------------------
+// Typed quantity reading
+// ---------------------------------------------------------------------------
+
+const DIGITS =
+  /(?<![\w.])(\$\s?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:(k|m)\b|\s?(thousand|million|billion)\b)?(\s?(?:%|percent\b|per cent\b))?/gi;
+const SMALL: Record<string, number> = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90,
+};
+const SCALE: Record<string, number> = { thousand: 1e3, million: 1e6, billion: 1e9 };
+const WORD = `(?:${[...Object.keys(SMALL), 'hundred', ...Object.keys(SCALE)].join('|')})`;
+const WORDS = new RegExp(`\\b${WORD}(?:(?:[\\s-]+(?:and[\\s-]+)?)${WORD})*\\b`, 'gi');
+
+function wordsValue(text: string): number {
+  let total = 0,
+    current = 0;
+  for (const w of text.toLowerCase().split(/[\s-]+/)) {
+    if (w in SMALL) current += SMALL[w];
+    else if (w === 'hundred') current = (current || 1) * 100;
+    else if (w in SCALE) {
+      total += (current || 1) * SCALE[w];
+      current = 0;
+    }
+  }
+  return total + current;
+}
+
+/** Unit and period from the words around a number, the same way for every source. */
+function classify(
+  text: string,
+  start: number,
+  end: number,
+  money: boolean,
+  percent: boolean,
+): { unit: Unit; period: Period } {
+  const after = text.slice(end, end + 40).toLowerCase();
+  const before = text.slice(Math.max(0, start - 40), start).toLowerCase();
+  const periodOf = (rest: string): Period => {
+    const m = rest.match(
+      /^\s*(?:(?:a|per|each|every|\/)\s*(month|mo|year|yr)\b|(monthly|annually|yearly|annual)\b)/,
+    );
+    if (!m) return null;
+    return /^(month|mo|monthly)$/.test(m[1] ?? m[2]) ? 'month' : 'year';
+  };
+  if (percent) return { unit: 'percent', period: periodOf(after) };
+  const dollars = after.match(/^\s*(?:dollars?|usd)\b/);
+  if (money || dollars)
+    return { unit: 'usd', period: periodOf(after.slice(dollars?.[0].length ?? 0)) };
+  if (/^\s*(?:-\s*)?(?:years?|yrs?)(?:\s+|-)old\b/.test(after) || /\b(?:age|aged)\s*$/.test(before))
+    return { unit: 'age', period: null };
+  if (/\b(?:at|by|until)\s*$/.test(before) && /retir/.test(before))
+    return { unit: 'age', period: null };
+  // One adjective may sit between a number and its noun: "2.8 lifestyle months".
+  const noun = after.match(
+    /^\s*(?:-\s*)?(?:(?!(?:a|an|the|per|each|every)\s)[a-z]+\s+)?(months?|years?|yrs?|kids?|children|child|dependents?|people)\b/,
+  );
+  if (noun) {
+    const unit: Unit = /^month/.test(noun[1])
+      ? 'months'
+      : /^(year|yr)/.test(noun[1])
+        ? 'years'
+        : 'count';
+    return { unit, period: periodOf(after.slice(noun[0].length)) };
+  }
+  // In this domain an amount "a month" or "per year" with no other unit is money.
+  const period = periodOf(after);
+  return { unit: period ? 'usd' : 'none', period };
+}
+
+interface Token {
+  value: number;
+  start: number;
+  end: number;
+  money: boolean;
+  percent: boolean;
+  /** Spelled-out number without a scale word; only a figure when it has a unit. */
+  bareWord: boolean;
+}
+
+/** Numeric spans, digits or spelled out. Plan labels such as 401(k) are names, not amounts. */
+function tokens(text: string): Token[] {
+  const found: Token[] = [];
+  for (const m of text.matchAll(DIGITS)) {
+    const start = m.index!,
+      end = start + m[0].length;
+    if (/^\([a-z]\)/i.test(text.slice(end))) continue;
+    const suffix = m[4]?.toLowerCase();
+    const scale =
+      suffix === 'k' ? 1e3 : suffix === 'm' ? 1e6 : m[5] ? SCALE[m[5].toLowerCase()] : 1;
+    found.push({
+      value: Number(`${m[2].replaceAll(',', '')}${m[3] ?? ''}`) * scale,
+      start,
+      end,
+      money: Boolean(m[1] || m[4] || m[5]),
+      percent: Boolean(m[6]),
+      bareWord: false,
+    });
+  }
+  for (const m of text.matchAll(WORDS)) {
+    const start = m.index!,
+      end = start + m[0].length;
+    if (found.some((q) => start < q.end && q.start < end)) continue;
+    const scaled = /hundred|thousand|million|billion/i.test(m[0]);
+    const percent = /^\s*(?:percent|per cent)\b/i.test(text.slice(end));
+    found.push({
+      value: wordsValue(m[0]),
+      start,
+      end,
+      money: scaled && !percent,
+      percent,
+      bareWord: !scaled,
+    });
+  }
+  return found.sort((a, b) => a.start - b.start);
+}
+
+const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
+
+/** Sentences, merged wherever a boundary would cut through a number. */
+export function sentences(text: string): { text: string; start: number }[] {
+  const spans = tokens(text);
+  const out: { text: string; start: number }[] = [];
+  for (const s of segmenter.segment(text)) {
+    const prev = out.at(-1);
+    if (prev && spans.some((q) => q.start < s.index && q.end > s.index)) prev.text += s.segment;
+    else out.push({ text: s.segment, start: s.index });
+  }
+  return out;
+}
+
+/**
+ * Reads every quantity in text. Unit and period come only from the number's own
+ * sentence, so dropping a neighbouring sentence can never change how a figure reads.
+ */
+export function quantities(text: string): Quantity[] {
+  return sentences(text).flatMap((s) =>
+    tokens(s.text).flatMap((t) => {
+      const { unit, period } = classify(s.text, t.start, t.end, t.money, t.percent);
+      if (t.bareWord && unit === 'none') return [];
+      return [
+        {
+          value: t.value,
+          unit,
+          period,
+          text: s.text.slice(t.start, t.end),
+          start: s.start + t.start,
+          end: s.start + t.end,
+        },
+      ];
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Typed sources
+// ---------------------------------------------------------------------------
+
+export type Source = Pick<Quantity, 'value' | 'unit' | 'period'> & {
+  origin: 'user_text' | 'profile' | 'engine';
+};
+
+function factQuantity(field: Field, value: number): Omit<Source, 'origin'> {
+  if (field.endsWith('Cents'))
+    return {
+      value: value / 100,
+      unit: 'usd',
+      period: field.startsWith('monthly') ? 'month' : null,
+    };
+  const unit: Record<string, Unit> = {
+    debtRatePercent: 'percent',
+    retirementAge: 'age',
+    dependents: 'count',
+    emergencyTargetMonths: 'months',
+  };
+  return { value, unit: unit[field] ?? 'none', period: null };
+}
+
+/**
+ * What model prose may restate: the person's own words, active (not discarded or
+ * superseded) profile facts typed by their field, and deterministic engine results,
+ * which use confirmed facts only.
+ */
+export function groundingSources(input: IntakeRequest): Source[] {
+  const sources: Source[] = [];
+  for (const text of [
+    input.message,
+    ...input.history.filter((h) => h.role === 'user').map((h) => h.text),
+  ])
+    for (const q of quantities(text))
+      sources.push({ value: q.value, unit: q.unit, period: q.period, origin: 'user_text' });
+  for (const f of input.state.facts as Fact[])
+    if (!['discarded', 'superseded'].includes(f.status) && typeof f.value === 'number')
+      sources.push({ ...factQuantity(f.field, f.value), origin: 'profile' });
+  for (const g of input.state.goals)
+    if (g.targetCents !== null && !['discarded', 'superseded'].includes(g.status))
+      sources.push({ value: g.targetCents / 100, unit: 'usd', period: null, origin: 'profile' });
+  const { runway, funded } = intakeSummary(input.state);
+  if (runway !== null)
+    sources.push({
+      value: Number(runway.toFixed(1)),
+      unit: 'months',
+      period: null,
+      origin: 'engine',
+    });
+  if (funded !== null)
+    for (const period of [null, 'year'] as const)
+      sources.push({ value: Number(funded.toFixed(1)), unit: 'months', period, origin: 'engine' });
+  sources.push({
+    value: WITHDRAWAL_ASSUMPTION_PERCENT,
+    unit: 'percent',
+    period: null,
+    origin: 'engine',
+  });
+  return sources;
+}
+
+/** Same value, same unit; a claimed period must match the source's period. */
+export function isGrounded(q: Quantity, sources: Source[]): boolean {
+  return sources.some(
+    (s) =>
+      s.unit === q.unit &&
+      Math.abs(s.value - q.value) < 0.005 &&
+      (q.period === null || q.period === s.period),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Guarantee claims: a negation counts only when it governs the guarantee word
+// ---------------------------------------------------------------------------
+
+const NEGATORS =
+  /^(?:not|no|never|cannot|can't|won't|isn't|aren't|wasn't|weren't|don't|doesn't|didn't|nothing|without|nor)$/;
+const CLAUSE = /[,;:()–—]|\s(?:but|and|so|yet|although|though|because|while)\s/i;
+
+/** True when the sentence asserts a guarantee: some "guarantee" is not directly negated. */
+export function assertsGuarantee(sentence: string): boolean {
+  for (const clause of sentence.replace(/’/g, "'").split(CLAUSE)) {
+    const words = clause.toLowerCase().match(/[a-z']+/g) ?? [];
+    const negations = words.filter((w) => NEGATORS.test(w)).length;
+    for (let i = 0; i < words.length; i++) {
+      if (!words[i].startsWith('guarant')) continue;
+      const governed = words.slice(Math.max(0, i - 3), i).some((w) => NEGATORS.test(w));
+      // Double negatives ("not true that nothing is guaranteed") are treated as claims.
+      if (!governed || negations !== 1) return true;
+    }
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Sentence-level bounding
+// ---------------------------------------------------------------------------
+
+function problem(sentence: string, sources: Source[]): ProseAdjustment | null {
+  if (sentence.includes('?')) return 'embedded_question';
+  if (assertsGuarantee(sentence)) return 'guarantee_claim';
+  if (quantities(sentence).some((q) => !isGrounded(q, sources))) return 'ungrounded_number';
+  return null;
+}
+
+const multiset = (qs: Quantity[]) => qs.map((q) => `${q.text.trim()}|${q.unit}|${q.period}`).sort();
+
+/**
+ * Keeps whole sentences free of ungrounded quantities, extra questions and guarantee
+ * claims. If the output's figures are ever not an exact subset of the input's, all model
+ * prose is withheld rather than risk an altered number.
+ */
+export function boundProse(
+  text: string,
+  sources: Source[],
+  adjustments: Set<ProseAdjustment>,
+): string {
+  const kept = sentences(text).filter((s) => {
+    const p = problem(s.text, sources);
+    if (p) adjustments.add(p);
+    return p === null;
+  });
+  const output = kept
+    .map((s) => s.text)
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Invariant: re-reading the final text yields only original, grounded figures.
+  const pool = multiset(quantities(text));
+  const subset = multiset(quantities(output)).every((k) => {
+    const i = pool.indexOf(k);
+    if (i >= 0) pool.splice(i, 1);
+    return i >= 0;
+  });
+  const verbatim = kept.every((s) => text.slice(s.start, s.start + s.text.length) === s.text);
+  if (!subset || !verbatim || sentences(output).some((s) => problem(s.text, sources))) {
+    adjustments.add('invariant_failed');
+    return '';
+  }
+  return output;
+}
+
+/**
+ * Joins reply parts within the length limit by dropping trailing model sentences.
+ * Deterministic parts and the question are never cut, so their figures stay exact.
+ */
+export function fitReply(
+  parts: { text: string; trimmable: boolean }[],
+  question: string,
+  max = 1800,
+): string {
+  const segments = parts.map((p) => ({
+    trimmable: p.trimmable,
+    items: p.text ? sentences(p.text).map((s) => s.text.trim()) : [],
+  }));
+  const render = () =>
+    [...segments.flatMap((s) => s.items), question]
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  for (let i = segments.length - 1; i >= 0 && render().length > max; i--)
+    while (segments[i].trimmable && segments[i].items.length && render().length > max)
+      segments[i].items.pop();
+  return render();
+}

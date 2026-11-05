@@ -16,6 +16,7 @@ export const fields = [
   'monthlyDebtPaymentCents',
   'debtPaymentTreatment',
   'monthlyRetirementSpendingCents',
+  'retirementAge',
   'emergencyTargetMonths',
 ] as const;
 export type Field = (typeof fields)[number];
@@ -36,6 +37,7 @@ export const labels: Record<Field, string> = {
   monthlyDebtPaymentCents: 'Monthly debt payment (detail only)',
   debtPaymentTreatment: 'Debt payment within other bills',
   monthlyRetirementSpendingCents: 'Retirement lifestyle per month',
+  retirementAge: 'Hoped-for retirement age (detail only)',
   emergencyTargetMonths: 'Chosen backup months',
 };
 export const fieldSchema = z.enum(fields);
@@ -52,6 +54,7 @@ export function validValue(field: Field, value: number | string) {
   if (typeof value !== 'number') return false;
   if (field === 'dependents') return Number.isInteger(value) && value <= 100;
   if (field === 'debtRatePercent') return value <= 100;
+  if (field === 'retirementAge') return Number.isInteger(value) && value >= 18 && value <= 100;
   if (field === 'emergencyTargetMonths') return value > 0 && value <= 120;
   return (
     Number.isSafeInteger(value) &&
@@ -112,10 +115,29 @@ export const intentSchema = z.enum([
   'resume_intake',
 ]);
 export type TurnIntent = z.infer<typeof intentSchema>;
+/** Safe, content-free reasons for a local fallback. Never carries provider bodies or user text. */
+export const fallbackReasonSchema = z.enum([
+  'no_provider_consent',
+  'not_configured',
+  'busy',
+  'call_cap',
+  'rate_limited',
+  'bad_request',
+  'auth_rejected',
+  'http_error',
+  'timeout',
+  'network',
+  'incomplete',
+  'invalid_json',
+  'schema_mismatch',
+  'unsafe_advice',
+]);
+export type FallbackReason = z.infer<typeof fallbackReasonSchema>;
 export const responseSchema = z
   .object({
     mode: z.enum(['gemini', 'local']),
     intent: intentSchema.optional(),
+    fallbackReason: fallbackReasonSchema.optional(),
     notice: z.string().max(500),
     reply: z.string().max(1800),
     facts: z.array(factSchema).max(15),
@@ -146,6 +168,17 @@ export function review(state: IntakeState, id: string, accept: boolean): IntakeS
           : g,
     ),
   };
+}
+/**
+ * Finds model-quoted evidence in the user's message, tolerating only curly/straight quote
+ * differences. Returns the user's ORIGINAL text so stored evidence stays an exact quote.
+ */
+export function matchEvidence(message: string, evidence: string): string | null {
+  const flat = (t: string) =>
+    t.replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u201c\u201d]/g, '"');
+  if (!evidence.trim()) return null;
+  const at = flat(message).indexOf(flat(evidence));
+  return at < 0 ? null : message.slice(at, at + evidence.length);
 }
 export function confirmed(state: IntakeState) {
   return Object.fromEntries(
