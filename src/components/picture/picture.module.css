@@ -1,0 +1,18 @@
+.flowDiagram {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  margin-top: 10px;
+}
+.flowLabels {
+  font-size: 19px;
+}
+.svgLayer {
+  cursor: pointer;
+  outline: none;
+}
+.svgLayer:focus-visible polygon {
+  stroke: #a33b25;
+  stroke-width: 5px;
+}

@@ -129,6 +129,11 @@ export const financialFactSchema = z
     confirmedAt: iso.optional(),
     confirmedBy: z.enum(['user', 'fixture']).optional(),
     supersededBy: z.string().min(1).max(120).optional(),
+    /**
+     * How the value is known. Absent means 'stated' (the person described their situation).
+     * 'user_reported_change' is a completed action the person reported; it is never verified.
+     */
+    provenance: z.enum(['stated', 'user_reported_change', 'provider_verified']).optional(),
   })
   .strict()
   .superRefine((f, ctx) => {
@@ -177,7 +182,18 @@ export const financialFactSchema = z
       issue('Fixture values must be fictional');
     if (f.proposedBy === 'provider' && f.source.kind !== 'provider_import')
       issue('Provider values must come from an import');
+    if (f.provenance === 'provider_verified' && f.source.kind !== 'provider_import')
+      issue('Only provider imports can be verified');
+    if (
+      f.provenance === 'user_reported_change' &&
+      (f.source.kind !== 'manual' || f.proposedBy !== 'user')
+    )
+      issue('Reported changes must be manual entries by the person');
   });
+/** Absent provenance means the person stated the value. */
+export function provenanceOf(f: Pick<FinancialFact, 'provenance'>) {
+  return f.provenance ?? 'stated';
+}
 export type FinancialFact = z.infer<typeof financialFactSchema>;
 
 const PER_YEAR: Record<Period, bigint> = {

@@ -15,51 +15,56 @@ export default function Privacy() {
         </p>
         <h2>What stays in your browser</h2>
         <p>
-          Hypothetical financial inputs and accepted conversation notes remain in page memory. In
-          the original demo, they are not sent with chat requests. The separate Gemini intake shares
-          active notes only with its additional consent, as described below. Changing pages or
-          refreshing can clear them. Only a selected action and your self-reported completion are
-          stored in browser session storage; Delete action or Reset demo removes that saved action.
-          A saved action does not execute anything.
+          The numbers, goals, compared scenarios, plan steps and progress reports you enter are kept
+          in this browser’s local storage, together with the last 12 conversation turns (with
+          anything that looks like an account number or credential redacted) and a log of event
+          types without message text. Every calculation runs in your browser. The saved session is
+          checked each time it loads; if it is damaged, from an older version or appears to contain
+          an identifier, it is discarded and you see a notice. If your browser blocks storage, the
+          session lives only in page memory and is lost on reload. “Clear everything” removes the
+          saved session from this browser.
         </p>
         <h2>What a conversation sends</h2>
         <p>
-          After your consent, the fictional message you type is sent to this application’s server to
-          identify narrow self-reported observations. The application does not persist messages or
-          notes in a database and does not log their contents. Clear conversation cancels its
-          pending display and removes its local notes.
+          After you agree to use fictional details, each message you send goes to this application’s
+          server with your recent conversation (up to 12 turns) and your active profile notes, so
+          the advisor can ask about what is still missing. The server does not store profiles or
+          messages in a database and does not log their contents; its logs hold only content-free
+          diagnostics, such as why it fell back from Gemini. Nothing the advisor proposes is used
+          until you confirm it.
         </p>
-        <h2>Optional AI in the original demo</h2>
+        <h2>Who answers: scripted, local or Gemini</h2>
         <p>
-          AI follow-ups require both operator enablement and your separate opt-in. Only topic labels
-          such as income, goal or spending are sent to OpenAI to select an approved question. Your
-          typed message, evidence quote, profile amounts and provider data are not sent to that
-          model. Without access, the interface explicitly labels its deterministic fallback.
-          Third-party processing remains subject to the provider’s terms.
+          Every advisor reply is labeled with what produced it. Without a Gemini opt-in, or when the
+          server has no Gemini key, replies come from the scripted demo advisor (pre-written replies
+          for this fictional walkthrough; no AI model is used) or from a local rule-based fallback.
+          Neither is presented as AI. If Gemini was requested but could not answer, the reply says
+          so and names the reason. The figures you see always come from the app’s own calculations,
+          never from model text.
         </p>
-        <h2>Gemini conversational intake</h2>
+        <h2>Optional Gemini opt-in</h2>
         <p>
-          The separate /intake experience sends your fictional message, recent conversation and
-          active structured profile to this application’s server. Only after your separate Google
-          opt-in, and operator enablement with free-tier verification, are those messages and notes
-          sent to Google’s Gemini API. Google’s unpaid-service terms may permit product improvement
-          and human review; do not send real financial or personal details. Provider processing and
-          retention follow Google’s terms. Clearing this page cancels pending display and clears
-          local notes, but cannot recall data already sent to Google. This intake has no server
-          profile database or request-body logging. Confirming a note accepts a self-report; it does
-          not verify it with an institution.
+          Only after your separate opt-in, and only when the operator has enabled Gemini and
+          verified its free tier, are your fictional message, recent conversation and active profile
+          notes sent on to Google’s Gemini API. Google’s unpaid-service terms may permit product
+          improvement and human review; do not send real financial or personal details. Provider
+          processing and retention follow Google’s terms. “Clear everything” cannot recall data
+          already sent to Google. The older, unlinked /intake page sends the same data under the
+          same consent.
         </p>
         <p>
           <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
             Read Google’s Gemini API terms
           </a>
-          . Local fallback is explicitly labeled and never uses a paid model as a substitute.
+          . The local fallback is explicitly labeled and never uses a paid model as a substitute.
         </p>
         <h2>No real accounts or monitoring</h2>
         <p>
-          The Connections screen shows fictional fixtures only. No bank or brokerage is connected.
-          No transfers, trades, live monitoring or notifications happen here. All withdrawal rates
-          and future spending scenarios are assumptions, not guarantees.
+          No bank or brokerage is connected. No transfers, trades, live monitoring or notifications
+          happen here. Progress you report on a plan step is your own statement, labeled “reported ·
+          not verified”; nothing checks a balance or moves money. Scenario timelines, withdrawal
+          rates and future spending are assumptions and simulations, not guarantees, and “home cash
+          ready” is not a mortgage approval or an affordability check.
         </p>
         <h2>Hosting and release review</h2>
         <p>

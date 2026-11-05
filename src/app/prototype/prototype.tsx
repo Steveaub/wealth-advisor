@@ -6,7 +6,7 @@ import { money, months } from '@/components/format';
 import { initialProfile, picture, propose, questions, type AnswerKey } from './model';
 import styles from './prototype.module.css';
 import { GoalDiscovery } from './goal-discovery';
-import { FlowPyramid } from './flow-pyramid';
+import { FlowPyramid } from '@/components/picture/flow-pyramid';
 import { AllocationEditor } from './allocation-editor';
 import { recommend, allocationTotal, type Goal, type Allocation } from './goals';
 import { capacity } from './model';
@@ -293,11 +293,29 @@ export function ConversationPrototype() {
             Current balances; proposed monthly flows. Example amounts until confirmed.
           </p>
           <FlowPyramid
-            income={profile.monthlyIncomeCents}
-            spending={profile.monthlyEssentialsCents + profile.monthlyDiningEntertainmentCents}
-            allocation={allocation}
-            runway={d.emergency.emergencyRunwayMonths}
-            funded={d.desired.fundedMonthsPerYear}
+            income={money(profile.monthlyIncomeCents)}
+            spending={money(
+              profile.monthlyEssentialsCents + profile.monthlyDiningEntertainmentCents,
+            )}
+            toSafety={allocation === null ? 'Not proposed' : `${money(allocation.reserve)}/mo`}
+            toLongTerm={
+              allocation === null ? 'Not proposed' : `${money(allocation.investments)}/mo`
+            }
+            layers={[
+              { id: 'today', title: 'Today', detail: 'Bills & lifestyle', ariaLabel: '01 Today' },
+              {
+                id: 'safety',
+                title: 'Safety',
+                ariaLabel: '02 Safety',
+                detail: `${d.emergency.emergencyRunwayMonths.toFixed(1)} months of backup`,
+              },
+              {
+                id: 'optional',
+                title: 'Work Optional',
+                ariaLabel: '03 Work Optional',
+                detail: `${d.desired.fundedMonthsPerYear.toFixed(1)} lifestyle months / year`,
+              },
+            ]}
             layer={layer}
             onLayer={setLayer}
           />
