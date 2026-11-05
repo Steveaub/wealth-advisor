@@ -169,8 +169,9 @@ export function validateRequests(
         const state = optionAvailable(context, r.optionId);
         if (state === 'unknown') return 'unknown_option';
         if (state === 'unavailable') return 'option_not_available';
-        // From the model too: a question or "if" about an option is exploring, not choosing.
-        if (!affirmativeChoice(message)) return 'not_a_choice';
+        // The person's own words must select this very option; a model's request alone never
+        // does ("show me the options" selects nothing).
+        if (statedChoice(message, context) !== r.optionId) return 'not_a_choice';
         return { type: 'propose_actions', scenarioId: r.optionId };
       }
       case 'draft_accept': {
@@ -242,6 +243,30 @@ const INVESTED = /\binvest(?:ed)?\b/i;
 const SOURCE =
   /\b(?:from|out of)\s+(?:my |our |the )?([a-z']+(?: [a-z']+){0,3}?)(?=\s+(?:into|to|towards?)\b|[.,;!?]|$)/i;
 
+/**
+ * The option the person's own words select, or undefined. Choosing proposes a new plan, so it
+ * takes a choice verb, a plain statement (never a question, an "if", a negation or "C or A")
+ * and words that name exactly one option: a letter for home options, "recommended" or
+ * "planned" for the planned amount, "all" for everything available. Both the local parser and
+ * the model's choose_option go through this, so the model alone can never select (Codex PR #45).
+ */
+export function statedChoice(message: string, c: AdvisorContext | null): string | undefined {
+  const o = c?.options;
+  if (!o || !CHOOSE.test(message) || !affirmativeChoice(message)) return undefined;
+  const letters = new Set(
+    [...message.matchAll(/\b(?:option|scenario|plan)\s+([A-D])\b/gi)].map((m) =>
+      m[1].toUpperCase(),
+    ),
+  );
+  if (letters.size > 1) return undefined;
+  if (o.kind === 'home') return [...letters][0];
+  if (/\b(?:recommend(?:ed|ation)?|planned|our plan(?:ned)? savings)\b/i.test(message))
+    return o.kind === 'emergency' ? (o.recommendedId ?? undefined) : 'invest-planned';
+  if (/\b(?:all|everything|the most)\b/i.test(message))
+    return o.kind === 'emergency' ? 'all' : 'invest-all';
+  return undefined;
+}
+
 /** A plain, settled choice: no question, condition, negation or "this or that". */
 export function affirmativeChoice(message: string): boolean {
   return (
@@ -307,29 +332,7 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
   }
 
   if (CHOOSE.test(message) && c?.options) {
-    // Choosing proposes a new plan, so only a plain statement counts: never a question, an
-    // "if", a negation or a choice between options (Codex PR #45).
-    if (!affirmativeChoice(message)) return out;
-    const o = c.options;
-    const letters = new Set(
-      [...message.matchAll(/\b(?:option|scenario|plan)\s+([A-D])\b/gi)].map((m) =>
-        m[1].toUpperCase(),
-      ),
-    );
-    if (letters.size > 1) return out;
-    const letter = [...letters][0];
-    const id =
-      o.kind === 'home'
-        ? letter
-        : /\b(?:recommend(?:ed|ation)?|planned|our plan(?:ned)? savings)\b/i.test(message)
-          ? o.kind === 'emergency'
-            ? (o.recommendedId ?? undefined)
-            : 'invest-planned'
-          : /\b(?:all|everything|the most)\b/i.test(message)
-            ? o.kind === 'emergency'
-              ? 'all'
-              : 'invest-all'
-            : undefined;
+    const id = statedChoice(message, c);
     if (id) out.push({ type: 'choose_option', optionId: id });
     return out;
   }

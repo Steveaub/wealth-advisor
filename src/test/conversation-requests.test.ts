@@ -103,20 +103,39 @@ describe('quoted amounts: the number must be in the person’s own words', () =>
 describe('the validator: only what the engine view supports stands', () => {
   it('compare and choose use real option ids; unknown or unavailable ones are dropped', () => {
     const app = play(EMERGENCY_SCRIPT, 2);
+    expect(valid([{ type: 'compare' }], app, 'Show me the options').intents).toEqual([
+      { type: 'compare', scenarioIds: ['planned', 'all'] },
+    ]);
     const r = valid(
       [
-        { type: 'compare' },
         { type: 'choose_option', optionId: 'planned' },
         { type: 'choose_option', optionId: 'forged-option' },
       ],
       app,
-      'Show me the options',
+      "Let's go with the recommended one",
     );
-    expect(r.intents).toEqual([
-      { type: 'compare', scenarioIds: ['planned', 'all'] },
-      { type: 'propose_actions', scenarioId: 'planned' },
-    ]);
+    expect(r.intents).toEqual([{ type: 'propose_actions', scenarioId: 'planned' }]);
     expect(r.dropped).toEqual(['unknown_option']);
+  });
+
+  it('Codex PR #45 (20a955d): a model choice stands only if the person’s words select it', () => {
+    const app = play(EMERGENCY_SCRIPT, 2);
+    // Nothing selected: showing options never chooses one.
+    expect(
+      valid([{ type: 'choose_option', optionId: 'planned' }], app, 'Show me the options').dropped,
+    ).toEqual(['not_a_choice']);
+    // The person named a different option than the model asked for.
+    expect(
+      valid([{ type: 'choose_option', optionId: 'all' }], app, "Let's go with the recommended one")
+        .dropped,
+    ).toEqual(['not_a_choice']);
+    const home = step(emptyAppState(), { type: 'loadDemo' });
+    expect(
+      valid([{ type: 'choose_option', optionId: 'A' }], home, "Let's go with option C").dropped,
+    ).toEqual(['not_a_choice']);
+    expect(
+      valid([{ type: 'choose_option', optionId: 'C' }], home, "Let's go with option C").intents,
+    ).toEqual([{ type: 'propose_actions', scenarioId: 'C' }]);
   });
 
   it('a typed amount must be quoted from this message', () => {
