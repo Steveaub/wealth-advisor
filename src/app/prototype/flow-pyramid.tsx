@@ -10,11 +10,11 @@ export function FlowPyramid({
   layer,
   onLayer,
 }: {
-  income: number;
-  spending: number;
-  allocation: Allocation;
-  runway: number;
-  funded: number;
+  income: number | null;
+  spending: number | null;
+  allocation: Allocation | null;
+  runway: number | null;
+  funded: number | null;
   layer: string;
   onLayer: (id: string) => void;
 }) {
@@ -32,7 +32,7 @@ export function FlowPyramid({
       name: '02 Safety',
       points: '257,163 197,300 443,300 383,163',
       y: 218,
-      detail: `${runway.toFixed(1)} months of backup`,
+      detail: runway === null ? 'Confirm cash and budget' : `${runway.toFixed(1)} months of backup`,
       fill: '#c7d2d9',
     },
     {
@@ -40,7 +40,10 @@ export function FlowPyramid({
       name: '03 Work Optional',
       points: '194,308 132,448 508,448 446,308',
       y: 362,
-      detail: `${funded.toFixed(1)} lifestyle months / year`,
+      detail:
+        funded === null
+          ? 'Confirm lifestyle and investments'
+          : `${funded.toFixed(1)} lifestyle months / year`,
       fill: '#343f52',
     },
   ];
@@ -74,28 +77,28 @@ export function FlowPyramid({
           Monthly income
         </text>
         <text x="8" y="66" data-testid="monthly-income">
-          {money(income)}
+          {income === null ? 'Not confirmed' : money(income)}
         </text>
         <text x="495" y="38">
           Spending out
         </text>
         <text x="495" y="66">
-          {money(spending)}
+          {spending === null ? 'Not confirmed' : money(spending)}
         </text>
         <text x="90" y="121">
-          Today {money(spending)}
+          Today {spending === null ? 'Not confirmed' : money(spending)}
         </text>
         <text x="20" y="202">
           To Safety
         </text>
         <text x="20" y="226" data-testid="reserve-flow">
-          {money(allocation.reserve)}/mo
+          {allocation === null ? 'Not proposed' : `${money(allocation.reserve)}/mo`}
         </text>
         <text x="20" y="350">
           To investments
         </text>
         <text x="20" y="374" data-testid="investment-flow">
-          {money(allocation.investments)}/mo
+          {allocation === null ? 'Not proposed' : `${money(allocation.investments)}/mo`}
         </text>
       </g>
       {layers.map((l) => (
