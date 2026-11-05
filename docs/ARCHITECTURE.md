@@ -61,3 +61,10 @@ Near-term `read-only-account-connectors` and `connection-consent` should be smal
 ## 6. Architecture decisions deferred intentionally
 
 Native mobile, paid subscriptions, final bank/broker aggregator choice and commercial terms, actual AI inference cost control, identity and risk checks, legal entity structure, regulatory partner or RIA model, bank/broker execution and human support workflows all need focused design and user evidence before commitment. Validate provider coverage, read-only capabilities and costs in parallel with core MVP development.
+
+## Security and code economy — cross-agent standards
+
+Refer to `docs/RELEASE_GATES.md` for launch stages and mandatory evidence. All engineering agents (Codex, Claude and Gemini reviewers included) are responsible for secret leakage checks, secure token lifecycle, tenancy isolation, permission scopes, consent and deletion, untrusted third-party inputs and minimal logging. Vendor SDKs remain server-side; financial customer data must not appear in AI prompts unless purpose-limited and affirmatively authorized.
+
+Prefer existing Next.js capabilities and small provider adapters over extra services and speculative architecture. New dependencies require a clear justification and maintenance/security review. An independent Gemini review should identify safe deletions, duplicated logic and unneeded complexity; it does not automatically rewrite files. No production bank linking, paid checkout or legal promises before their gates are satisfied.
+

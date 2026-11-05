@@ -117,3 +117,7 @@ These are targets, not promises of completed work. Use PRs for parallel tasks wi
 - Privacy/terms/disclosure requirements reviewed before soliciting real sensitive data.
 - Any account integration must show permission scopes, source/freshness, incomplete-data warnings, deduplication behavior and a working disconnection path.
 - Real user data requires authenticated user isolation, secure token handling, explicit revocable consent, legal/provider approval and negative-path tests before it is enabled.
+
+## 7. Security and consumer-trust release criteria
+
+`docs/RELEASE_GATES.md` defines hard gates for (A) fictional public demo, (B) real read-only bank/brokerage access, and (C) paid subscriptions. Every coding and review agent must evaluate security and unnecessary complexity. Financial keys/tokens/PII must never enter Git, browser builds, analytics, logs or model prompts. Build a real, tested cancellation mechanism **before** starting recurring charges; a demo need not contain a fake billing or cancellation button. Real accounts and regulated advice cannot be activated solely to meet the YC deadline.

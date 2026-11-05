@@ -32,3 +32,19 @@ Include: user-facing result, relevant issue, files changed, assumptions, test co
 ## Model-agnostic collaboration
 
 Share context by code, tests, docs, Issues and PRs. Do not assume access to private ChatGPT or Claude chat history. Agent output is a proposal until tests and founder review confirm it. Avoid editing overlapping files simultaneously across agents without separate branches and integration owner.
+
+## Security: required of every agent
+
+- Assume the private repository, PRs and CI logs can be exposed. Never commit API keys, bank/broker/OAuth tokens, passwords, private keys, real customer financial data, or real .env files. Check .gitignore; commit only placeholder .env.example. Store live keys in backend secrets management.
+- Review diffs, build output, logs, screenshots and test fixtures for secrets/PII before every PR. Use secret scanning and GitHub push protection where available and enabled. Do not claim scans ran without evidence.
+- If a secret leaks, stop using it; revoke/rotate at the provider, assess history/CI/artifact exposure and escalate securely. Removing it from the current file is not remediation.
+- Use least-privilege, read-only API scopes initially. Require backend-only financial integrations, robust auth and per-user authorization, explicit revocable consent, input validation, rate limits and negative-path tests. External transaction text and LLM output are untrusted.
+- No live financial data, real-money movement, AI ingestion of sensitive data or subscriptions without the relevant review and sign-off in `docs/RELEASE_GATES.md`. Never pretend legal counsel or regulatory approval was obtained.
+
+## Code simplicity: required of every agent
+
+- Make the smallest clear, testable change. Prefer standard framework facilities and existing modules before new packages, architecture layers or services.
+- Avoid duplicate utilities, speculative abstractions, unnecessary wrapper files, unneeded dependencies, microservices and ornamental agent orchestration.
+- Delete obsolete code safely. Keep necessary security controls, financial validation, error handling and tests: these are not code bloat.
+- Each PR should explain new dependencies and note what could be removed or simplified. Every reviewer must independently check security and needless complexity.
+

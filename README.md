@@ -1,34 +1,59 @@
-# Wealth Advisor (working title)
+# Wealth Advisor
 
-An AI-assisted personal-finance product that translates financial information into time, freedom, practical decisions, and lasting follow-through.
+A responsive financial-planning MVP that translates hypothetical finances into lifestyle time, emergency resilience and a reviewable next action.
 
-**Status:** Pre-MVP planning. No deployed application, account connectivity, regulated advice capability, or money movement is implied by this repository.
-**Immediate milestone:** YC application due November 2, 2026. **Long-term goal:** Build a sustainable, independent company.
+**Current implementation:** Next.js/React/TypeScript demo with three fictional personas, editable hypothetical profiles, deterministic calculators, freedom dashboard, financial pyramid, contribution comparisons, session action tracking, bounded conversational discovery, and reviewable fictional provider imports. No real bank/brokerage connection, trade, transfer, production deployment or regulated advice capability is implied.
 
-## Product thesis
+Current review target: **`release/fictional-demo-rc`**. See the [release-candidate report](docs/RELEASE_CANDIDATE.md) for integrated validation (91 unit/API and 24 browser checks), preserved PR order, known risks and preview prerequisites. No public deployment or main merge is implied.
 
-The math and many standard recommendations of financial planning are familiar. Translating those recommendations into personally meaningful decisions and sustained behavior is harder. Our working hypothesis: a context-aware financial advisor that measures freedom in **months of annual lifestyle funded by an investment portfolio**, learns carefully from conversation and observed financial behavior, and helps users act will create greater value than a conventional financial dashboard.
+## Develop
 
-## Start here
+Use Node.js 24 (CI uses 24; package minimum 22).
 
-1. [Master product requirements](docs/MASTER_PRD.md) — founder vision, users, feature catalog, open questions.
-2. [November MVP specification](docs/MVP_SPEC.md) — proposed build scope and acceptance criteria.
-3. [Financial calculation rules](docs/FINANCIAL_RULES.md) — definitions, assumptions, test cases, warnings.
-4. [Architecture](docs/ARCHITECTURE.md) — proposed stack, data flow, trust boundaries.
-5. [Decision log](docs/DECISIONS.md) — founder-confirmed preferences vs proposals.
-6. [Sprint backlog](docs/SPRINT_BACKLOG.md) — issues to create and order of work.
-7. [Agent instructions](AGENTS.md) and [Claude instructions](CLAUDE.md).
+```sh
+npm ci
+npm run dev
+```
 
-## Working agreement
+In the Codex cloud machine, use `npm ci --cache /workspace/.npm-cache` if the default npm home is unwritable. No environment variables are needed for the fictional demo. Work in the existing checkout on a development branch; each cloud task is isolated already, so do not create a Git worktree unless explicitly requested.
 
-- Do not confuse an idea, specification, implemented feature, test result, and production capability.
-- Plan quickly; ship working vertical slices; test math deterministically; collect evidence from real users.
-- Use branches and pull requests; tests and founder acceptance before merging.
-- Never commit credentials, bank data, unredacted conversations, or personal financial records.
-- Treat legal/compliance review as a launch prerequisite for individualized investment recommendations and money movement.
+```sh
+npm run check       # lint, TypeScript, unit/API tests, production build
+npx playwright install --with-deps chromium
+npm run test:e2e    # desktop and mobile against its own production server
+npm run format:check
+```
 
-## Proposed next steps
+If Chromium is preinstalled in the cloud image, run `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm run test:e2e`. Keep port 3000 free; browser tests intentionally refuse to reuse an existing server because its assets may belong to a previous build. For a production process, build first, then run `npm run start`. Stop that process before rebuilding.
 
-Initialize a Next.js/TypeScript app; first implement the **Freedom Metric** with seeded fictional data, then emergency-fund and pyramid calculators, conversational onboarding and action-plan workflow. See `docs/MVP_SPEC.md`.
+Profiles, draft messages and reviewed notes stay in page memory. Only the selected action and its completion state are stored in browser session storage; reset/delete removes that action. Refresh resets hypothetical numeric inputs, so an action from custom inputs must be reviewed again. Nothing is persisted server-side. Do not enter real financial details or credentials in the public demo.
+
+## Acceptance journey
+
+1. Select Alex: $100,000 desired annual lifestyle, approximately $416,667 eligible portfolio, illustrative 4% rate → **2.0 funded months each year**.
+2. Verify **6.0 months emergency cash runway** separately, using $30,000 cash and $5,000 monthly emergency budget.
+3. In Discover, change desired annual spending to $50,000 and save. Freedom becomes **4.0**; cash runway remains **6.0**.
+4. Review Your Pyramid; compare reserve-first, split and investment-first choices in Your Plan. Select an action, mark it complete, refresh, and verify the action is retained for the browser session.
+5. In Discover, consent to a fictional conversation and enter “I dined out more after a promotion.” Review its unverified self-report evidence, accept/correct/delete it. It never changes numeric inputs.
+6. In Connections, consent to load fictional fixtures, review classifications, apply balances or disconnect. No actual institution is connected.
+
+## AI and providers
+
+Default discovery is an explicitly labeled deterministic fallback. Optional AI selects follow-up questions from approved templates, with operator enablement and user opt-in; only topic categories leave the server. It cannot author financial calculations. See [conversation behavior](docs/CONVERSATION.md).
+
+Plaid sandbox lifecycle/transaction readers and SnapTrade signed read-only test transport are implemented and tested with mocked responses. Actual authenticated provider verification remains blocked on credentials and approved test entitlement. The public app exposes **no credential-bearing provider route**. See [integrations and acceptance commands](docs/INTEGRATIONS.md) and [.env.example](.env.example). Never put secrets in `NEXT_PUBLIC_*` variables.
+
+## Delivery and source of truth
+
+- [Implementation progress and remaining blockers](docs/IMPLEMENTATION_STATUS.md)
+- [Deployment and production gates](docs/DEPLOYMENT.md)
+- [Research guide and evidence sheet](docs/USER_RESEARCH.md)
+- [Master product requirements](docs/MASTER_PRD.md)
+- [MVP specification](docs/MVP_SPEC.md)
+- [Financial rules](docs/FINANCIAL_RULES.md) and [implementation details](docs/FINANCE_IMPLEMENTATION.md)
+- [Architecture proposal](docs/ARCHITECTURE.md), [decisions](docs/DECISIONS.md), [backlog](docs/SPRINT_BACKLOG.md)
+- [Agent instructions](AGENTS.md)
+
+The November 2, 2026 YC deadline is a milestone toward a sustainable company. Use branches and reviewed pull requests; do not merge or deploy production without required approvals. Keep founder decisions distinct from implementation proposals. Do not invent customer feedback, provider connectivity or product capability.
 
 **License:** Undecided. Do not add an open-source license without founder approval.

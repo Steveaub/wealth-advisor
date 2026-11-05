@@ -1,0 +1,38 @@
+name: Quality gates
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install checksum-verified Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/wealth-gitleaks"
+          curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$RUNNER_TEMP/wealth-gitleaks/archive.tar.gz"
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$RUNNER_TEMP/wealth-gitleaks/archive.tar.gz" | sha256sum --check -
+          tar -xzf "$RUNNER_TEMP/wealth-gitleaks/archive.tar.gz" -C "$RUNNER_TEMP/wealth-gitleaks" gitleaks
+      - run: npm ci
+      - name: Scan history and source for credential patterns
+        run: WEALTH_GITLEAKS_BIN="$RUNNER_TEMP/wealth-gitleaks/gitleaks" npm run check:secrets
+      - run: npm run format:check
+      - run: npm run check
+      - run: npm audit --omit=dev
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-results
+          path: test-results/
