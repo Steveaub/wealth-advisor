@@ -22,12 +22,15 @@ export const ADVISOR_ENDPOINT = '/api/advisor';
 export function ChatPane({
   app,
   opener,
+  firstMessage,
   dispatch,
   onIntents,
 }: {
   app: AppState;
   /** First advisor line, written from engine figures (scripted, so labeled scripted). */
   opener: string;
+  /** The person's message from the landing box, sent once when the chat opens. */
+  firstMessage?: string;
   dispatch: (a: AppAction) => void;
   onIntents: (intents: AdvisorTurn['intents']) => void;
 }) {
@@ -37,6 +40,18 @@ export function ChatPane({
   const [modeNotice, setModeNotice] = useState('');
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
+  const firstSent = useRef(false);
+  useEffect(() => {
+    if (!firstMessage || firstSent.current) return;
+    // Deferred so a development double-mount cancels the first timer instead of the request.
+    const timer = setTimeout(() => {
+      firstSent.current = true;
+      void send(firstMessage);
+    }, 0);
+    return () => clearTimeout(timer);
+    // Runs once per first message; `send` reads the latest state when it fires.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstMessage]);
   const consent = app.consent.fictionalOnly;
   const lastMode = [...app.turns].reverse().find((t) => t.mode)?.mode;
   // In scripted mode (or before any reply), offer the next walkthrough message as a suggestion.
@@ -46,8 +61,8 @@ export function ChatPane({
       ? GOLDEN_SCRIPT.find((s) => !said.has(s.message))?.message
       : undefined;
 
-  async function send() {
-    const text = message.trim();
+  async function send(typed = message) {
+    const text = typed.trim();
     if (!consent || busy || !text) return;
     const abort = new AbortController();
     controller.current = abort;

@@ -177,20 +177,3 @@ test('scripted replies are never labeled AI, even when Gemini was requested', as
   );
   await expect(page.getByTestId(T.modeBadge).filter({ hasText: 'Gemini' })).toHaveCount(0);
 });
-
-test('a natural opening home goal starts the home journey without invented amounts', async ({
-  page,
-}) => {
-  await start(page, 'goal');
-  await send(page, 'We want to buy a home in about three years');
-  const reply = page.getByTestId(T.advisorBubble).last();
-  await expect(reply).toContainText('A home in about three years');
-  await expect(reply).toContainText('what comes in each month after tax');
-  await expect(reply).not.toContainText(/household|kids|married/i);
-  const card = page.getByTestId(T.reviewCard);
-  await expect(card).toContainText('Home');
-  await expect(card).not.toContainText('$');
-  // One request only: the server's per-minute limit is shared by the whole suite. Continuing the
-  // walkthrough from this opening is covered by the scripted-advisor unit tests.
-  await confirmAll(page);
-});

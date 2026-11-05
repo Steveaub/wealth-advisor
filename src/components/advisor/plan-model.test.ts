@@ -6,7 +6,8 @@ import { derive } from '@/lib/state/derive';
 import { createAppReducer, letterId, type AppAction } from '@/lib/state/reducer';
 import { testDeps } from '@/lib/state/test-helpers';
 import { pictureModel } from './picture-model';
-import { findingText, planModel, tradeoffLines, whatChanged } from './plan-model';
+import { findingText, findingsNeedPlan, planModel, tradeoffLines, whatChanged } from './plan-model';
+import { quickEntries } from './quick-numbers';
 
 /** Spec §8 step 8 acceptance on the real engine, rules and plan builder (no DOM). */
 
@@ -201,5 +202,38 @@ describe('scenario tradeoffs and findings wording', () => {
     expect(text[2]).toContain('$18,000 short of the $30,000 target (2.4 months today)');
     expect(text[3]).toContain('$800 of monthly room');
     expect(text.join(' ')).not.toMatch(/should/i);
+  });
+});
+
+describe('when the Plan view must stay reachable (Codex PR #40 P1)', () => {
+  const quick = (values: Record<string, string>) => {
+    const r = quickEntries(values);
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    return step(emptyAppState(), { type: 'recordManual', entries: r.entries });
+  };
+
+  it('a spending deficit from quick numbers alone, with no goal or comparison, needs Plan', () => {
+    const app = quick({
+      takeHomeIncome: '3000',
+      essentialSpending: '4000',
+      committedSpending: '0',
+      diningEntertainmentSpending: '0',
+      discretionaryTravelSpending: '0',
+    });
+    const d = derive(app);
+    expect(d.findings.map((f) => f.rule)).toContain('deficit');
+    expect(compareHome(d.inputs, d.engine, app.goals)).toBeNull();
+    expect(findingsNeedPlan(d.findings)).toBe(true);
+  });
+
+  it('only missing inputs, which the Picture already names, do not', () => {
+    expect(findingsNeedPlan(derive(emptyAppState()).findings)).toBe(false);
+    const d = derive(quick({ takeHomeIncome: '8500' }));
+    expect(d.findings.map((f) => f.id)).toEqual(['info_gap:results']);
+    expect(findingsNeedPlan(d.findings)).toBe(false);
+  });
+
+  it('the demo household, with a reserve shortfall and an unknown debt rate, does', () => {
+    expect(findingsNeedPlan(derive(demo).findings)).toBe(true);
   });
 });

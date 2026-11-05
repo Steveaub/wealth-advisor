@@ -5,6 +5,7 @@
 export const TEST_IDS = {
   // Step 1 · landing and consent
   startWithGoal: 'start-with-goal',
+  landingInput: 'landing-input',
   startWithNumbers: 'start-with-numbers',
   loadDemoHousehold: 'load-demo-household',
   fictionalConsent: 'fictional-consent',
@@ -27,6 +28,7 @@ export const TEST_IDS = {
   safetyGap: 'safety-gap',
   freedomFunded: 'freedom-funded',
   freedomBlocked: 'freedom-blocked',
+  pictureWaiting: 'picture-waiting',
   howCalculated: 'how-calculated',
   howCalculatedPanel: 'how-calculated-panel',
   // Step 5 · goal verdict

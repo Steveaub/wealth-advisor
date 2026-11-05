@@ -35,148 +35,182 @@ export function PicturePane({
 }) {
   const [layer, setLayer] = useState('today');
   const { today, safety, freedom } = model;
+  // Inside the triangle only short labels fit; the full "Needs: …" list stays in each card
+  // below and in the layer's accessible name, so nothing is hidden.
   const todayDetail =
     today.status === 'complete'
       ? `${today.room} of room`
       : today.status === 'preliminary'
         ? 'Preliminary'
-        : today.needs;
+        : 'Needs numbers';
+  const todayNeeds = today.status === 'blocked' ? today.needs : todayDetail;
+  const safetyDetail = safety.status === 'ready' ? `${safety.runway} months of backup` : null;
+  const freedomDetail = freedom.status === 'ready' ? `${freedom.funded} of 12 months funded` : null;
+  // The triangle appears once there is a number to place in it; before that, goals lead.
+  const numbers = ledger.some((f) => f.status !== 'discarded');
   return (
     <>
-      <FlowPyramid
-        income={today.status === 'blocked' ? 'Not confirmed' : today.income}
-        spending={
-          today.status === 'complete'
-            ? today.spending
-            : today.status === 'preliminary'
-              ? `${today.knownSpending}+`
-              : 'Not confirmed'
-        }
-        toSafety={today.status === 'complete' && today.setAside ? `${today.setAside}/mo` : '—'}
-        toLongTerm="—"
-        longTermFlowLabel="Set aside"
-        layers={[
-          { id: 'today', title: 'Today', detail: todayDetail },
-          {
-            id: 'safety',
-            title: 'Safety',
-            detail: safety.status === 'ready' ? `${safety.runway} months of backup` : safety.needs,
-          },
-          {
-            id: 'freedom',
-            title: 'Freedom',
-            detail:
-              freedom.status === 'ready' ? `${freedom.funded} of 12 months funded` : freedom.needs,
-          },
-        ]}
-        layer={layer}
-        onLayer={setLayer}
-      />
+      {!numbers && (
+        <p className={styles.muted} data-testid={TEST_IDS.pictureWaiting}>
+          Your picture of Today, Safety and Freedom fills in as you share numbers.
+        </p>
+      )}
+      {numbers && (
+        <FlowPyramid
+          income={today.status === 'blocked' ? 'Not confirmed' : today.income}
+          spending={
+            today.status === 'complete'
+              ? today.spending
+              : today.status === 'preliminary'
+                ? `${today.knownSpending}+`
+                : 'Not confirmed'
+          }
+          toSafety={today.status === 'complete' && today.setAside ? `${today.setAside}/mo` : '—'}
+          toLongTerm="—"
+          longTermFlowLabel="Set aside"
+          layers={[
+            {
+              id: 'today',
+              title: 'Today',
+              detail: todayDetail,
+              ariaLabel: `Today: ${todayNeeds}`,
+            },
+            {
+              id: 'safety',
+              title: 'Safety',
+              detail: safetyDetail ?? 'Needs numbers',
+              ariaLabel: `Safety: ${safetyDetail ?? (safety.status === 'ready' ? '' : safety.needs)}`,
+            },
+            {
+              id: 'freedom',
+              title: 'Freedom',
+              detail: freedomDetail ?? 'Needs numbers',
+              ariaLabel: `Freedom: ${freedomDetail ?? (freedom.status === 'ready' ? '' : freedom.needs)}`,
+            },
+          ]}
+          layer={layer}
+          onLayer={setLayer}
+        />
+      )}
       <div className={styles.layers} id="layer-detail">
-        <section className={styles.layer} aria-labelledby="today-title">
-          <h3 id="today-title">
-            Today
-            {today.status === 'preliminary' && (
-              <span className={styles.tag} data-testid={TEST_IDS.todayPreliminary}>
-                {today.label}
-              </span>
-            )}
-            {today.status === 'complete' && today.preliminary && (
-              <span className={styles.tag} data-testid={TEST_IDS.todayPreliminary}>
-                Preliminary — includes unconfirmed or estimated numbers
-              </span>
-            )}
-          </h3>
-          {today.status === 'complete' && (
-            <>
-              <div className={styles.figures}>
-                <Figure label="Money in" value={today.income} />
-                <Figure label="Spending" value={today.spending} testId={TEST_IDS.todaySpending} />
-                <Figure label="Room" value={today.room} testId={TEST_IDS.todayRoom} />
-                {today.setAside && <Figure label="Set aside" value={today.setAside} />}
-                {today.unassigned && (
-                  <Figure
-                    label="Room not assigned"
-                    value={today.unassigned}
-                    testId={TEST_IDS.todayUnassigned}
-                  />
+        {numbers && (
+          <>
+            <section className={styles.layer} aria-labelledby="today-title">
+              <h3 id="today-title">
+                Today
+                {today.status === 'preliminary' && (
+                  <span className={styles.tag} data-testid={TEST_IDS.todayPreliminary}>
+                    {today.label}
+                  </span>
                 )}
-              </div>
-              {!today.setAside && <p className={styles.needs}>Needs: monthly set-aside</p>}
-              {today.setAsideExceedsRoom && (
-                <p className={styles.reason}>Your set-aside is more than this month’s room.</p>
+                {today.status === 'complete' && today.preliminary && (
+                  <span className={styles.tag} data-testid={TEST_IDS.todayPreliminary}>
+                    Preliminary — includes unconfirmed or estimated numbers
+                  </span>
+                )}
+              </h3>
+              {today.status === 'complete' && (
+                <>
+                  <div className={styles.figures}>
+                    <Figure label="Money in" value={today.income} />
+                    <Figure
+                      label="Spending"
+                      value={today.spending}
+                      testId={TEST_IDS.todaySpending}
+                    />
+                    <Figure label="Room" value={today.room} testId={TEST_IDS.todayRoom} />
+                    {today.setAside && <Figure label="Set aside" value={today.setAside} />}
+                    {today.unassigned && (
+                      <Figure
+                        label="Room not assigned"
+                        value={today.unassigned}
+                        testId={TEST_IDS.todayUnassigned}
+                      />
+                    )}
+                  </div>
+                  {!today.setAside && <p className={styles.needs}>Needs: monthly set-aside</p>}
+                  {today.setAsideExceedsRoom && (
+                    <p className={styles.reason}>Your set-aside is more than this month’s room.</p>
+                  )}
+                </>
               )}
-            </>
-          )}
-          {today.status === 'preliminary' && (
-            <div className={styles.figures}>
-              <Figure label="Money in" value={today.income} />
-              <Figure label={`Room before ${today.missing}`} value={today.roomBeforeMissing} />
-              <Figure label={today.missing} value="not given" />
-            </div>
-          )}
-          {today.status === 'blocked' && <p className={styles.needs}>{today.needs}</p>}
-          <HowCalculated trace={model.traces['today.room']} ledger={ledger} />
-        </section>
+              {today.status === 'preliminary' && (
+                <div className={styles.figures}>
+                  <Figure label="Money in" value={today.income} />
+                  <Figure label={`Room before ${today.missing}`} value={today.roomBeforeMissing} />
+                  <Figure label={today.missing} value="not given" />
+                </div>
+              )}
+              {today.status === 'blocked' && <p className={styles.needs}>{today.needs}</p>}
+              <HowCalculated trace={model.traces['today.room']} ledger={ledger} />
+            </section>
 
-        <section className={styles.layer} aria-labelledby="safety-title">
-          <h3 id="safety-title">
-            Safety
-            {safety.status === 'ready' && safety.reported && (
-              <span className={styles.reported} data-testid={TEST_IDS.provenanceBadge}>
-                {REPORTED}
-              </span>
-            )}
-            {safety.status === 'ready' && safety.preliminary && (
-              <span className={styles.tag}>
-                Preliminary — includes unconfirmed or estimated numbers
-              </span>
-            )}
-          </h3>
-          {safety.status === 'ready' ? (
-            <div className={styles.figures}>
-              <Figure label="Emergency cash" value={safety.cash} />
-              <Figure
-                label="Runway (months)"
-                value={safety.runway}
-                testId={TEST_IDS.safetyRunway}
-              />
-              <Figure label="Hard-month budget" value={safety.budget} />
-              <Figure label="Reserve target" value={safety.target} testId={TEST_IDS.safetyTarget} />
-              <Figure label="Gap" value={safety.gap} testId={TEST_IDS.safetyGap} />
-            </div>
-          ) : (
-            <p className={styles.needs}>{safety.needs}</p>
-          )}
-          <HowCalculated trace={model.traces['safety.runway']} ledger={ledger} />
-        </section>
+            <section className={styles.layer} aria-labelledby="safety-title">
+              <h3 id="safety-title">
+                Safety
+                {safety.status === 'ready' && safety.reported && (
+                  <span className={styles.reported} data-testid={TEST_IDS.provenanceBadge}>
+                    {REPORTED}
+                  </span>
+                )}
+                {safety.status === 'ready' && safety.preliminary && (
+                  <span className={styles.tag}>
+                    Preliminary — includes unconfirmed or estimated numbers
+                  </span>
+                )}
+              </h3>
+              {safety.status === 'ready' ? (
+                <div className={styles.figures}>
+                  <Figure label="Emergency cash" value={safety.cash} />
+                  <Figure
+                    label="Runway (months)"
+                    value={safety.runway}
+                    testId={TEST_IDS.safetyRunway}
+                  />
+                  <Figure label="Hard-month budget" value={safety.budget} />
+                  <Figure
+                    label="Reserve target"
+                    value={safety.target}
+                    testId={TEST_IDS.safetyTarget}
+                  />
+                  <Figure label="Gap" value={safety.gap} testId={TEST_IDS.safetyGap} />
+                </div>
+              ) : (
+                <p className={styles.needs}>{safety.needs}</p>
+              )}
+              <HowCalculated trace={model.traces['safety.runway']} ledger={ledger} />
+            </section>
 
-        <section className={styles.layer} aria-labelledby="freedom-title">
-          <h3 id="freedom-title">
-            Freedom
-            {freedom.status === 'ready' && freedom.preliminary && (
-              <span className={styles.tag}>
-                Preliminary — includes unconfirmed or estimated numbers
-              </span>
-            )}
-          </h3>
-          {freedom.status === 'ready' ? (
-            <div className={styles.figures}>
-              <Figure
-                label="Lifestyle months funded each year"
-                value={`${freedom.funded} of 12`}
-                testId={TEST_IDS.freedomFunded}
-              />
-              <Figure label="Modeled yearly funding" value={freedom.annualFunding} />
-            </div>
-          ) : (
-            <p className={styles.needs} data-testid={TEST_IDS.freedomBlocked}>
-              {freedom.needs}
-            </p>
-          )}
-          <p className={styles.muted}>Illustrative 4% withdrawal; not a forecast or guarantee.</p>
-          <HowCalculated trace={model.traces['freedom.funded']} ledger={ledger} />
-        </section>
+            <section className={styles.layer} aria-labelledby="freedom-title">
+              <h3 id="freedom-title">
+                Freedom
+                {freedom.status === 'ready' && freedom.preliminary && (
+                  <span className={styles.tag}>
+                    Preliminary — includes unconfirmed or estimated numbers
+                  </span>
+                )}
+              </h3>
+              {freedom.status === 'ready' ? (
+                <div className={styles.figures}>
+                  <Figure
+                    label="Lifestyle months funded each year"
+                    value={`${freedom.funded} of 12`}
+                    testId={TEST_IDS.freedomFunded}
+                  />
+                  <Figure label="Modeled yearly funding" value={freedom.annualFunding} />
+                </div>
+              ) : (
+                <p className={styles.needs} data-testid={TEST_IDS.freedomBlocked}>
+                  {freedom.needs}
+                </p>
+              )}
+              <p className={styles.muted}>
+                Illustrative 4% withdrawal; not a forecast or guarantee.
+              </p>
+              <HowCalculated trace={model.traces['freedom.funded']} ledger={ledger} />
+            </section>
+          </>
+        )}
 
         <section className={styles.layer} aria-labelledby="goals-title">
           <h3 id="goals-title">Goals</h3>
