@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toIntakeState } from '@/lib/advisor/context';
 import { MODE_LABELS, advisorTurnSchema, type AdvisorTurn } from '@/lib/advisor/contracts';
-import { GOLDEN_SCRIPT } from '@/lib/advisor/script';
+import { JOURNEY_SCRIPTS, journeyFor } from '@/lib/advisor/script';
 import type { AppState } from '@/lib/state/contracts';
 import { letterId, type AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
@@ -58,7 +58,12 @@ export function ChatPane({
   const said = new Set(app.turns.filter((t) => t.role === 'user').map((t) => t.text));
   const suggestion =
     lastMode === undefined || lastMode === 'scripted'
-      ? GOLDEN_SCRIPT.find((s) => !said.has(s.message))?.message
+      ? JOURNEY_SCRIPTS[
+          journeyFor(
+            [...said],
+            app.goals.filter((g) => g.status !== 'discarded').map((g) => g.kind),
+          )
+        ].find((s) => !said.has(s.message))?.message
       : undefined;
 
   async function send(typed = message) {

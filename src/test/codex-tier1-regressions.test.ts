@@ -148,9 +148,16 @@ describe('Finding 2 — infeasible set-asides give no timeline; accepted plans a
       entries: [{ field: 'takeHomeIncome', value: 650_000, period: 'monthly' }],
     }).app;
     const d = derive(app);
-    const status = planStatus(app, compareHome(d.inputs, d.engine, app.goals), d.findings);
+    const status = planStatus(
+      app,
+      compareHome(d.inputs, d.engine, app.goals),
+      d.findings,
+      d.inputs,
+    );
     expect(status.status).toBe('infeasible');
-    expect(status.status !== 'current' && status.text).toMatch(/\$800 of room/);
+    expect(status.status !== 'current' && status.text).toMatch(
+      /only \$800 a month is available to save/,
+    );
     expect(app.actions).toEqual(before);
     expect(planned.length).toBe(6);
   });
@@ -163,9 +170,9 @@ describe('Finding 2 — infeasible set-asides give no timeline; accepted plans a
       entries: [{ field: 'savingsContribution', value: 120_000, period: 'monthly' }],
     }).app;
     const d = derive(app);
-    expect(planStatus(app, compareHome(d.inputs, d.engine, app.goals), d.findings).status).toBe(
-      'changed',
-    );
+    expect(
+      planStatus(app, compareHome(d.inputs, d.engine, app.goals), d.findings, d.inputs).status,
+    ).toBe('changed');
   });
 });
 
@@ -429,7 +436,7 @@ describe('PR #39 review of 869076f', () => {
     expect(c.outcome.result.spendingChangeWindows).toEqual([]);
     const result = c.outcome.result;
     expect(() => buildPlan(c.scenario, result, d.findings)).not.toThrow();
-    expect(planStatus(app, comparison, d.findings)).toMatchObject({ status: 'complete' });
+    expect(planStatus(app, comparison, d.findings, d.inputs)).toMatchObject({ status: 'complete' });
     expect(view(app, 'C:topup').progress).toBe('target_reached_reported');
     expect(planModel(app, d).done.map((i) => i.action.id)).toEqual(
       expect.arrayContaining(['C:reserve', `C:goal:${HOME}`, 'C:topup']),
@@ -464,7 +471,7 @@ describe('PR #39 review of 869076f', () => {
           : r,
       ),
     };
-    expect(() => planStatus(app, broken, d.findings)).not.toThrow();
+    expect(() => planStatus(app, broken, d.findings, d.inputs)).not.toThrow();
   });
 
   it('P2: a home already funded has no pre-purchase rows; reserve funding starts after purchase', () => {
@@ -547,7 +554,7 @@ describe('PR #39 review of 758b32f', () => {
     expect(
       buildPlan(a.scenario, a.outcome.result, d.findings).some((x) => x.kind === 'contribution'),
     ).toBe(false);
-    const status = planStatus(app, comparison, d.findings);
+    const status = planStatus(app, comparison, d.findings, d.inputs);
     expect(status.status).toBe('infeasible');
     expect(status.status !== 'current' && status.text).toMatch(/\$23,400/);
     expect(view(app, 'A:topup').progress).not.toBe('target_reached_reported');

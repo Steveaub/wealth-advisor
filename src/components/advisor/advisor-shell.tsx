@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { compareHome } from '@/lib/state/compare';
+import { customReserveScenario } from '@/lib/scenarios/reserve';
+import { compareHome, compareReserve } from '@/lib/state/compare';
 import { useAppStore } from '@/lib/state/use-app-store';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
@@ -38,9 +39,16 @@ export function AdvisorShell() {
     () => pictureModel(derived, app.goals, app.goalChanges),
     [derived, app.goals, app.goalChanges],
   );
+  // An emergency-savings amount the person typed; chosen ones are kept with the plan.
+  const [customReserve, setCustomReserve] = useState<number | null>(null);
   const comparison = useMemo(
-    () => compareHome(derived.inputs, derived.engine, app.goals),
-    [derived, app.goals],
+    () =>
+      compareHome(derived.inputs, derived.engine, app.goals) ??
+      compareReserve(derived.inputs, derived.engine, app.goals, app.actions, [
+        ...app.scenarios.filter((s) => s.id === app.selectedScenarioId),
+        ...(customReserve ? [customReserveScenario(customReserve)] : []),
+      ]),
+    [derived, app.goals, app.actions, app.scenarios, app.selectedScenarioId, customReserve],
   );
 
   // "What changed" (S9): diff the previous and current engine views once per change. Derived
@@ -145,6 +153,7 @@ export function AdvisorShell() {
               setEntry(null);
               setPlanAsked(false);
               setCompareOpen(false);
+              setCustomReserve(null);
               setTab('chat');
             }}
           >
@@ -268,6 +277,7 @@ export function AdvisorShell() {
                   comparison={comparison}
                   open={compareOpen}
                   onOpen={setCompareOpen}
+                  onCustomReserve={setCustomReserve}
                   dispatch={dispatch}
                 />
               </section>

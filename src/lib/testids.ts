@@ -37,6 +37,9 @@ export const TEST_IDS = {
   compareOpen: 'compare-open',
   scenarioCard: 'scenario-card',
   scenarioChoose: 'scenario-choose',
+  reserveRecommendation: 'reserve-recommendation',
+  reserveCustomInput: 'reserve-custom-input',
+  reserveCustomSubmit: 'reserve-custom-submit',
   cutWindow: 'cut-window',
   sensitivityTable: 'sensitivity-table',
   // Steps 8–9 · plan and progress

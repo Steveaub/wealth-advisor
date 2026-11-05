@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildPlan } from '@/lib/advice/contracts';
 import { compareHome } from '@/lib/state/compare';
+import { planStatus } from '@/lib/state/plan-status';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
 import { createAppReducer, letterId, type AppAction } from '@/lib/state/reducer';
@@ -235,5 +236,54 @@ describe('when the Plan view must stay reachable (Codex PR #40 P1)', () => {
 
   it('the demo household, with a reserve shortfall and an unknown debt rate, does', () => {
     expect(findingsNeedPlan(derive(demo).findings)).toBe(true);
+  });
+});
+
+describe('reported progress is not a change of numbers (Guided Experiences E1)', () => {
+  const status = (app: AppState) => {
+    const d = derive(app);
+    return planStatus(app, compareHome(d.inputs, d.engine, app.goals), d.findings, d.inputs).status;
+  };
+
+  it('reporting $2,000 on plan C keeps it current, though the reserve now fills sooner', () => {
+    expect(status(accepted)).toBe('current');
+    const after = step(accepted, {
+      type: 'reportContribution',
+      id: RESERVE,
+      amountCents: 200_000,
+      operationId: letterId('report'),
+    });
+    expect(status(after)).toBe('current');
+  });
+
+  it('a lower set-aside after a report is still flagged', () => {
+    const after = step(
+      accepted,
+      {
+        type: 'reportContribution',
+        id: RESERVE,
+        amountCents: 200_000,
+        operationId: letterId('report'),
+      },
+      {
+        type: 'recordManual',
+        entries: [{ field: 'savingsContribution', value: 120_000, period: 'monthly' }],
+      },
+    );
+    expect(status(after)).toBe('changed');
+  });
+
+  it('Codex PR #42 P2: a correction after a report is still flagged, even with equal amounts', () => {
+    const after = step(
+      accepted,
+      {
+        type: 'reportContribution',
+        id: RESERVE,
+        amountCents: 200_000,
+        operationId: letterId('report'),
+      },
+      { type: 'recordManual', entries: [{ field: 'emergencySavings', value: 0 }] },
+    );
+    expect(status(after)).toBe('changed');
   });
 });

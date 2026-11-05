@@ -1,9 +1,19 @@
+import type { Action } from '@/lib/actions/contracts';
 import { bucketBalanceCents } from '@/lib/actions/lifecycle';
+import type { Finding } from '@/lib/advice/contracts';
 import type { EngineSnapshot } from '@/lib/finance/snapshot';
 import type { PlanningInputs } from '@/lib/profile/planning';
 import type { Goal } from '@/lib/profile/goals';
 import type { Scenario, ScenarioOutcome, ScenarioResult } from '@/lib/scenarios/contracts';
+import { calculateEmergency } from '@/lib/finance/emergency';
 import { homeScenarios } from '@/lib/scenarios/home';
+import {
+  RESERVE_ALL,
+  RESERVE_PLANNED,
+  isReserveScenario,
+  reserveScenario,
+  runReserveScenario,
+} from '@/lib/scenarios/reserve';
 import { runHomeScenario } from '@/lib/scenarios/run';
 
 /**
@@ -45,6 +55,7 @@ export interface SensitivityRow {
 }
 
 export interface HomeComparison {
+  kind: 'home';
   goalId: string;
   deadlineMonth: number | null;
   rows: ScenarioRow[];
@@ -149,9 +160,139 @@ export function compareHome(
   });
   const c = rows.find((r) => r.scenario.id === 'C');
   return {
+    kind: 'home',
     goalId,
     deadlineMonth: deadline,
     rows,
     sensitivity: c?.summary ? sensitivity(inputs, c.scenario, goalId, c.summary.reserveMonth) : [],
   };
 }
+
+/** One emergency-savings option, read from its engine result. */
+export interface ReserveOption {
+  id: string;
+  monthlyCents: number;
+  /** Month the reserve target is reached; 0 = already there. Null when not ready. */
+  reachedMonth: number | null;
+  /** What stays available each month for other goals. */
+  keepsCents: number;
+  recommended: boolean;
+}
+
+/**
+ * Why there is no recommended amount; the advisor then asks instead of choosing one:
+ * no confirmed planned savings, planned savings above what is available, or planned savings
+ * already going to another goal or accepted plan step.
+ */
+export type NoRecommendation = 'no_planned_savings' | 'exceeds_available' | 'committed_elsewhere';
+
+export interface ReserveComparison {
+  kind: 'reserve';
+  rows: ScenarioRow[];
+  options: ReserveOption[];
+  recommendedId: string | null;
+  noRecommendation: NoRecommendation | null;
+  availableCents: number;
+  reserveCents: number;
+  targetCents: number;
+  shortfallCents: number;
+  /** Months of the hard-month budget the target covers (the person's choice or the default). */
+  targetMonths: number;
+}
+
+export type Comparison = HomeComparison | ReserveComparison;
+
+/**
+ * Emergency-savings options (Guided Experiences E1) when there is no other goal: the person's
+ * confirmed planned monthly savings (recommended when it fits and is not committed elsewhere),
+ * everything available to save, and any amount they typed (`custom`, previously chosen or new).
+ * Amounts above what is available to save run as invalid; nothing is assumed beyond the
+ * person's own numbers. null while there is a goal (its comparison applies) or Safety and
+ * Today are not complete.
+ */
+export function compareReserve(
+  inputs: PlanningInputs,
+  engine: EngineSnapshot,
+  goals: readonly Goal[],
+  actions: readonly Action[],
+  custom: readonly Scenario[],
+): ReserveComparison | null {
+  if (goals.some((g) => g.status !== 'discarded')) return null;
+  const available = engine.today.roomCents;
+  if (
+    inputs.emergency.status !== 'ready' ||
+    engine.today.status !== 'complete' ||
+    available === null
+  )
+    return null;
+  const safety = calculateReserve(inputs);
+  const planned = inputs.setAsideBasis === 'confirmed' ? inputs.setAsideCents : null;
+  const committed = actions.some(
+    (a) =>
+      a.decision === 'accepted' &&
+      a.kind === 'contribution' &&
+      a.targetBucket !== undefined &&
+      a.targetBucket !== 'reserve',
+  );
+  const noRecommendation: NoRecommendation | null =
+    planned === null || planned <= 0
+      ? 'no_planned_savings'
+      : planned > available
+        ? 'exceeds_available'
+        : committed
+          ? 'committed_elsewhere'
+          : null;
+  const scenarios: Scenario[] = [];
+  if (noRecommendation === null) scenarios.push(reserveScenario(RESERVE_PLANNED, planned!));
+  if (available > 0 && available !== (noRecommendation === null ? planned : null))
+    scenarios.push(reserveScenario(RESERVE_ALL, available));
+  for (const s of custom)
+    if (isReserveScenario(s.id) && !scenarios.some((x) => x.id === s.id)) scenarios.push(s);
+  const rows = scenarios.map((scenario) => ({
+    scenario,
+    outcome: runReserveScenario(inputs, scenario),
+  }));
+  const options = rows.map(({ scenario, outcome }): ReserveOption => {
+    const monthly = scenario.levers.monthlySetAsideCents!;
+    return {
+      id: scenario.id,
+      monthlyCents: monthly,
+      reachedMonth:
+        outcome.status === 'ready'
+          ? (outcome.result.result.goals?.reachedMonth.reserve ?? null)
+          : null,
+      keepsCents: Math.max(0, available - monthly),
+      // A previously chosen 'planned' option is kept for plan checks, but recommended only when
+      // it meets every condition today (F-21).
+      recommended: scenario.id === RESERVE_PLANNED && noRecommendation === null,
+    };
+  });
+  return {
+    kind: 'reserve',
+    rows,
+    options,
+    recommendedId: noRecommendation === null ? RESERVE_PLANNED : null,
+    noRecommendation,
+    availableCents: available,
+    ...safety,
+  };
+}
+
+function calculateReserve(inputs: PlanningInputs) {
+  if (inputs.emergency.status !== 'ready') throw new Error('Safety is not ready');
+  const e = calculateEmergency(inputs.emergency.input);
+  return {
+    reserveCents: inputs.emergency.input.emergencySavingsCents,
+    targetCents: e.reserveTargetCents,
+    shortfallCents: e.shortfallCents,
+    targetMonths: inputs.emergency.input.emergencyTargetMonths,
+  };
+}
+
+/**
+ * Findings a plan carries as information steps. Emergency-savings plans carry none: their
+ * single step depends only on Safety, and unrelated gaps (investments, a debt rate) would only
+ * add noise to it.
+ */
+export const planFindings = (c: Comparison, findings: readonly Finding[]) =>
+  c.kind === 'reserve' ? [] : findings;

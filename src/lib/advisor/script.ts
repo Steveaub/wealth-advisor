@@ -149,6 +149,102 @@ export const GOLDEN_SCRIPT: readonly Step[] = [
   },
 ];
 
+/**
+ * Guided emergency-savings walkthrough (E1): goal → numbers → options → a plan. Reports of
+ * progress happen on the plan's step, as in the home walkthrough. The amounts are the same
+ * fictional household, so every journey reads the same Today and Safety.
+ */
+export const EMERGENCY_SCRIPT: readonly Step[] = [
+  {
+    id: 'goal',
+    message: 'We want to build up our emergency savings.',
+    reply:
+      'Good call: emergency savings carry you through a hard month without new debt. To size them: what comes in each month after tax, what goes out on necessities, other bills, meals out and travel, how much is in emergency savings now, and how much do you plan to save each month?',
+    intents: [{ type: 'ask', field: 'takeHomeIncome' }],
+  },
+  {
+    id: 'numbers',
+    message:
+      'We take home $8,500 a month. Necessities are $4,000, other bills are $500, meals out and fun are $1,000 and travel is $700. We have $12,000 in emergency savings and plan to save $1,500 a month.',
+    reply:
+      'Thanks. Once you confirm these, Safety shows how many months your emergency savings cover and the target to aim for. Then ask me for your options.',
+    facts: [
+      {
+        field: 'takeHomeIncome',
+        value: 850_000,
+        period: 'monthly',
+        evidence: 'take home $8,500 a month',
+      },
+      {
+        field: 'essentialSpending',
+        value: 400_000,
+        period: 'monthly',
+        evidence: 'Necessities are $4,000',
+      },
+      {
+        field: 'committedSpending',
+        value: 50_000,
+        period: 'monthly',
+        evidence: 'other bills are $500',
+      },
+      {
+        field: 'diningEntertainmentSpending',
+        value: 100_000,
+        period: 'monthly',
+        evidence: 'meals out and fun are $1,000',
+      },
+      {
+        field: 'discretionaryTravelSpending',
+        value: 70_000,
+        period: 'monthly',
+        evidence: 'travel is $700',
+      },
+      { field: 'emergencySavings', value: 1_200_000, evidence: '$12,000 in emergency savings' },
+      {
+        field: 'savingsContribution',
+        value: 150_000,
+        period: 'monthly',
+        evidence: 'plan to save $1,500 a month',
+      },
+    ],
+    intents: [{ type: 'show', view: 'safety' }],
+  },
+  {
+    id: 'options',
+    message: 'What are our options?',
+    reply:
+      'Here is my recommendation and the alternatives, with what each leaves for other goals. Nothing is set aside until you accept a plan step.',
+    intents: [{ type: 'compare', scenarioIds: ['planned', 'all'] }],
+  },
+  {
+    id: 'choose',
+    message: "Let's go with the recommended amount.",
+    reply:
+      'Here is the plan. Nothing starts until you accept the step, and you can report each contribution as you go.',
+    intents: [{ type: 'propose_actions', scenarioId: 'planned' }],
+  },
+];
+
+export type Journey = 'home' | 'emergency';
+
+/** Every scripted walkthrough, keyed by the goal the person chose. */
+export const JOURNEY_SCRIPTS: Record<Journey, readonly Step[]> = {
+  home: GOLDEN_SCRIPT,
+  emergency: EMERGENCY_SCRIPT,
+};
+
+const EMERGENCY_WISH = /\bemergency (savings|fund|cash|reserve)\b/i;
+
+/**
+ * Which walkthrough the conversation is on, so suggestions stay relevant: a home goal means
+ * home; an emergency-savings opening (with no goal) means emergency; otherwise home, as before.
+ */
+export function journeyFor(userMessages: readonly string[], goalKinds: readonly string[]): Journey {
+  if (goalKinds.includes('home')) return 'home';
+  if (userMessages.some((m) => EMERGENCY_WISH.test(m))) return 'emergency';
+  return 'home';
+}
+
 const normalize = (s: string) =>
   s
     .replace(/[‘’]/g, "'")
@@ -261,7 +357,7 @@ function openingHomeGoal(message: string, turnId: string): AdvisorTurn | null {
 /** The scripted reply for `message`, or null when the script does not cover it. */
 export function scriptedTurn(message: string, turnId: string): AdvisorTurn | null {
   const said = normalize(message);
-  const step = GOLDEN_SCRIPT.find((s) => normalize(s.message) === said);
+  const step = [...GOLDEN_SCRIPT, ...EMERGENCY_SCRIPT].find((s) => normalize(s.message) === said);
   if (step) {
     // Evidence must be an exact quote of what was sent, including quote style.
     const evidence = (e: string) => (message.includes(e) ? e : null);
