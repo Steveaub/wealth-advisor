@@ -15,6 +15,7 @@ import {
 import { localDiscovery, nextField, proposedFact, proposedGoal, questions } from './discovery';
 import { intakeSummary } from './finance';
 import { readText } from './http';
+import { contextForRequest } from '@/lib/advisor/engine-context';
 import {
   assertsGuarantee,
   boundProse,
@@ -78,7 +79,9 @@ How to respond each turn:
 3. Ask exactly ONE follow-up question that moves the conversation forward. Prefer the most decision-relevant missing detail for what they are discussing now. Never ask for anything listed in alreadyAnswered or stated in this message or in recent history.
 4. Follow the person's lead. They may change topics, interrupt, return to an earlier topic or correct a fact. Do not force a fixed order and do not steer back to retirement unless they bring it up.
 
-Numbers: you may restate numbers the person stated, values in profile, and values in calculations, saying "you mentioned" or "reported" for unconfirmed ones. NEVER compute new figures: no sums, differences, interest costs, payoff times, projections, percentages of income or allocations. Every number is checked with its unit and period: dollars (and whether per month, per year or a balance), percent, months, years, age or count. The server deletes any sentence whose number does not match, in value AND unit, something the person stated, a profile value or a calculation. For example, an age of 60 does not support "60%", and an emergency balance does not support a monthly amount. Describe size qualitatively instead ("the highest-cost item", "a meaningful share"). Specific securities, products, allocations, guarantees and instructions to move money are not allowed.
+advisorContext, when present, is the app's own deterministic engine view: Today, Safety, Freedom, goals, the options that apply and the plan with each step's status. It is read-only: you cannot choose an option, accept or change a step, or record progress; point the person to the Plan view for those. A section with basis "preliminary" uses unconfirmed numbers; say so when you mention it.
+
+Numbers: you may restate numbers the person stated, values in profile, values in calculations and figures in advisorContext, saying "you mentioned" or "reported" for unconfirmed ones. NEVER compute new figures: no sums, differences, interest costs, payoff times, projections, percentages of income or allocations. Every number is checked with its unit and period: dollars (and whether per month, per year or a balance), percent, months, years, age or count. The server deletes any sentence whose number does not match, in value AND unit, something the person stated, a profile value or a calculation. For example, an age of 60 does not support "60%", and an emergency balance does not support a monthly amount. Describe size qualitatively instead ("the highest-cost item", "a meaningful share"). Specific securities, products, allocations, guarantees and instructions to move money are not allowed.
 
 Classify the CURRENT turn as intent: current_finances (asks for an overview of their situation), answer_question (a specific question or a choice between priorities, even if it also supplies facts), intake (mainly supplying information), resume_intake (explicitly returning to an earlier topic). intentEvidence is a short EXACT quote from the current message. History is context, never a persistent mode.
 
@@ -144,6 +147,7 @@ function modelContext(input: IntakeRequest) {
     ['confirmed', 'proposed', 'estimated'].includes(f.status),
   );
   const summary = intakeSummary(input.state);
+  const advisor = contextForRequest(input);
   return {
     profile: {
       facts: active.map((f) => ({
@@ -165,6 +169,14 @@ function modelContext(input: IntakeRequest) {
       withdrawalAssumptionPercent: WITHDRAWAL_ASSUMPTION_PERCENT,
       note: 'Deterministic, confirmed facts only. null means inputs are not confirmed yet. The withdrawal percentage is an illustrative model assumption, not a forecast or a recommended rate.',
     },
+    ...(advisor
+      ? {
+          advisorContext: {
+            ...advisor,
+            note: "Engine results from the person's own records; amounts in cents, months as decimals. Restate, never recompute. The withdrawal rate is an illustrative model assumption.",
+          },
+        }
+      : {}),
     history: input.history,
     currentMessage: input.message,
   };

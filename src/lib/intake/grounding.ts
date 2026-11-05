@@ -9,6 +9,7 @@
  * Processing only keeps or drops whole sentences. It never edits a sentence, so it cannot
  * change a figure; a final invariant check enforces that.
  */
+import { contextForRequest, contextQuantities } from '@/lib/advisor/engine-context';
 import { DEFAULT_ASSUMPTIONS, percent } from '@/lib/finance/assumptions';
 import type { Fact, Field, IntakeRequest } from './contracts';
 import { intakeSummary } from './finance';
@@ -270,6 +271,9 @@ export function groundingSources(input: IntakeRequest): Source[] {
   if (funded !== null)
     for (const period of [null, 'year'] as const)
       sources.push({ value: Number(funded.toFixed(1)), unit: 'months', period, origin: 'engine' });
+  // The rebuilt engine view, when the advisor sent its records: options, plan and progress too.
+  const advisor = contextForRequest(input);
+  if (advisor) for (const q of contextQuantities(advisor)) sources.push({ ...q, origin: 'engine' });
   sources.push({
     value: WITHDRAWAL_ASSUMPTION_PERCENT,
     unit: 'percent',

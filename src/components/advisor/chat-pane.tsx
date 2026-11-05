@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toIntakeState } from '@/lib/advisor/context';
 import { MODE_LABELS, advisorTurnSchema, type AdvisorTurn } from '@/lib/advisor/contracts';
 import { JOURNEY_SCRIPTS, journeyFor } from '@/lib/advisor/script';
+import { advisorRequestBody } from '@/lib/advisor/state-wire';
 import type { AppState } from '@/lib/state/contracts';
 import { letterId, type AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
@@ -85,14 +86,18 @@ export function ChatPane({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: abort.signal,
-        body: JSON.stringify({
-          message: text,
-          turnId,
-          history,
-          state: toIntakeState(app.ledger, app.goals),
-          consent: true,
-          providerConsent: app.consent.provider,
-        }),
+        // With the advisor's records so the server can rebuild the engine view for the reply.
+        body: advisorRequestBody(
+          {
+            message: text,
+            turnId,
+            history,
+            state: toIntakeState(app.ledger, app.goals),
+            consent: true,
+            providerConsent: app.consent.provider,
+          },
+          app,
+        ),
       });
       if (!response.ok)
         throw new Error(

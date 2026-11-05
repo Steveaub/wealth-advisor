@@ -11,6 +11,7 @@ import { homeScenarios } from '@/lib/scenarios/home';
 import {
   RESERVE_ALL,
   RESERVE_PLANNED,
+  customReserveScenario,
   isReserveScenario,
   reserveScenario,
   runReserveScenario,
@@ -18,6 +19,7 @@ import {
 import {
   INVEST_ALL,
   INVEST_PLANNED,
+  customInvestScenario,
   investScenario,
   isInvestScenario,
 } from '@/lib/scenarios/retirement';
@@ -448,4 +450,33 @@ export function compareRetirement(
 export function canChooseInvestment(c: RetirementComparison, scenarioId: string): boolean {
   const option = c.options.find((o) => o.id === scenarioId);
   return option?.fits === true && c.inputsBasis === 'confirmed';
+}
+
+/**
+ * The one comparison that applies, as the advisor shell shows it: a home goal's, else a
+ * retirement goal's, else emergency savings. The chosen option is carried forward so an accepted
+ * plan can still be checked, plus any monthly amount the person just typed (`customCents`).
+ * Shared by the shell and the server-side advisor context so both always agree.
+ */
+export function activeComparison(
+  app: {
+    goals: readonly Goal[];
+    actions: readonly Action[];
+    scenarios: readonly Scenario[];
+    selectedScenarioId?: string;
+  },
+  derived: { inputs: PlanningInputs; engine: EngineSnapshot },
+  customCents: number | null = null,
+): Comparison | null {
+  const chosen = app.scenarios.filter((s) => s.id === app.selectedScenarioId);
+  const typed = (make: (cents: number) => Scenario) => [
+    ...chosen,
+    ...(customCents ? [make(customCents)] : []),
+  ];
+  const { inputs, engine } = derived;
+  return (
+    compareHome(inputs, engine, app.goals) ??
+    compareRetirement(inputs, engine, app.goals, app.actions, typed(customInvestScenario)) ??
+    compareReserve(inputs, engine, app.goals, app.actions, typed(customReserveScenario))
+  );
 }
