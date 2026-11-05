@@ -84,13 +84,13 @@ function ScenarioCard({
       {outcome.status === 'invalid' && (
         <p className={styles.reason}>
           Month {outcome.month} would need more than you have: you have {money(outcome.limitCents)}{' '}
-          of room.
+          available to save.
         </p>
       )}
       {outcome.status === 'ready' && s && (
         <>
           <div className={styles.figures}>
-            <Fig label="Monthly set-aside" value={money(s.monthlyCents)} />
+            <Fig label="Planned monthly savings" value={money(s.monthlyCents)} />
             <Fig
               label="Reserve full"
               value={s.reserveMonth === null ? 'Not funded' : `Month ${s.reserveMonth}`}
@@ -100,11 +100,11 @@ function ScenarioCard({
               label="Final home month"
               value={`${money(s.finalHomeCents)}${s.finalUnallocatedCents ? ` (+${money(s.finalUnallocatedCents)} left)` : ''}`}
             />
-            <Fig label="Unallocated" value={money(s.unallocatedCents)} />
+            <Fig label="Not yet allocated" value={money(s.unallocatedCents)} />
             <Fig label="Reserve at purchase" value={money(s.reserveAtPurchaseCents)} />
-            <Fig label="Runway after" value={`${oneDecimal(s.post.runwayMonths)} mo`} />
+            <Fig label="Coverage after" value={`${oneDecimal(s.post.runwayMonths)} mo`} />
             <Fig label="Top-up" value={money(s.post.topUpCents)} />
-            <Fig label="Room after purchase" value={money(s.post.roomCents)} />
+            <Fig label="Available to save after purchase" value={money(s.post.roomCents)} />
             <Fig
               label="Top-up months"
               value={
@@ -125,7 +125,7 @@ function ScenarioCard({
               {money(s.contributedCents)} set aside over {s.homeMonth} months:{' '}
               {money(s.toReserveCents)} to emergency cash, {money(s.toHomeCents)} to the home fund,{' '}
               {money(s.unallocatedCents)} not assigned. Money already saved for the home, emergency
-              cash and investments stay separate; only the monthly set-aside is allocated.
+              cash and investments stay separate; only planned monthly savings are allocated.
             </p>
           </details>
           {s.windows.length > 0 && (

@@ -23,6 +23,11 @@
 - **F-17:** Build Wealth Advisor as an **intelligence and workflow orchestration layer over existing financial institutions and services**. Use external APIs rather than rebuilding bank/broker infrastructure. Customers keep existing brokerage accounts; requiring a new brokerage account is not the initial strategy.
 - **F-18:** Prioritize both banking/credit-card information and brokerage/investment holdings. Founder wants API connectivity explored and implemented early, not automatically postponed beyond the November 2 MVP. Read-only access comes before financial execution.
 
+## Founder decisions recorded November 2, 2026
+
+- **F-19:** Advisor screens use plain financial terms: **Monthly income**, **Monthly spending**, **Available to save** (was “room”), **Planned monthly savings** (was “set-aside”) and **Not yet allocated** (was “room not assigned”). Definitions are unchanged; only labels changed. Source: Guided Experiences approval (visual refinement PR on branch `feat/wa2-visual-refinement`).
+- **F-20:** The Freedom figure is labeled **Lifestyle coverage** and shown as “X of 12 months per year”: how much of each year eligible investments could pay for at the illustrative 4% annual withdrawal rate, without working. It must never be presented as how long the portfolio would last if spent down (see FINANCIAL_RULES.md). The Today / Safety / Freedom layer names stay (F-02).
+
 ## Proposed engineering/product decisions (not founder-approved)
 
 - **P-01:** Working repository name `wealth-advisor` and responsive web-first stack: Next.js/React/TypeScript + deterministic calculators, later Supabase.

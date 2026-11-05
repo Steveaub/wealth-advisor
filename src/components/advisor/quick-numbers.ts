@@ -14,7 +14,7 @@ export const QUICK_LABELS: Partial<Record<FactField, { label: string; hint: stri
   discretionaryTravelSpending: { label: 'Discretionary travel', hint: 'per month' },
   emergencySavings: { label: 'Emergency cash', hint: 'balance today' },
   eligibleInvestments: { label: 'Investments', hint: 'balance today' },
-  savingsContribution: { label: 'Monthly amount to set aside', hint: 'per month' },
+  savingsContribution: { label: 'Planned monthly savings', hint: 'per month' },
 };
 
 /** Dollars as typed ("$8,500", "8500.50") to integer cents; null when not a plain amount. */

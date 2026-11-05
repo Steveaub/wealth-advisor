@@ -11,7 +11,7 @@ export const FIELD_LABELS: Record<FactField, string> = {
   committedSpending: 'other required bills',
   diningEntertainmentSpending: 'meals out and fun',
   discretionaryTravelSpending: 'travel',
-  savingsContribution: 'monthly set-aside',
+  savingsContribution: 'planned monthly savings',
   debtPayment: 'debt payment',
   debtPaymentTreatment: 'whether the debt payment is in your bills',
   currentLifestyleSpending: 'current yearly lifestyle',

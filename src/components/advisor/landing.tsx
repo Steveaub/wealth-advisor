@@ -6,11 +6,33 @@ import styles from './advisor.module.css';
 
 export type Entry = 'goal' | 'numbers' | 'demo';
 
+/** Simple line icons, drawn inline so nothing is loaded from elsewhere. */
+const ICONS = {
+  home: 'M4 11.5 12 5l8 6.5M6.5 10v9h11v-9M10 19v-5h4v5',
+  shield: 'M12 4 5.5 6.5v5c0 4.2 2.8 7.4 6.5 8.5 3.7-1.1 6.5-4.3 6.5-8.5v-5L12 4Zm-3 8 2 2 4-4',
+  sun: 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7ZM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4',
+} as const;
+
 /** Suggested openings; each only fills the box, so the person can edit before starting. */
-const PROMPTS: { label: string; text: string }[] = [
-  { label: 'Buy a home', text: 'We want to buy a home in about three years' },
-  { label: 'Build emergency savings', text: 'We want to build up our emergency savings' },
-  { label: 'Plan for retirement', text: 'We want to plan for retirement' },
+const PROMPTS: { label: string; hint: string; icon: keyof typeof ICONS; text: string }[] = [
+  {
+    label: 'Buy a home',
+    hint: 'When home cash could be ready',
+    icon: 'home',
+    text: 'We want to buy a home in about three years',
+  },
+  {
+    label: 'Build emergency savings',
+    hint: 'A cushion for hard months',
+    icon: 'shield',
+    text: 'We want to build up our emergency savings',
+  },
+  {
+    label: 'Plan for retirement',
+    hint: 'What your investments could cover',
+    icon: 'sun',
+    text: 'We want to plan for retirement',
+  },
 ];
 
 /**
@@ -68,10 +90,23 @@ export function Landing({
           <button
             key={p.label}
             type="button"
-            className={styles.button}
+            className={styles.prompt}
+            aria-label={p.label}
             onClick={() => setMessage(p.text)}
           >
-            {p.label}
+            <svg
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d={ICONS[p.icon]} />
+            </svg>
+            <strong>{p.label}</strong>
+            <span>{p.hint}</span>
           </button>
         ))}
       </div>

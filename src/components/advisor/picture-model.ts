@@ -230,13 +230,15 @@ export const GOAL_QUESTION = 'What would you like your money to help you accompl
 export function opener(m: PictureModel): string {
   const parts: string[] = [];
   if (m.today.status === 'complete')
-    parts.push(`Today ${m.today.spending} goes out each month, leaving ${m.today.room} of room`);
+    parts.push(
+      `Today ${m.today.spending} goes out each month, leaving ${m.today.room} available to save`,
+    );
   else if (m.today.status === 'preliminary')
     parts.push(
-      `Before ${m.today.missing}, you have ${m.today.roomBeforeMissing} of room each month (preliminary)`,
+      `Before ${m.today.missing}, you have ${m.today.roomBeforeMissing} available to save each month (preliminary)`,
     );
   if (m.safety.status === 'ready')
-    parts.push(`your emergency cash covers ${m.safety.runway} months of a hard-month budget`);
+    parts.push(`your emergency savings cover ${m.safety.runway} months of a hard-month budget`);
   if (!parts.length) return GOAL_QUESTION;
   const missing = [m.today, m.safety, m.freedom]
     .flatMap((x) => ('needs' in x ? [x.needs.replace(/^Needs: /, '')] : []))

@@ -101,7 +101,7 @@ export function PlanPane({
         </ol>
       ) : (
         <p className={styles.muted}>
-          Options appear once your numbers, a goal and a monthly set-aside are confirmed.
+          Options appear once your numbers, a goal and planned monthly savings are confirmed.
         </p>
       )}
       <div className={styles.row}>
