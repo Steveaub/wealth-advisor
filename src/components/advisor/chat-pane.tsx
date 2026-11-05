@@ -24,6 +24,7 @@ export function ChatPane({
   app,
   opener,
   firstMessage,
+  customAmount = null,
   dispatch,
   onIntents,
 }: {
@@ -32,6 +33,8 @@ export function ChatPane({
   opener: string;
   /** The person's message from the landing box, sent once when the chat opens. */
   firstMessage?: string;
+  /** A monthly amount typed into the options, sent so the server shows the same options. */
+  customAmount?: number | null;
   dispatch: (a: AppAction) => void;
   onIntents: (intents: AdvisorTurn['intents']) => void;
 }) {
@@ -97,6 +100,7 @@ export function ChatPane({
             providerConsent: app.consent.provider,
           },
           app,
+          customAmount,
         ),
       });
       if (!response.ok)

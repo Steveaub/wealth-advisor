@@ -228,6 +228,7 @@ export function AdvisorShell() {
                 app={app}
                 opener={opener(model)}
                 firstMessage={firstMessage}
+                customAmount={customAmount}
                 dispatch={dispatch}
                 onIntents={applyIntents}
               />

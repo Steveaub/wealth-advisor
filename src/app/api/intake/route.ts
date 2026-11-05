@@ -1,3 +1,4 @@
+import { contextForRequest, contextText } from '@/lib/advisor/engine-context';
 import { MAX_REQUEST_BYTES } from '@/lib/advisor/state-wire';
 import { requestSchema, type IntakeRequest } from '@/lib/intake/contracts';
 import { converseIntake } from '@/lib/intake/gemini';
@@ -30,9 +31,15 @@ function outboundText(input: IntakeRequest): string[] {
           ...input.advisor.goals.flatMap((g) => [g.name, g.evidence ?? '']),
           ...input.advisor.actions.flatMap((a) => [a.title, a.why]),
           ...input.advisor.scenarios.map((s) => s.label),
+          // And every string the model would actually receive from the rebuilt context.
+          ...forwardedContextText(input),
         ]
       : []),
   ];
+}
+function forwardedContextText(input: IntakeRequest): string[] {
+  const context = contextForRequest(input);
+  return context ? contextText(context) : [];
 }
 let windowStart = 0,
   requests = 0,

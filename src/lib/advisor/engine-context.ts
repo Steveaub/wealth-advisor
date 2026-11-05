@@ -169,14 +169,20 @@ function options(c: Comparison | null): ContextOptions | null {
   };
 }
 
-/** The context for an app state (the browser's view, or the server's rebuilt one). */
-export function contextFromApp(app: AppState): AdvisorContext {
+/**
+ * The context for an app state (the browser's view, or the server's rebuilt one), with any
+ * monthly amount typed into the options, exactly as the shell shows them.
+ */
+export function contextFromApp(
+  app: AppState,
+  customAmountCents: number | null = null,
+): AdvisorContext {
   const d = derive(app);
   const { engine, inputs } = d;
   const t = engine.today;
   const s = engine.safety;
   const f = engine.freedom;
-  const comparison = activeComparison(app, d);
+  const comparison = activeComparison(app, d, customAmountCents);
   return {
     today: {
       status: t.status,
@@ -250,8 +256,28 @@ export function contextFromApp(app: AppState): AdvisorContext {
 
 /** The server's rebuilt context from untrusted wire state: validated, evidence removed. */
 export function contextFromWire(wire: unknown): AdvisorContext {
-  const state: AdvisorState = withoutEvidence(advisorStateSchema.parse(wire));
-  return contextFromApp({ ...emptyAppState(), ...state });
+  const { customAmountCents, ...state }: AdvisorState = withoutEvidence(
+    advisorStateSchema.parse(wire),
+  );
+  return contextFromApp({ ...emptyAppState(), ...state }, customAmountCents ?? null);
+}
+
+/**
+ * Every free-text string the model would receive from the context (option labels, step titles,
+ * goal names and the like). Identifiers are checked as opaque references by the schema; these
+ * go through the same sensitive-text detector as the message (Codex PR #44 P1).
+ */
+export function contextText(c: AdvisorContext): string[] {
+  const ids = new Set(['id', 'chosenOptionId', 'recommendedId']);
+  const out: string[] = [];
+  const walk = (v: unknown, key = ''): void => {
+    if (typeof v === 'string') {
+      if (!ids.has(key)) out.push(v);
+    } else if (Array.isArray(v)) v.forEach((x) => walk(x, key));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);
+  };
+  walk(c);
+  return out;
 }
 
 type Quantity = {
