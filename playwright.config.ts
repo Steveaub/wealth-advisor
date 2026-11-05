@@ -18,6 +18,8 @@ export default defineConfig({
   webServer: {
     command: 'npm run start',
     url: 'http://127.0.0.1:3000',
+    // Many journeys share one test server; the deployed demo keeps its default of 20 a minute.
+    env: { ADVISOR_RATE_LIMIT_PER_MINUTE: '200' },
     reuseExistingServer: false,
     timeout: 60000,
   },

@@ -16,6 +16,9 @@ export const TEST_IDS = {
   chatSend: 'chat-send',
   advisorBubble: 'advisor-bubble',
   reviewCard: 'review-card',
+  confirmCard: 'confirm-card',
+  confirmYes: 'confirm-yes',
+  confirmNo: 'confirm-no',
   reviewConfirmAll: 'review-confirm-all',
   pendingChange: 'pending-change',
   // Steps 3–4 · Picture

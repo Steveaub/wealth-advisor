@@ -2,10 +2,12 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { activeComparison, hasReadyOption } from '@/lib/state/compare';
+import { letterId } from '@/lib/state/reducer';
 import { useAppStore } from '@/lib/state/use-app-store';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
 import { ChatPane } from './chat-pane';
+import { ConfirmCard, type Draft } from './confirm-card';
 import { Landing, type Entry } from './landing';
 import { PicturePane } from './picture-pane';
 import { opener, pictureModel, type PictureModel } from './picture-model';
@@ -40,6 +42,9 @@ export function AdvisorShell() {
   );
   // A monthly amount the person typed for the current options; chosen ones are kept with the plan.
   const [customAmount, setCustomAmount] = useState<number | null>(null);
+  // A step the advisor asked the person to accept, or a contribution they described: a card
+  // in the chat that changes nothing until they click.
+  const [draft, setDraft] = useState<Draft | null>(null);
   // One comparison applies (home, else retirement, else emergency savings), chosen exactly as the
   // server-side advisor context chooses it.
   const comparison = useMemo(
@@ -114,6 +119,21 @@ export function AdvisorShell() {
           setCompareOpen(false);
         showPlan();
       }
+      // A monthly amount the person named: shown as an option, exactly as if typed in Plan.
+      if (intent.type === 'try_amount') {
+        setCustomAmount(intent.monthlyCents);
+        setCompareOpen(true);
+        showPlan();
+      }
+      if (intent.type === 'draft_accept') setDraft({ kind: 'accept', stepId: intent.stepId });
+      if (intent.type === 'draft_report')
+        setDraft({
+          kind: 'report',
+          stepId: intent.stepId,
+          amountCents: intent.amountCents,
+          // Fixed now, so repeated clicks on this card can never count twice.
+          operationId: letterId('report'),
+        });
     }
   }
 
@@ -150,6 +170,7 @@ export function AdvisorShell() {
               setPlanAsked(false);
               setCompareOpen(false);
               setCustomAmount(null);
+              setDraft(null);
               setTab('chat');
             }}
           >
@@ -229,6 +250,17 @@ export function AdvisorShell() {
                 opener={opener(model)}
                 firstMessage={firstMessage}
                 customAmount={customAmount}
+                confirm={
+                  draft && (
+                    <ConfirmCard
+                      key={draft.kind === 'report' ? draft.operationId : draft.stepId}
+                      draft={draft}
+                      app={app}
+                      dispatch={dispatch}
+                      onDone={() => setDraft(null)}
+                    />
+                  )
+                }
                 dispatch={dispatch}
                 onIntents={applyIntents}
               />

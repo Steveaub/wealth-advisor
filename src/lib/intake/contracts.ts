@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { modelRequestSchema } from '@/lib/advisor/requests';
 import { advisorStateSchema } from '@/lib/advisor/state-wire';
 export const fields = [
   'householdNote',
@@ -148,6 +149,8 @@ export const responseSchema = z
     reply: z.string().max(1800),
     facts: z.array(factSchema).max(15),
     goals: z.array(goalSchema).max(8),
+    /** Gemini's conversational requests, unvalidated; the advisor route validates them. */
+    requests: z.array(modelRequestSchema).max(3).optional(),
   })
   .strict();
 export type IntakeResponse = z.infer<typeof responseSchema>;
