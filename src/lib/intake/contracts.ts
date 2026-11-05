@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { advisorStateSchema } from '@/lib/advisor/state-wire';
 export const fields = [
   'householdNote',
   'dependents',
@@ -103,6 +104,11 @@ export const requestSchema = z
       .array(z.object({ role: z.enum(['user', 'model']), text: z.string().max(1800) }).strict())
       .max(12),
     state: stateSchema,
+    /**
+     * The advisor's records (facts, goals, options, plan) for rebuilding the engine view on the
+     * server. Optional: the older /intake page and oversized sessions send none.
+     */
+    advisor: advisorStateSchema.optional(),
     consent: z.literal(true),
     providerConsent: z.boolean(),
   })

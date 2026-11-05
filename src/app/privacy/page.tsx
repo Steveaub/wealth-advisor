@@ -27,11 +27,12 @@ export default function Privacy() {
         <h2>What a conversation sends</h2>
         <p>
           After you agree to use fictional details, each message you send goes to this application’s
-          server with your recent conversation (up to 12 turns) and your active profile notes, so
-          the advisor can ask about what is still missing. The server does not store profiles or
-          messages in a database and does not log their contents; its logs hold only content-free
-          diagnostics, such as why it fell back from Gemini. Nothing the advisor proposes is used
-          until you confirm it.
+          server with your recent conversation (up to 12 turns), your active profile notes and the
+          records the app calculates from (your numbers, goals, options and plan steps, without the
+          quotes they were noted from), so the advisor can ask about what is still missing and
+          explain your figures. The server does not store profiles or messages in a database and
+          does not log their contents; its logs hold only content-free diagnostics, such as why it
+          fell back from Gemini. Nothing the advisor proposes is used until you confirm it.
         </p>
         <h2>Who answers: scripted, local or Gemini</h2>
         <p>
@@ -45,12 +46,12 @@ export default function Privacy() {
         <h2>Optional Gemini opt-in</h2>
         <p>
           Only after your separate opt-in, and only when the operator has enabled Gemini and
-          verified its free tier, are your fictional message, recent conversation and active profile
-          notes sent on to Google’s Gemini API. Google’s unpaid-service terms may permit product
-          improvement and human review; do not send real financial or personal details. Provider
-          processing and retention follow Google’s terms. “Clear everything” cannot recall data
-          already sent to Google. The older, unlinked /intake page sends the same data under the
-          same consent.
+          verified its free tier, are your fictional message, recent conversation, active profile
+          notes and the app’s calculated figures and plan steps sent on to Google’s Gemini API.
+          Google’s unpaid-service terms may permit product improvement and human review; do not send
+          real financial or personal details. Provider processing and retention follow Google’s
+          terms. “Clear everything” cannot recall data already sent to Google. The older, unlinked
+          /intake page sends the same data under the same consent.
         </p>
         <p>
           <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">

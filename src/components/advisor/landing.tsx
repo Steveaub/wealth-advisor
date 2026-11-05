@@ -150,10 +150,11 @@ export function Landing({
           advisor, never presented as AI. Your session is kept only in this browser.
         </p>
         <p className={styles.muted}>
-          With this opt-in, your fictional messages, recent conversation and profile notes are sent
-          to Google’s Gemini API, whose unpaid-service terms may allow product improvement and human
-          review. Clearing here cannot recall what was already sent. Never enter real names, account
-          numbers or credentials. <Link href="/privacy">Demo data notice</Link>
+          With this opt-in, your fictional messages, recent conversation, profile notes and the
+          app’s calculated figures and plan steps are sent to Google’s Gemini API, whose
+          unpaid-service terms may allow product improvement and human review. Clearing here cannot
+          recall what was already sent. Never enter real names, account numbers or credentials.{' '}
+          <Link href="/privacy">Demo data notice</Link>
         </p>
         <label className={styles.check}>
           <input

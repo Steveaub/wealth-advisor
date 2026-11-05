@@ -1,3 +1,5 @@
+import { contextForRequest, contextText } from '@/lib/advisor/engine-context';
+import { MAX_REQUEST_BYTES } from '@/lib/advisor/state-wire';
 import { requestSchema, type IntakeRequest } from '@/lib/intake/contracts';
 import { converseIntake } from '@/lib/intake/gemini';
 import { localDiscovery } from '@/lib/intake/discovery';
@@ -19,7 +21,25 @@ function outboundText(input: IntakeRequest): string[] {
       ...(typeof f.value === 'string' ? [f.value] : []),
     ]),
     ...input.state.goals.flatMap((g) => [g.evidence, g.name, g.turnId]),
+    // The advisor's records: every free-text value that could reach the model context.
+    ...(input.advisor
+      ? [
+          ...input.advisor.ledger.flatMap((f) => [
+            f.evidence ?? '',
+            ...(typeof f.value === 'string' ? [f.value] : []),
+          ]),
+          ...input.advisor.goals.flatMap((g) => [g.name, g.evidence ?? '']),
+          ...input.advisor.actions.flatMap((a) => [a.title, a.why]),
+          ...input.advisor.scenarios.map((s) => s.label),
+          // And every string the model would actually receive from the rebuilt context.
+          ...forwardedContextText(input),
+        ]
+      : []),
   ];
+}
+function forwardedContextText(input: IntakeRequest): string[] {
+  const context = contextForRequest(input);
+  return context ? contextText(context) : [];
 }
 let windowStart = 0,
   requests = 0,
@@ -53,14 +73,14 @@ export async function POST(request: Request) {
       },
       429,
     );
-  if (Number(request.headers.get('content-length')) > 48000)
+  if (Number(request.headers.get('content-length')) > MAX_REQUEST_BYTES)
     return reply(
       { error: 'Conversation context is too large. Clear older notes and try again.' },
       413,
     );
   let input;
   try {
-    input = requestSchema.parse(JSON.parse(await readText(request.body, 48000)));
+    input = requestSchema.parse(JSON.parse(await readText(request.body, MAX_REQUEST_BYTES)));
   } catch (e) {
     return reply(
       {
