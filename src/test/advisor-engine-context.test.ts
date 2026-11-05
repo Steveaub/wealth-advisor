@@ -429,3 +429,42 @@ describe('Codex PR #44 P2: a typed amount is in the server view too', () => {
     expect(q).toContainEqual({ value: 1_000, unit: 'usd', period: 'month' });
   });
 });
+
+describe('provenance boundary: no provider-verified records from the browser', () => {
+  const wire = () => JSON.parse(advisorRequestBody(base(), emergency())).advisor;
+  const accepted = (advisor: unknown) => requestSchema.safeParse({ ...base(), advisor }).success;
+
+  it('real fictional sessions pass', () => {
+    expect(accepted(wire())).toBe(true);
+  });
+
+  it('progress claiming provider verification is refused, as a saved session would be', () => {
+    const w = wire();
+    w.progress[0] = { ...w.progress[0], provenance: 'provider_verified' };
+    expect(accepted(w)).toBe(false);
+  });
+
+  it('facts claiming a provider import or verification are refused', () => {
+    const fact = () => {
+      const w = wire();
+      const i = w.ledger.findIndex((f: { field: string }) => f.field === 'emergencySavings');
+      return { w, i };
+    };
+    const verified = fact();
+    // Internally consistent forgeries, which the fact schema alone accepts.
+    verified.w.ledger[verified.i] = {
+      ...verified.w.ledger[verified.i],
+      proposedBy: 'provider',
+      provenance: 'provider_verified',
+      source: { kind: 'provider_import', ref: 'plaid_item_1' },
+    };
+    expect(accepted(verified.w)).toBe(false);
+    const imported = fact();
+    imported.w.ledger[imported.i] = {
+      ...imported.w.ledger[imported.i],
+      proposedBy: 'provider',
+      source: { kind: 'provider_import', ref: 'plaid_item_1' },
+    };
+    expect(accepted(imported.w)).toBe(false);
+  });
+});

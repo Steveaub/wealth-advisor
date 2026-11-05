@@ -29,6 +29,18 @@ export const advisorStateSchema = z
     for (const value of advisorIds(s))
       if (!isOpaqueRef(value))
         ctx.addIssue({ code: 'custom', message: 'Identifiers must be opaque references' });
+    // Nothing in the fictional demo is imported from or verified by a provider. State claiming
+    // otherwise is not the app's, exactly as a saved session claiming it is refused on load.
+    if (
+      s.progress.some((p) => p.provenance === 'provider_verified') ||
+      s.ledger.some(
+        (f) =>
+          f.provenance === 'provider_verified' ||
+          f.proposedBy === 'provider' ||
+          f.source.kind === 'provider_import',
+      )
+    )
+      ctx.addIssue({ code: 'custom', message: 'Provider-verified records are not accepted' });
   });
 export type AdvisorState = z.infer<typeof advisorStateSchema>;
 
