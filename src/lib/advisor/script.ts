@@ -19,10 +19,13 @@ interface Step {
   reply: string;
   facts?: FactSpec[];
   goal?: GoalSpec;
+  /** The goal's kind; home unless stated. */
+  goalKind?: 'home' | 'retirement';
   intents?: AdvisorTurn['intents'];
 }
 
 export const HOME_GOAL_ID = 'goal:home';
+export const RETIREMENT_GOAL_ID = 'goal:retirement';
 
 /** Walkthrough messages in order; the UI can offer them as suggestions in scripted mode. */
 export const GOLDEN_SCRIPT: readonly Step[] = [
@@ -225,15 +228,102 @@ export const EMERGENCY_SCRIPT: readonly Step[] = [
   },
 ];
 
-export type Journey = 'home' | 'emergency';
+/**
+ * Guided retirement walkthrough (R1): goal → numbers → options → a plan. Freedom figures come
+ * from calculateFreedom at the illustrative withdrawal rate; nothing here predicts growth or a
+ * retirement date. The household's numbers match the other walkthroughs.
+ */
+export const RETIREMENT_SCRIPT: readonly Step[] = [
+  {
+    id: 'goal',
+    message: 'We want to plan for retirement in about 20 years.',
+    reply:
+      "Retirement in about 20 years: I've noted it for you to review. I won't predict a date or market returns; I'll show how much of each year your investments could cover today, at an illustrative 4% withdrawal rate. To start: how much is invested, what yearly lifestyle do you want in retirement, what comes in and goes out each month, how much is in emergency savings, and how much do you plan to save each month?",
+    goal: { targetInMonths: 240, evidence: 'plan for retirement in about 20 years' },
+    goalKind: 'retirement',
+    intents: [{ type: 'ask', field: 'eligibleInvestments' }],
+  },
+  {
+    id: 'numbers',
+    message:
+      'We have $90,000 invested and want a $100,000 a year lifestyle in retirement. We take home $8,500 a month. Necessities are $4,000, other bills are $500, meals out and fun are $1,000 and travel is $700. We have $12,000 in emergency savings and plan to save $1,500 a month.',
+    reply:
+      'Thanks. Once you confirm these, Freedom shows your Lifestyle coverage: how much of each year your investments could pay for, without working. Then ask me how you could improve it.',
+    facts: [
+      { field: 'eligibleInvestments', value: 9_000_000, evidence: '$90,000 invested' },
+      {
+        field: 'desiredLifestyleSpending',
+        value: 10_000_000,
+        period: 'annual',
+        evidence: '$100,000 a year lifestyle in retirement',
+      },
+      {
+        field: 'takeHomeIncome',
+        value: 850_000,
+        period: 'monthly',
+        evidence: 'take home $8,500 a month',
+      },
+      {
+        field: 'essentialSpending',
+        value: 400_000,
+        period: 'monthly',
+        evidence: 'Necessities are $4,000',
+      },
+      {
+        field: 'committedSpending',
+        value: 50_000,
+        period: 'monthly',
+        evidence: 'other bills are $500',
+      },
+      {
+        field: 'diningEntertainmentSpending',
+        value: 100_000,
+        period: 'monthly',
+        evidence: 'meals out and fun are $1,000',
+      },
+      {
+        field: 'discretionaryTravelSpending',
+        value: 70_000,
+        period: 'monthly',
+        evidence: 'travel is $700',
+      },
+      { field: 'emergencySavings', value: 1_200_000, evidence: '$12,000 in emergency savings' },
+      {
+        field: 'savingsContribution',
+        value: 150_000,
+        period: 'monthly',
+        evidence: 'plan to save $1,500 a month',
+      },
+    ],
+    intents: [{ type: 'show', view: 'freedom' }],
+  },
+  {
+    id: 'options',
+    message: 'How could we improve our coverage?',
+    reply:
+      'Here is what each monthly amount would add, as a plain sum before any growth, and what it leaves for other goals. Nothing is invested until you accept a plan step.',
+    intents: [{ type: 'compare', scenarioIds: ['invest-planned', 'invest-all'] }],
+  },
+  {
+    id: 'choose',
+    message: "Let's invest our planned savings.",
+    reply:
+      'Here is the plan. Nothing starts until you accept the step, and you can report each contribution as you go.',
+    intents: [{ type: 'propose_actions', scenarioId: 'invest-planned' }],
+  },
+];
+
+export type Journey = 'home' | 'emergency' | 'retirement';
 
 /** Every scripted walkthrough, keyed by the goal the person chose. */
 export const JOURNEY_SCRIPTS: Record<Journey, readonly Step[]> = {
   home: GOLDEN_SCRIPT,
   emergency: EMERGENCY_SCRIPT,
+  retirement: RETIREMENT_SCRIPT,
 };
 
 const EMERGENCY_WISH = /\bemergency (savings|fund|cash|reserve)\b/i;
+const RETIREMENT_WISH = /\bretire(ment)?\b/i;
 
 /**
  * Which walkthrough the conversation is on, so suggestions stay relevant: a home goal means
@@ -241,7 +331,9 @@ const EMERGENCY_WISH = /\bemergency (savings|fund|cash|reserve)\b/i;
  */
 export function journeyFor(userMessages: readonly string[], goalKinds: readonly string[]): Journey {
   if (goalKinds.includes('home')) return 'home';
+  if (goalKinds.includes('retirement')) return 'retirement';
   if (userMessages.some((m) => EMERGENCY_WISH.test(m))) return 'emergency';
+  if (userMessages.some((m) => RETIREMENT_WISH.test(m))) return 'retirement';
   return 'home';
 }
 
@@ -260,6 +352,7 @@ function turn(
   facts: FactSpec[] = [],
   goal?: GoalSpec,
   intents: AdvisorTurn['intents'] = [],
+  goalKind: 'home' | 'retirement' = 'home',
 ): AdvisorTurn {
   const proposed: ProposedFact[] = facts.map((f) => ({
     id: `${turnId}:${f.field}`,
@@ -271,7 +364,11 @@ function turn(
     turnId,
   }));
   const goals: ProposedGoal[] = goal
-    ? [{ id: HOME_GOAL_ID, kind: 'home', name: 'Home', ...goal, turnId }]
+    ? [
+        goalKind === 'retirement'
+          ? { id: RETIREMENT_GOAL_ID, kind: 'retirement', name: 'Retirement', ...goal, turnId }
+          : { id: HOME_GOAL_ID, kind: 'home', name: 'Home', ...goal, turnId },
+      ]
     : [];
   return { mode: 'scripted', reply, facts: proposed, goals, intents, notice: SCRIPTED_NOTICE };
 }
@@ -357,14 +454,16 @@ function openingHomeGoal(message: string, turnId: string): AdvisorTurn | null {
 /** The scripted reply for `message`, or null when the script does not cover it. */
 export function scriptedTurn(message: string, turnId: string): AdvisorTurn | null {
   const said = normalize(message);
-  const step = [...GOLDEN_SCRIPT, ...EMERGENCY_SCRIPT].find((s) => normalize(s.message) === said);
+  const step = [...GOLDEN_SCRIPT, ...EMERGENCY_SCRIPT, ...RETIREMENT_SCRIPT].find(
+    (s) => normalize(s.message) === said,
+  );
   if (step) {
     // Evidence must be an exact quote of what was sent, including quote style.
     const evidence = (e: string) => (message.includes(e) ? e : null);
     const facts = step.facts?.filter((f) => evidence(f.evidence));
     if (facts?.length !== step.facts?.length || (step.goal && !evidence(step.goal.evidence)))
       return null;
-    return turn(turnId, step.reply, step.facts, step.goal, step.intents);
+    return turn(turnId, step.reply, step.facts, step.goal, step.intents, step.goalKind);
   }
   const opening = openingHomeGoal(message, turnId);
   if (opening) return opening;

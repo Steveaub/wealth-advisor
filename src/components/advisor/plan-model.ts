@@ -5,7 +5,7 @@ import {
   type ActionView,
   type ProgressEntry,
 } from '@/lib/actions/contracts';
-import { RESERVE_BUCKET, bucketBalanceCents } from '@/lib/actions/lifecycle';
+import { INVESTMENTS_BUCKET, RESERVE_BUCKET, bucketBalanceCents } from '@/lib/actions/lifecycle';
 import type { Finding } from '@/lib/advice/contracts';
 import { FACT_FIELDS, type FactField } from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
@@ -43,6 +43,7 @@ export interface PlanModel {
 
 function bucketName(bucket: string, goals: readonly Goal[]) {
   if (bucket === RESERVE_BUCKET) return 'emergency cash';
+  if (bucket === INVESTMENTS_BUCKET) return 'investments';
   const g = goals.find((x) => x.id === bucket);
   return g ? `the ${g.name.toLowerCase()} fund` : 'the goal fund';
 }
@@ -60,7 +61,9 @@ function reportedBalance(d: Derived, bucket: string, changes: readonly GoalChang
   const fromReports =
     bucket === RESERVE_BUCKET
       ? d.inputs.sources.emergencySavings?.provenance.includes('user_reported_change') === true
-      : changes.some((c) => c.goalId === bucket && c.provenance === 'user_reported');
+      : bucket === INVESTMENTS_BUCKET
+        ? d.inputs.sources.eligibleInvestments?.provenance.includes('user_reported_change') === true
+        : changes.some((c) => c.goalId === bucket && c.provenance === 'user_reported');
   return { balance, reported: fromReports };
 }
 
@@ -125,7 +128,12 @@ export function planModel(app: PlanApp, d: Derived): PlanModel {
         ? reportedBalance(d, a.targetBucket, app.goalChanges)
         : null;
     const isTarget = view.progress === 'target_reached_reported';
-    const name = a.targetBucket === RESERVE_BUCKET ? 'Reserve' : 'Home';
+    const name =
+      a.targetBucket === RESERVE_BUCKET
+        ? 'Reserve'
+        : a.targetBucket === INVESTMENTS_BUCKET
+          ? 'Investments'
+          : 'Home';
     return {
       action: a,
       view,
@@ -226,6 +234,7 @@ export function tradeoffLines(
 
 export function compareReady(c: Comparison | null) {
   if (c === null) return false;
+  if (c.kind === 'retirement') return c.options.length > 0;
   return c.kind === 'reserve' ? c.rows.length > 0 : c.rows.some((r) => r.summary);
 }
 
@@ -247,8 +256,11 @@ function headlines(m: PictureModel): Record<string, string> {
     out['Reserve target'] = m.safety.target;
     out['Still needed for reserve'] = m.safety.gap;
   }
-  if (m.freedom.status === 'ready')
-    out['Lifestyle coverage'] = `${m.freedom.funded} of 12 months per year`;
+  if (m.freedom.status === 'ready') {
+    const tag = m.freedom.reported ? ` (${NOT_VERIFIED})` : '';
+    out['Eligible investments'] = `${m.freedom.investments}${tag}`;
+    out['Lifestyle coverage'] = `${m.freedom.funded} of 12 months per year${tag}`;
+  }
   for (const g of m.goals) if (g.verdict) out[g.name] = g.verdict;
   return out;
 }

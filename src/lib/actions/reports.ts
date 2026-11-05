@@ -15,7 +15,7 @@ import {
   type Action,
   type ProgressEntry,
 } from './contracts';
-import { RESERVE_BUCKET } from './lifecycle';
+import { INVESTMENTS_BUCKET, RESERVE_BUCKET } from './lifecycle';
 
 /**
  * Decisions and reports (spec §4.5). Pure: each returns a new plan state or throws
@@ -183,16 +183,23 @@ export function reportContribution(
   const ahead = isAheadOfPlan(s, a, deps);
   let { ledger, goals, goalChanges } = s;
   let factId: string | undefined;
-  if (a.targetBucket === RESERVE_BUCKET) {
-    const current = resolveFacts(ledger).fields.emergencySavings;
+  if (a.targetBucket === RESERVE_BUCKET || a.targetBucket === INVESTMENTS_BUCKET) {
+    // A balance fact: a new confirmed manual fact (current resolved value + amount), labeled as
+    // the person's reported change. The ledger is append-only, so earlier values stay on record.
+    const field = a.targetBucket === RESERVE_BUCKET ? 'emergencySavings' : 'eligibleInvestments';
+    const current = resolveFacts(ledger).fields[field];
     if (current?.state !== 'confirmed' || typeof current.value !== 'number')
-      throw new ReportRejected('Confirm your current emergency cash before reporting a change.');
+      throw new ReportRejected(
+        field === 'emergencySavings'
+          ? 'Confirm your current emergency cash before reporting a change.'
+          : 'Confirm your current investments before reporting a change.',
+      );
     factId = `${operationId}fact`;
     ledger = recordManualEntry(
       ledger,
       {
         id: factId,
-        field: 'emergencySavings',
+        field,
         value: current.value + amountCents,
         estimated: false,
         provenance: 'user_reported_change',

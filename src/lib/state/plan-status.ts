@@ -1,12 +1,12 @@
 import { money } from '@/components/format';
 import type { Action } from '@/lib/actions/contracts';
-import { buildPlan, type Finding } from '@/lib/advice/contracts';
+import { buildInvestmentPlan, buildPlan, type Finding } from '@/lib/advice/contracts';
 import type { PlanningInputs } from '@/lib/profile/planning';
 import type { ScenarioOutcome } from '@/lib/scenarios/contracts';
 import { runReserveScenario } from '@/lib/scenarios/reserve';
 import { runHomeScenario } from '@/lib/scenarios/run';
 import type { AppState } from './contracts';
-import { planFindings, type Comparison } from './compare';
+import { planFindings, type Comparison, type RetirementComparison } from './compare';
 
 export type PlanStatus =
   | { status: 'current' }
@@ -92,6 +92,7 @@ export function planStatus(
 ): PlanStatus {
   const accepted = app.actions.filter((a) => a.decision === 'accepted');
   if (!app.selectedScenarioId || !accepted.length) return { status: 'current' };
+  if (comparison?.kind === 'retirement') return retirementStatus(app, comparison, accepted);
   const row = comparison?.rows.find((r) => r.scenario.id === app.selectedScenarioId);
   if (!row)
     return {
@@ -159,6 +160,43 @@ export function planStatus(
     .filter((a) => SCHEDULED.includes(a.kind))
     .some((a) => {
       const now = expected.find((f) => f.id === a.id);
+      return !now || shape(now) !== shape(a);
+    });
+  return stale ? CHANGED : { status: 'current' };
+}
+
+/**
+ * Retirement plans have one monthly investment step and no months. Reports raise the investments
+ * balance but never the step's amount or target, so the step is out of date only when the
+ * amount no longer fits or its target (the lifestyle at the withdrawal rate) changed.
+ */
+function retirementStatus(
+  app: Pick<AppState, 'selectedScenarioId'>,
+  c: RetirementComparison,
+  accepted: readonly Action[],
+): PlanStatus {
+  const option = c.options.find((o) => o.id === app.selectedScenarioId);
+  const scenario = c.scenarios.find((x) => x.id === app.selectedScenarioId);
+  if (!option || !scenario)
+    return {
+      status: 'unavailable',
+      text: 'This plan can no longer be checked against your numbers. Review your goal and numbers before relying on it.',
+    };
+  if (!option.fits)
+    return {
+      status: 'infeasible',
+      text: `This plan no longer fits your numbers: only ${money(c.availableCents)} a month is available to save, less than this plan invests. Your accepted steps are kept until you choose a plan that fits.`,
+    };
+  if (c.investmentsCents >= c.targetPortfolioCents)
+    return {
+      status: 'complete',
+      text: 'Your investments reach the amount that would cover 12 of 12 months a year at the illustrative withdrawal rate, based on what you reported.',
+    };
+  const fresh = buildInvestmentPlan(scenario, c);
+  const stale = accepted
+    .filter((a) => a.kind === 'contribution')
+    .some((a) => {
+      const now = fresh.find((f) => f.id === a.id);
       return !now || shape(now) !== shape(a);
     });
   return stale ? CHANGED : { status: 'current' };

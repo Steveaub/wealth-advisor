@@ -2,7 +2,13 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { customReserveScenario } from '@/lib/scenarios/reserve';
-import { compareHome, compareReserve } from '@/lib/state/compare';
+import { customInvestScenario } from '@/lib/scenarios/retirement';
+import {
+  compareHome,
+  compareReserve,
+  compareRetirement,
+  hasReadyOption,
+} from '@/lib/state/compare';
 import { useAppStore } from '@/lib/state/use-app-store';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
@@ -13,6 +19,7 @@ import { opener, pictureModel, type PictureModel } from './picture-model';
 import { findingText, findingsNeedPlan, whatChanged } from './plan-model';
 import { PlanPane, proposeScenario } from './plan-pane';
 import type { AdvisorTurn } from '@/lib/advisor/contracts';
+import type { Scenario } from '@/lib/scenarios/contracts';
 import { QuickNumbersCard } from './quick-numbers-card';
 import { WhatChanged, type Change } from './what-changed';
 
@@ -39,17 +46,33 @@ export function AdvisorShell() {
     () => pictureModel(derived, app.goals, app.goalChanges),
     [derived, app.goals, app.goalChanges],
   );
-  // An emergency-savings amount the person typed; chosen ones are kept with the plan.
-  const [customReserve, setCustomReserve] = useState<number | null>(null);
-  const comparison = useMemo(
-    () =>
+  // A monthly amount the person typed for the current options; chosen ones are kept with the plan.
+  const [customAmount, setCustomAmount] = useState<number | null>(null);
+  const comparison = useMemo(() => {
+    const chosen = app.scenarios.filter((s) => s.id === app.selectedScenarioId);
+    const typed = (make: (cents: number) => Scenario) => [
+      ...chosen,
+      ...(customAmount ? [make(customAmount)] : []),
+    ];
+    // One comparison applies: a home goal's, else a retirement goal's, else emergency savings.
+    return (
       compareHome(derived.inputs, derived.engine, app.goals) ??
-      compareReserve(derived.inputs, derived.engine, app.goals, app.actions, [
-        ...app.scenarios.filter((s) => s.id === app.selectedScenarioId),
-        ...(customReserve ? [customReserveScenario(customReserve)] : []),
-      ]),
-    [derived, app.goals, app.actions, app.scenarios, app.selectedScenarioId, customReserve],
-  );
+      compareRetirement(
+        derived.inputs,
+        derived.engine,
+        app.goals,
+        app.actions,
+        typed(customInvestScenario),
+      ) ??
+      compareReserve(
+        derived.inputs,
+        derived.engine,
+        app.goals,
+        app.actions,
+        typed(customReserveScenario),
+      )
+    );
+  }, [derived, app.goals, app.actions, app.scenarios, app.selectedScenarioId, customAmount]);
 
   // "What changed" (S9): diff the previous and current engine views once per change. Derived
   // during render from the previous value, so nothing is stored or replayed after a reload.
@@ -86,7 +109,7 @@ export function AdvisorShell() {
     compareOpen ||
     app.actions.length > 0 ||
     findingsNeedPlan(derived.findings) ||
-    comparison?.rows.some((r) => r.outcome.status === 'ready')
+    hasReadyOption(comparison)
       ? (['plan'] as const)
       : []),
   ];
@@ -153,7 +176,7 @@ export function AdvisorShell() {
               setEntry(null);
               setPlanAsked(false);
               setCompareOpen(false);
-              setCustomReserve(null);
+              setCustomAmount(null);
               setTab('chat');
             }}
           >
@@ -277,7 +300,7 @@ export function AdvisorShell() {
                   comparison={comparison}
                   open={compareOpen}
                   onOpen={setCompareOpen}
-                  onCustomReserve={setCustomReserve}
+                  onCustomAmount={setCustomAmount}
                   dispatch={dispatch}
                 />
               </section>

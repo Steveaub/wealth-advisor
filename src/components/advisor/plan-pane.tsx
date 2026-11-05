@@ -1,9 +1,14 @@
 'use client';
 import { useState } from 'react';
 import { money } from '@/components/format';
-import { buildPlan, type Finding } from '@/lib/advice/contracts';
+import { buildInvestmentPlan, buildPlan, type Finding } from '@/lib/advice/contracts';
 import type { AppState } from '@/lib/state/contracts';
-import { planFindings, type Comparison, type ScenarioRow } from '@/lib/state/compare';
+import {
+  canChooseInvestment,
+  planFindings,
+  type Comparison,
+  type ScenarioRow,
+} from '@/lib/state/compare';
 import type { Derived } from '@/lib/state/derive';
 import { planStatus } from '@/lib/state/plan-status';
 import type { AppAction } from '@/lib/state/reducer';
@@ -14,6 +19,7 @@ import { needs } from './labels';
 import { compareReady, findingText, planModel } from './plan-model';
 import type { PictureModel } from './picture-model';
 import { ReserveCompare } from './reserve-compare';
+import { RetirementCompare } from './retirement-compare';
 import { ScenarioCompare } from './scenario-compare';
 
 const SEVERITY: Record<Finding['severity'], string> = {
@@ -22,11 +28,14 @@ const SEVERITY: Record<Finding['severity'], string> = {
   consider: 'Consider',
 };
 
-function compareNeeds(c: Comparison | null, hasGoals: boolean): string {
+function compareNeeds(c: Comparison | null, goalKinds: readonly string[]): string {
   if (!c)
-    return hasGoals
-      ? 'Needs: a confirmed home goal with its target, savings, target month and housing costs'
-      : 'Needs: your income, spending and emergency savings, confirmed';
+    return goalKinds.includes('retirement')
+      ? 'Needs: your investments, desired lifestyle, income and spending, confirmed'
+      : goalKinds.length
+        ? 'Needs: a confirmed home goal with its target, savings, target month and housing costs'
+        : 'Needs: your income, spending and emergency savings, confirmed';
+  if (c.kind === 'retirement') return 'No comparison is available yet';
   for (const r of c.rows) if (r.outcome.status === 'blocked') return needs(r.outcome.missing);
   return 'No comparison is available yet';
 }
@@ -41,6 +50,14 @@ export function proposeScenario(
   findings: Derived['findings'],
   dispatch: (a: AppAction) => void,
 ): boolean {
+  if (comparison.kind === 'retirement') {
+    const scenario = comparison.scenarios.find((s) => s.id === scenarioId);
+    if (!scenario || !canChooseInvestment(comparison, scenarioId)) return false;
+    dispatch({ type: 'setScenarios', scenarios: comparison.scenarios });
+    dispatch({ type: 'selectScenario', id: scenario.id });
+    dispatch({ type: 'proposePlan', actions: buildInvestmentPlan(scenario, comparison) });
+    return true;
+  }
   const row = comparison.rows.find((r) => r.scenario.id === scenarioId);
   if (row?.outcome.status !== 'ready') return false;
   let actions;
@@ -63,7 +80,7 @@ export function PlanPane({
   comparison,
   open,
   onOpen,
-  onCustomReserve,
+  onCustomAmount,
   dispatch,
 }: {
   app: AppState;
@@ -73,8 +90,8 @@ export function PlanPane({
   /** Controlled, so the advisor's compare intent can open it. */
   open: boolean;
   onOpen: (open: boolean) => void;
-  /** Adds an emergency-savings option at an amount the person typed. */
-  onCustomReserve: (monthlyCents: number) => void;
+  /** Adds an option at a monthly amount the person typed. */
+  onCustomAmount: (monthlyCents: number) => void;
   dispatch: (a: AppAction) => void;
 }) {
   const [error, setError] = useState('');
@@ -82,9 +99,12 @@ export function PlanPane({
     comparison?.kind === 'home' ? app.goals.find((g) => g.id === comparison.goalId) : undefined;
   const chosen = app.scenarios.find((s) => s.id === app.selectedScenarioId);
   const status = planStatus(app, comparison, derived.findings, derived.inputs);
-  const preliminaryInputs = comparison?.rows.some(
-    (r) => r.outcome.status === 'ready' && r.outcome.result.inputsBasis === 'preliminary',
-  );
+  const preliminaryInputs =
+    comparison?.kind === 'retirement'
+      ? comparison.inputsBasis === 'preliminary'
+      : comparison?.rows.some(
+          (r) => r.outcome.status === 'ready' && r.outcome.result.inputsBasis === 'preliminary',
+        );
 
   function choose(scenarioId: string) {
     if (!comparison || !proposeScenario(comparison, scenarioId, derived.findings, dispatch))
@@ -141,7 +161,14 @@ export function PlanPane({
                 selectedId={app.selectedScenarioId}
                 ledger={app.ledger}
                 onChoose={(row: ScenarioRow) => choose(row.scenario.id)}
-                onCustom={onCustomReserve}
+                onCustom={onCustomAmount}
+              />
+            ) : comparison.kind === 'retirement' ? (
+              <RetirementCompare
+                comparison={comparison}
+                selectedId={app.selectedScenarioId}
+                onChoose={choose}
+                onCustom={onCustomAmount}
               />
             ) : (
               <ScenarioCompare
@@ -158,7 +185,7 @@ export function PlanPane({
           <p className={styles.needs}>
             {compareNeeds(
               comparison,
-              app.goals.some((g) => g.status !== 'discarded'),
+              app.goals.filter((g) => g.status !== 'discarded').map((g) => g.kind),
             )}
           </p>
         ))}
@@ -169,9 +196,11 @@ export function PlanPane({
             Your plan
             {comparison?.kind === 'reserve' && chosen?.levers.monthlySetAsideCents
               ? `: ${money(chosen.levers.monthlySetAsideCents)} a month to emergency savings`
-              : app.selectedScenarioId
-                ? ` (scenario ${app.selectedScenarioId})`
-                : ''}
+              : comparison?.kind === 'retirement' && chosen?.levers.monthlySetAsideCents
+                ? `: invest ${money(chosen.levers.monthlySetAsideCents)} a month`
+                : app.selectedScenarioId
+                  ? ` (scenario ${app.selectedScenarioId})`
+                  : ''}
           </h3>
           {status.status === 'complete' && (
             <p className={styles.muted} data-plan-status="complete">

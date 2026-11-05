@@ -212,6 +212,11 @@ export function PicturePane({
             <section className={styles.layer} aria-labelledby="freedom-title">
               <h3 id="freedom-title">
                 Freedom
+                {freedom.status === 'ready' && freedom.reported && (
+                  <span className={styles.reported} data-testid={TEST_IDS.provenanceBadge}>
+                    {REPORTED}
+                  </span>
+                )}
                 {freedom.status === 'ready' && freedom.preliminary && (
                   <span className={styles.tag}>
                     Preliminary — includes unconfirmed or estimated numbers
@@ -227,6 +232,11 @@ export function PicturePane({
                     testId={TEST_IDS.freedomFunded}
                   />
                   <Figure label="Yearly amount at 4%" value={freedom.annualFunding} />
+                  <Figure
+                    label="Eligible investments"
+                    value={freedom.investments}
+                    testId={TEST_IDS.freedomInvestments}
+                  />
                 </div>
               ) : (
                 <p className={styles.needs} data-testid={TEST_IDS.freedomBlocked}>
@@ -326,8 +336,9 @@ function GoalRow({
               type: 'updateGoal',
               id: goal.id,
               patch: {
-                targetCents: values.targetCents,
-                savedCents: values.savedCents,
+                ...(goal.kind === 'retirement'
+                  ? {}
+                  : { targetCents: values.targetCents, savedCents: values.savedCents }),
                 targetMonth: month || null,
                 ...(goal.kind === 'home'
                   ? {
@@ -342,14 +353,19 @@ function GoalRow({
             setEditing(false);
           }}
         >
-          <label className={styles.field}>
-            Target ($)
-            <input name="target" inputMode="decimal" defaultValue={amount(goal.targetCents)} />
-          </label>
-          <label className={styles.field}>
-            Already saved for it ($)
-            <input name="saved" inputMode="decimal" defaultValue={amount(goal.savedCents)} />
-          </label>
+          {/* Retirement is measured by Lifestyle coverage, never a lump-sum target. */}
+          {goal.kind !== 'retirement' && (
+            <>
+              <label className={styles.field}>
+                Target ($)
+                <input name="target" inputMode="decimal" defaultValue={amount(goal.targetCents)} />
+              </label>
+              <label className={styles.field}>
+                Already saved for it ($)
+                <input name="saved" inputMode="decimal" defaultValue={amount(goal.savedCents)} />
+              </label>
+            </>
+          )}
           <label className={styles.field}>
             Target month (YYYY-MM)
             <input name="targetMonth" defaultValue={goal.targetMonth ?? ''} />
