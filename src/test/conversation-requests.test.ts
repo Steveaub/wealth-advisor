@@ -511,3 +511,30 @@ describe('Codex PR #45 review: no misreadings of amounts, reports or choices', (
     ).toEqual(['not_a_choice']);
   });
 });
+
+describe('Codex PR #45 review of f28f823: only monthly amounts are tried', () => {
+  it.each([
+    'What if we saved $1,000 a year?',
+    'What if we saved $12,000 per year?',
+    'What if we put $250 every week toward it?',
+    'What if we saved $5,000 annually?',
+    'What if we saved $500 per paycheck?',
+  ])('%s → nothing tried, never converted', (message) => {
+    const app = play(EMERGENCY_SCRIPT, 2);
+    const reqs = localRequests(message, ctx(app));
+    expect(validateRequests(reqs, ctx(app), message).intents).toEqual([]);
+    // The model quoting only the amount is refused the same way.
+    const evidence = /\$[\d,]+/.exec(message)![0];
+    expect(valid([{ type: 'try_amount', evidence }], app, message).dropped).toEqual([
+      'not_monthly',
+    ]);
+  });
+
+  it('monthly or unstated periods still work', () => {
+    const app = play(EMERGENCY_SCRIPT, 2);
+    for (const message of ['What if we saved $1,000 a month?', 'What if we saved $1,000?'])
+      expect(validateRequests(localRequests(message, ctx(app)), ctx(app), message).intents).toEqual(
+        [{ type: 'try_amount', monthlyCents: 100_000 }],
+      );
+  });
+});

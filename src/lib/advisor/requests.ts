@@ -45,6 +45,7 @@ export type DropReason =
   | 'amount_out_of_range'
   | 'several_drafts'
   | 'not_a_choice'
+  | 'not_monthly'
   | 'too_many';
 
 type Intent = AdvisorTurn['intents'][number];
@@ -68,6 +69,23 @@ function tokenAt(text: string, index: number): string | null {
  * amount in the message: "$5" quoted from "$500", or "$2.5" from "$2.5k", is refused
  * (Codex PR #45). A model can never supply a number the person did not say.
  */
+/** A period other than a month: yearly, weekly, daily, quarterly, per paycheck and the like. */
+const NON_MONTHLY =
+  /^[^.?!$]{0,25}?\b(?:(?:a|an|per|each|every)\s+(?:year|yr|annum|week|wk|day|quarter|fortnight|paycheck|pay ?check|pay period)|annually|yearly|weekly|bi-?weekly|daily|quarterly|semi-?monthly|twice a month)\b/i;
+
+/**
+ * Whether the person stated a non-monthly period right after the quoted amount, wherever the
+ * quote occurs ("$1,000 a year", "$250 every week"). Only monthly amounts are tried.
+ */
+export function statedNonMonthly(evidence: string, message: string): boolean {
+  for (let at = message.indexOf(evidence); at >= 0; at = message.indexOf(evidence, at + 1)) {
+    const token = [...evidence.matchAll(new RegExp(MONEY_TOKEN.source, 'gi'))][0];
+    const end = at + (token ? token.index! + token[0].length : evidence.length);
+    if (NON_MONTHLY.test(message.slice(end))) return true;
+  }
+  return false;
+}
+
 export function quotedCents(evidence: string | undefined, message: string): number | null {
   if (!evidence) return null;
   const tokens = [...evidence.matchAll(new RegExp(MONEY_TOKEN.source, 'gi'))];
@@ -141,6 +159,9 @@ export function validateRequests(
         const cents = quotedCents(r.evidence, message);
         if (cents === null) return 'amount_not_quoted';
         if (cents <= 0 || cents > MAX_CENTS) return 'amount_out_of_range';
+        // Options are monthly. A yearly, weekly or other stated period is never converted (the
+        // intake rule: ask instead), so the amount is not tried at all (Codex PR #45).
+        if (statedNonMonthly(r.evidence!, message)) return 'not_monthly';
         return { type: 'try_amount', monthlyCents: cents };
       }
       case 'choose_option': {
