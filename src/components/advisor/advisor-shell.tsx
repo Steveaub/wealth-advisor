@@ -2,10 +2,12 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { activeComparison, hasReadyOption } from '@/lib/state/compare';
+import { letterId } from '@/lib/state/reducer';
 import { useAppStore } from '@/lib/state/use-app-store';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
 import { ChatPane } from './chat-pane';
+import { ConfirmCard, type Draft } from './confirm-card';
 import { Landing, type Entry } from './landing';
 import { PicturePane } from './picture-pane';
 import { opener, pictureModel, type PictureModel } from './picture-model';
@@ -40,6 +42,9 @@ export function AdvisorShell() {
   );
   // A monthly amount the person typed for the current options; chosen ones are kept with the plan.
   const [customAmount, setCustomAmount] = useState<number | null>(null);
+  // A step the advisor asked the person to accept, or a contribution they described: a card
+  // in the chat that changes nothing until they click.
+  const [draft, setDraft] = useState<Draft | null>(null);
   // One comparison applies (home, else retirement, else emergency savings), chosen exactly as the
   // server-side advisor context chooses it.
   const comparison = useMemo(
@@ -88,6 +93,16 @@ export function AdvisorShell() {
   ];
   const active: Tab = visible.includes(tab) ? tab : 'chat';
 
+  /** An option's label in the active comparison, or null when it is not there. */
+  function optionLabel(id: string): string | null {
+    if (!comparison) return null;
+    const scenarios =
+      comparison.kind === 'retirement'
+        ? comparison.scenarios
+        : comparison.rows.map((r) => r.scenario);
+    return scenarios.find((s) => s.id === id)?.label ?? null;
+  }
+
   function showPlan() {
     setPlanAsked(true);
     setTab('plan');
@@ -107,6 +122,14 @@ export function AdvisorShell() {
       // An explicit request reveals Plan even when the proposal cannot be built yet, so its
       // missing-input guidance is shown instead of leaving the person on Chat.
       if (intent.type === 'propose_actions') {
+        // Choosing replaces the plan, so with accepted steps the person is asked first, on a
+        // card in the chat (the view stays on Chat so the card is seen, on a phone too).
+        const label = optionLabel(intent.scenarioId);
+        if (app.actions.some((a) => a.decision === 'accepted') && label) {
+          setDraft({ kind: 'replace', optionId: intent.scenarioId, label });
+          setTab('chat');
+          continue;
+        }
         if (
           comparison &&
           proposeScenario(comparison, intent.scenarioId, derived.findings, dispatch)
@@ -114,6 +137,21 @@ export function AdvisorShell() {
           setCompareOpen(false);
         showPlan();
       }
+      // A monthly amount the person named: shown as an option, exactly as if typed in Plan.
+      if (intent.type === 'try_amount') {
+        setCustomAmount(intent.monthlyCents);
+        setCompareOpen(true);
+        showPlan();
+      }
+      if (intent.type === 'draft_accept') setDraft({ kind: 'accept', stepId: intent.stepId });
+      if (intent.type === 'draft_report')
+        setDraft({
+          kind: 'report',
+          stepId: intent.stepId,
+          amountCents: intent.amountCents,
+          // Fixed now, so repeated clicks on this card can never count twice.
+          operationId: letterId('report'),
+        });
     }
   }
 
@@ -150,6 +188,7 @@ export function AdvisorShell() {
               setPlanAsked(false);
               setCompareOpen(false);
               setCustomAmount(null);
+              setDraft(null);
               setTab('chat');
             }}
           >
@@ -229,6 +268,27 @@ export function AdvisorShell() {
                 opener={opener(model)}
                 firstMessage={firstMessage}
                 customAmount={customAmount}
+                confirm={
+                  draft && (
+                    <ConfirmCard
+                      key={
+                        draft.kind === 'report'
+                          ? draft.operationId
+                          : draft.kind === 'replace'
+                            ? `replace:${draft.optionId}`
+                            : draft.stepId
+                      }
+                      draft={draft}
+                      app={app}
+                      dispatch={dispatch}
+                      onChoose={(optionId) =>
+                        !!comparison &&
+                        proposeScenario(comparison, optionId, derived.findings, dispatch)
+                      }
+                      onDone={() => setDraft(null)}
+                    />
+                  )
+                }
                 dispatch={dispatch}
                 onIntents={applyIntents}
               />

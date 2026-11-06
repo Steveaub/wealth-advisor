@@ -41,6 +41,15 @@ function forwardedContextText(input: IntakeRequest): string[] {
   const context = contextForRequest(input);
   return context ? contextText(context) : [];
 }
+/**
+ * Requests per minute for this process: 20 unless ADVISOR_RATE_LIMIT_PER_MINUTE sets a whole
+ * number from 1 to 1000. Only the browser test server raises it, so its many journeys do not
+ * share one demo-sized bucket; the deployed project sets nothing and keeps 20.
+ */
+function perMinuteLimit(): number {
+  const n = Number(process.env.ADVISOR_RATE_LIMIT_PER_MINUTE);
+  return Number.isInteger(n) && n >= 1 && n <= 1000 ? n : 20;
+}
 let windowStart = 0,
   requests = 0,
   liveRequests = 0,
@@ -65,7 +74,7 @@ export async function POST(request: Request) {
     windowStart = Date.now();
     requests = 0;
   }
-  if (++requests > 20)
+  if (++requests > perMinuteLimit())
     return reply(
       {
         error:

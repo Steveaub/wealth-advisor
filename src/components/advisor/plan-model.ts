@@ -41,7 +41,7 @@ export interface PlanModel {
   done: ActionItem[];
 }
 
-function bucketName(bucket: string, goals: readonly Goal[]) {
+export function bucketName(bucket: string, goals: readonly Goal[]) {
   if (bucket === RESERVE_BUCKET) return 'emergency cash';
   if (bucket === INVESTMENTS_BUCKET) return 'investments';
   const g = goals.find((x) => x.id === bucket);

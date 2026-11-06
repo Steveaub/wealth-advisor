@@ -74,6 +74,23 @@ export const advisorTurnSchema = z
             })
             .strict(),
           z.object({ type: z.literal('explain'), findingId: z.string() }).strict(),
+          /** Show the options with a monthly amount the person named (a typed amount). */
+          z
+            .object({
+              type: z.literal('try_amount'),
+              monthlyCents: z.number().int().positive().max(100_000_000),
+            })
+            .strict(),
+          /** Ask the person, on a card, to accept a proposed step. Nothing changes until they do. */
+          z.object({ type: z.literal('draft_accept'), stepId: z.string().max(120) }).strict(),
+          /** Ask the person, on a card, to confirm a contribution they described. */
+          z
+            .object({
+              type: z.literal('draft_report'),
+              stepId: z.string().max(120),
+              amountCents: z.number().int().positive().max(100_000_000),
+            })
+            .strict(),
         ]),
       )
       .max(3),

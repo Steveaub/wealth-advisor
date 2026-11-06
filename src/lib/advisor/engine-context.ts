@@ -60,6 +60,8 @@ export interface AdvisorContext {
       decision: string;
       progress: string | null;
       amountCents: number | null;
+      /** Where a contribution goes: 'reserve', 'investments' or a goal id; null otherwise. */
+      targetBucket: string | null;
       targetCents: number | null;
       balanceCents: number | null;
       fromMonth: number | null;
@@ -244,6 +246,7 @@ export function contextFromApp(
             decision: a.decision,
             progress: d.views.get(a.id)?.progress ?? null,
             amountCents: a.amountCents ?? null,
+            targetBucket: a.targetBucket ?? null,
             targetCents: a.targetCents ?? null,
             balanceCents: a.targetBucket ? bucketBalanceCents(engine, a.targetBucket) : null,
             fromMonth: a.fromMonth ?? null,
@@ -268,7 +271,8 @@ export function contextFromWire(wire: unknown): AdvisorContext {
  * go through the same sensitive-text detector as the message (Codex PR #44 P1).
  */
 export function contextText(c: AdvisorContext): string[] {
-  const ids = new Set(['id', 'chosenOptionId', 'recommendedId']);
+  // Opaque references, checked by the schema rather than the text detector.
+  const ids = new Set(['id', 'chosenOptionId', 'recommendedId', 'targetBucket']);
   const out: string[] = [];
   const walk = (v: unknown, key = ''): void => {
     if (typeof v === 'string') {

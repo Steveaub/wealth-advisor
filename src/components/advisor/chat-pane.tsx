@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toIntakeState } from '@/lib/advisor/context';
 import { MODE_LABELS, advisorTurnSchema, type AdvisorTurn } from '@/lib/advisor/contracts';
 import { JOURNEY_SCRIPTS, journeyFor } from '@/lib/advisor/script';
@@ -25,6 +25,7 @@ export function ChatPane({
   opener,
   firstMessage,
   customAmount = null,
+  confirm = null,
   dispatch,
   onIntents,
 }: {
@@ -35,6 +36,8 @@ export function ChatPane({
   firstMessage?: string;
   /** A monthly amount typed into the options, sent so the server shows the same options. */
   customAmount?: number | null;
+  /** A confirmation card for a step the advisor asked about; shown under the review card. */
+  confirm?: ReactNode;
   dispatch: (a: AppAction) => void;
   onIntents: (intents: AdvisorTurn['intents']) => void;
 }) {
@@ -167,6 +170,7 @@ export function ChatPane({
           if (goalIds.length) dispatch({ type: 'discardGoals', ids: goalIds });
         }}
       />
+      {confirm}
       <form
         className={styles.composer}
         onSubmit={(e) => {
