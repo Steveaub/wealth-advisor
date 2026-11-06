@@ -75,6 +75,8 @@ npm exec next start --hostname 127.0.0.1 --port 3000
 
 The key exists in that server process environment; never print it or copy a Cloud proxy placeholder into Windows. In `/intake`, read the data disclosure and select both fictional-data consent and Google-processing consent. Live responses identify Gemini; failures identify local fallback. After stopping the server, `Remove-Item Env:GEMINI_API_KEY` and remove the two enablement variables or close the PowerShell window. No real financial details, account identifiers or personal information.
 
+To measure the live model on the fictional conversation evaluation set (about 60 paced calls, outcomes only, never in CI), run `npm run eval:gemini-live` in that same shell instead of starting the server. See [CONVERSATION_EVAL.md](CONVERSATION_EVAL.md).
+
 ## Five-minute founder conversation
 
 1. “I am married with 2 kids. I take home $8500 a month. I want to buy a home and retire.” Review and confirm household/income and both goals. Before confirmation, income must remain “Not confirmed.” Expect retirement's monthly-spending follow-up rather than a total nest-egg question.

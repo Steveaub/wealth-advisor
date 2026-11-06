@@ -45,6 +45,7 @@ export type DropReason =
   | 'amount_out_of_range'
   | 'several_drafts'
   | 'not_a_choice'
+  | 'not_asked'
   | 'not_monthly'
   | 'too_many';
 
@@ -177,6 +178,9 @@ export function validateRequests(
       case 'draft_accept': {
         const step = context?.plan?.steps.find((s) => s.id === r.stepId);
         if (!step) return 'unknown_step';
+        // The person must ask to accept, in this message and not negated, exactly as the local
+        // parser requires; a question about a step never brings up its accept card (PR 3 eval).
+        if (!ACCEPT.test(message) || NEGATED.test(message)) return 'not_asked';
         return step.decision === 'proposed'
           ? { type: 'draft_accept', stepId: step.id }
           : 'step_not_proposed';
@@ -215,6 +219,26 @@ const REPORT = new RegExp(
   String.raw`\b(?:we|i)(?:'ve| have)?\s+(?:just\s+)?(?:moved|put|saved|added|transferred|invested|contributed|deposited)\s+(${MONEY})`,
   'i',
 );
+/**
+ * A verb that moves money into a bucket, right before the amount: "I moved $500", "we put another
+ * $1,000". Such an amount is a contribution, never a balance (see contributedCents).
+ */
+const CONTRIBUTED = new RegExp(
+  String.raw`\b(?:moved|put|added|transferred|invested|contributed|deposited)\s+(?:in\s+)?(?:another\s+|an extra\s+)?(${MONEY})`,
+  'gi',
+);
+
+/**
+ * Every amount the message describes as money moved in (whether done, planned or imagined).
+ * The advisor turn never proposes one of these as a new emergency savings or investments
+ * balance, with or without a plan step to report it on (PR 3 eval).
+ */
+export function contributedCents(message: string): number[] {
+  return [...message.matchAll(CONTRIBUTED)]
+    .map((m) => quotedCents(m[1], message))
+    .filter((c): c is number => c !== null);
+}
+
 const ACCEPT =
   /\b(?:accept(?: it| that| the step)?|approve(?: it| that)?|add (?:it|that|the step) to (?:my|our) plan|yes,? (?:let'?s|please)? ?(?:do|add|accept) (?:it|that))\b/i;
 const CHOOSE = /\b(?:go with|choose|pick|let'?s do|we'?ll take|use)\b/i;

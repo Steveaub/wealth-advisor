@@ -3,7 +3,13 @@ import { fromIntakeFacts } from '@/lib/profile/intake-adapter';
 import { MAX_EVIDENCE_CHARS, redactSensitive } from '@/lib/profile/facts';
 import { advisorTurnSchema, type AdvisorTurn } from './contracts';
 import { contextForRequest } from './engine-context';
-import { localRequests, requestLine, validateRequests, type ModelRequest } from './requests';
+import {
+  contributedCents,
+  localRequests,
+  requestLine,
+  validateRequests,
+  type ModelRequest,
+} from './requests';
 import { scriptedTurn } from './script';
 
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
@@ -56,6 +62,35 @@ function fromIntake(r: IntakeResponse, now: Date): AdvisorTurn {
   });
 }
 
+/** Fields a contribution must never replace: the balances contributions are added to. */
+const BALANCES = new Set(['emergencySavings', 'eligibleInvestments']);
+
+/**
+ * "I put $500 into emergency savings" describes money moved in, not the new balance. Whatever
+ * proposed it (the model or the local matcher), a balance equal to such an amount is dropped,
+ * with or without a plan step to report it on. A different balance in the same message stays.
+ */
+function withoutContributionBalances(turn: AdvisorTurn, message: string): AdvisorTurn {
+  const moved = new Set(contributedCents(message));
+  if (!moved.size) return turn;
+  const facts = turn.facts.filter(
+    (f) => !(BALANCES.has(f.field) && typeof f.value === 'number' && moved.has(f.value)),
+  );
+  if (facts.length === turn.facts.length) return turn;
+  console.warn('[advisor] facts dropped: contribution_as_balance');
+  // The reply was written before the drop: its list of new notes may name the dropped balance,
+  // and with nothing left, "I've made notes" would be untrue. The review card lists what stays.
+  let reply = turn.reply.replace(PENDING_NOTES, '');
+  if (!facts.length && !turn.goals.length) reply = reply.replace(LOCAL_NOTES, '');
+  reply = reply.trim() || 'What else would you like to look at?';
+  return { ...turn, facts, reply };
+}
+
+const PENDING_NOTES =
+  /New notes awaiting your confirmation.*?They are not calculation inputs yet\.\s*/;
+const LOCAL_NOTES =
+  /I’ve made notes for you to review\. Nothing changes your calculations until you confirm it\.\s*/;
+
 /**
  * Applies conversational requests to a turn after validating them against the engine view
  * rebuilt for this request. Dropped requests are logged by reason only (never content).
@@ -67,6 +102,7 @@ function withRequests(
   requests: readonly ModelRequest[],
   request: TurnRequest,
 ): AdvisorTurn {
+  turn = withoutContributionBalances(turn, request.message);
   if (!requests.length) return turn;
   const { intents, dropped } = validateRequests(
     requests,

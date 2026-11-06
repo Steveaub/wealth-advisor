@@ -94,9 +94,13 @@ export function proposedFact(
   evidence = quote;
   if (
     field.startsWith('monthly') &&
-    /annual|yearly|per year|weekly|per week|fortnight|every two weeks/i.test(evidence)
+    /annual|yearly|per year|a year|each year|every year|per annum|\/yr|weekly|per week|a week|each week|fortnight|every two weeks|paycheck/i.test(
+      evidence,
+    )
   )
     return null;
+  // Monthly income means after tax: a gross or pre-tax figure is never filed as take-home.
+  if (field === 'monthlyIncomeCents' && /gross|before.tax|pre.tax/i.test(evidence)) return null;
   let value: number | string;
   if (field === 'householdNote') {
     value = evidence.slice(0, 300);
@@ -166,6 +170,9 @@ export function proposedGoal(
     source: 'user_report',
   };
 }
+/** Words allowed between a balance's name and its amount (and nothing else). */
+const BALANCE_GAP = String.raw`\s*(?:(?:is|are|was|of|at|has|have|holds?|now|currently|totals?|sits|stands|right|about|around|roughly|[:=-])\s*){0,4}`;
+
 export function localDiscovery(
   input: IntakeRequest,
   reason = 'Gemini is off or unavailable. No new message was sent to Google.',
@@ -184,10 +191,16 @@ export function localDiscovery(
       /(?:other must.pay bills|other commitments|minimum debt payments)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
     monthlyDiningEntertainmentCents:
       /(?:meals out|dining|fun spending)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
-    emergencySavingsCents:
-      /(?:emergency savings|emergency cash|emergency fund)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
-    eligibleInvestmentsCents:
-      /(?:usable investments|investments|invested)[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
+    // A balance follows its name directly ("emergency fund is $12,000"); it never reaches
+    // across a clause ("emergency fund and can save $1,500" is not a $1,500 balance).
+    emergencySavingsCents: new RegExp(
+      String.raw`(?:emergency savings|emergency cash|emergency fund)${BALANCE_GAP}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)`,
+      'i',
+    ),
+    eligibleInvestmentsCents: new RegExp(
+      String.raw`(?:usable investments|investments|invested)${BALANCE_GAP}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)`,
+      'i',
+    ),
     debtCents:
       /(?:debt balance|debts? (?:is|are|of|to))[^\d$]{0,20}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
     debtRatePercent: /(?:interest rate|APR)[^\d]{0,15}(\d+(?:\.\d{1,2})?)\s*%/i,

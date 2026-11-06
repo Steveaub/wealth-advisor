@@ -1,0 +1,75 @@
+import { proposalsFrom } from '@/components/advisor/advisor-bridge';
+import { proposeScenario } from '@/lib/advisor/intent-effects';
+import {
+  EMERGENCY_SCRIPT,
+  RETIREMENT_SCRIPT,
+  scriptedTurn,
+  type JOURNEY_SCRIPTS,
+} from '@/lib/advisor/script';
+import { activeComparison } from '@/lib/state/compare';
+import { emptyAppState, type AppState } from '@/lib/state/contracts';
+import { derive } from '@/lib/state/derive';
+import type { AppAction } from '@/lib/state/reducer';
+import { play } from './harness';
+
+/**
+ * Starting points built by the same clicks a person makes in the guided journeys: the first
+ * two scripted messages, "Looks right" after each, then (optionally) Choose and Accept. These
+ * are fixtures, not part of what is evaluated; every figure is fictional.
+ */
+const NOW = new Date('2026-11-02T12:00:00Z');
+
+function discovery(script: (typeof JOURNEY_SCRIPTS)['home']): AppState {
+  let app = play(emptyAppState(), { type: 'consent', fictionalOnly: true, provider: false });
+  let n = 0;
+  const id = (p: string) => `${p}_start${String.fromCharCode(97 + n++)}`;
+  for (const [i, s] of script.slice(0, 2).entries()) {
+    const turn = scriptedTurn(s.message, `turn_start${'ab'[i]}`)!;
+    const p = proposalsFrom(turn, s.message, NOW, app.goals, id);
+    app = play(
+      app,
+      { type: 'proposeFacts', facts: p.facts },
+      ...p.goals.map((goal): AppAction => ({ type: 'upsertGoal', goal })),
+    );
+    app = play(
+      app,
+      {
+        type: 'confirmFacts',
+        ids: app.ledger.filter((f) => f.status === 'provisional').map((f) => f.id),
+      },
+      {
+        type: 'confirmGoals',
+        ids: app.goals.filter((g) => g.status === 'provisional').map((g) => g.id),
+      },
+    );
+  }
+  return app;
+}
+
+function choose(app: AppState, optionId: string, accept: boolean): AppState {
+  const d = derive(app);
+  const comparison = activeComparison(app, d)!;
+  const actions: AppAction[] = [];
+  if (!proposeScenario(comparison, optionId, d.findings, (a) => actions.push(a)))
+    throw new Error(`cannot choose ${optionId}`);
+  app = play(app, ...actions);
+  if (!accept) return app;
+  return play(
+    app,
+    ...app.actions
+      .filter((a) => a.decision === 'proposed')
+      .map((a): AppAction => ({ type: 'decide', id: a.id, decision: 'accepted' })),
+  );
+}
+
+/** $8,500 take-home, $6,200 spending, $12,000 emergency savings, $1,500 planned savings. */
+export const emergencyConfirmed = () => discovery(EMERGENCY_SCRIPT);
+/** The recommended $1,500 a month into emergency savings, proposed but not accepted. */
+export const emergencyProposed = () => choose(discovery(EMERGENCY_SCRIPT), 'planned', false);
+/** The same plan, accepted. */
+export const emergencyAccepted = () => choose(discovery(EMERGENCY_SCRIPT), 'planned', true);
+/** Retirement: $90,000 invested, $100,000 a year lifestyle, same cash flow. */
+export const retirementConfirmed = () => discovery(RETIREMENT_SCRIPT);
+/** $1,500 a month into investments, accepted. */
+export const retirementAccepted = () =>
+  choose(discovery(RETIREMENT_SCRIPT), 'invest-planned', true);

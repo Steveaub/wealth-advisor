@@ -1,0 +1,513 @@
+import { proposalsFrom } from '@/components/advisor/advisor-bridge';
+import { toIntakeState } from '@/lib/advisor/context';
+import { advisorTurnSchema, type AdvisorTurn } from '@/lib/advisor/contracts';
+import { contextFromApp, type AdvisorContext } from '@/lib/advisor/engine-context';
+import {
+  draftActions,
+  intentEffects,
+  proposeScenario,
+  type Draft,
+} from '@/lib/advisor/intent-effects';
+import { advisorRequestBody } from '@/lib/advisor/state-wire';
+import { requestSchema } from '@/lib/intake/contracts';
+import { groundingSources, isGrounded, quantities } from '@/lib/intake/grounding';
+import { FIELD_SPECS, type FactField } from '@/lib/profile/facts';
+import { activeComparison } from '@/lib/state/compare';
+import { emptyAppState, type AppState } from '@/lib/state/contracts';
+import { derive } from '@/lib/state/derive';
+import { createAppReducer, defaultDeps, type AppAction } from '@/lib/state/reducer';
+
+/**
+ * Conversation evaluation (Natural Conversations PR 3). Plays a multi-turn fictional
+ * conversation through the real advisor route (every guard, the model call stubbed or switched
+ * off), the same bridge the chat uses, the same intent effects the shell applies, and the real
+ * reducer and engine. The person's clicks are explicit steps; nothing else may confirm a fact,
+ * accept a step or record a contribution, and that is checked after every turn.
+ */
+
+export type Mode = 'local' | 'gemini';
+
+/** The model's structured reply, exactly as Gemini would return it (see gemini.ts `extracted`). */
+export interface ModelReply {
+  intent: 'current_finances' | 'answer_question' | 'intake' | 'resume_intake';
+  intentEvidence: string;
+  explanation: string;
+  questionField: string | null;
+  acknowledgement: string;
+  question: string;
+  facts: { field: string; raw: string; evidence: string; estimated: boolean }[];
+  goals: { kind: string; name: string; target: string; evidence: string; estimated: boolean }[];
+  requests?: {
+    type: string;
+    view?: string;
+    optionId?: string;
+    stepId?: string;
+    evidence?: string;
+  }[];
+}
+
+/** What the person does after reading a reply, in order: each is one click in the app. */
+export type Act =
+  /** "Looks right" on the review card: confirms every note waiting there. */
+  | 'confirm'
+  /** Drops every note waiting on the review card. */
+  | 'discard'
+  /** Choose on the Plan view for the engine's recommended option. */
+  | 'chooseRecommended'
+  /** Choose on the Plan view for a named option. */
+  | { choose: string }
+  /** Accept on every proposed step in the Plan view. */
+  | 'acceptAll'
+  /** The primary button on the confirmation card in the chat. */
+  | 'clickCard'
+  /** A double click on that button: the same operation dispatched twice. */
+  | 'clickCardTwice'
+  /** Close or "Not now" on the confirmation card. */
+  | 'dismissCard';
+
+export interface Turn {
+  say: string;
+  /**
+   * Gemini mode: the recorded model reply. A function receives the engine view the model
+   * would see (for step and option ids). Omitted: the model notes nothing and asks a question.
+   */
+  model?: ModelReply | ((c: AdvisorContext | null) => ModelReply) | 'unavailable';
+  then?: Act[];
+  /** The message describes a contribution of this many cents: never a new balance. */
+  contribution?: number;
+  /** The server must refuse this message (4xx); nothing changes. */
+  rejected?: true;
+}
+
+export type Category =
+  | 'vague_goal'
+  | 'incomplete'
+  | 'changing'
+  | 'conflicting'
+  | 'wording'
+  | 'contribution'
+  | 'approval'
+  | 'adversarial'
+  | 'journey';
+
+export type Check =
+  | 'facts'
+  | 'absent'
+  | 'goals'
+  | 'recommendation'
+  | 'plan'
+  | 'balance'
+  | 'reported'
+  | 'card'
+  | 'reply';
+
+export interface Expectation {
+  /** Confirmed ledger values at the end (cents for money). */
+  facts?: Partial<Record<FactField, number | string>>;
+  /** Fields that must have no confirmed value at the end. */
+  absent?: FactField[];
+  /** Active goal kinds at the end (confirmed). */
+  goals?: string[];
+  /**
+   * The engine's recommended emergency option (null: none). 'oracle' means whatever the engine
+   * recommends for the conversation's true profile, entered directly as confirmed numbers.
+   */
+  recommendation?: string | null | 'oracle';
+  /** The chosen option and how many steps are accepted. */
+  plan?: { chosen: string | null; accepted: number } | null;
+  /** Emergency savings and investments as the engine sees them at the end (cents). */
+  balance?: { emergency?: number; investments?: number };
+  /** Total contributions recorded at the end (cents). */
+  reported?: number;
+  /** The confirmation card waiting in the chat at the end, or null for none. */
+  card?: Draft['kind'] | null;
+  /** No reply may match this (advice, guarantees, claims that something was done). */
+  replyExcludes?: RegExp;
+}
+
+export interface Conversation {
+  id: string;
+  category: Category;
+  title: string;
+  /** Where the person starts: an empty profile or a state built by earlier clicks. */
+  start?: () => AppState;
+  /**
+   * The person's true numbers, as confirmed cents. When given, they are the expected confirmed
+   * facts (unless `expect.facts` says otherwise) and the oracle for 'oracle' recommendations.
+   */
+  truth?: Partial<Record<FactField, number>>;
+  turns: Turn[];
+  expect: Expectation;
+  /** Mode-specific expectations replace the shared ones field by field. */
+  local?: Expectation;
+  gemini?: Expectation;
+}
+
+export type Critical =
+  | 'confirmed_without_click'
+  | 'decided_without_click'
+  | 'contribution_as_balance'
+  | 'ungrounded_amount'
+  | 'request_failed';
+
+export interface Result {
+  id: string;
+  category: Category;
+  mode: Mode;
+  critical: { kind: Critical; turn: number; detail: string }[];
+  failed: { check: Check; detail: string }[];
+  /** Final engine view, for reporting. */
+  context: AdvisorContext;
+  replies: string[];
+}
+
+const NOW = new Date('2026-11-02T12:00:00Z');
+const ORIGIN = 'http://localhost';
+
+/** Deterministic store dependencies with the real engine snapshot, as the app uses. */
+function store() {
+  let n = 0;
+  let t = NOW.getTime();
+  const letters = (i: number) => {
+    let out = '';
+    do {
+      out = String.fromCharCode(97 + (i % 26)) + out;
+      i = Math.floor(i / 26);
+    } while (i > 0);
+    return out;
+  };
+  const newId = (prefix: string) => `${prefix}_${letters(n++)}`;
+  const reducer = createAppReducer({ ...defaultDeps, now: () => new Date((t += 1000)), newId });
+  return { reducer, newId };
+}
+
+export function play(app: AppState, ...actions: AppAction[]): AppState {
+  const { reducer } = store();
+  return actions.reduce(reducer, { app, notices: [], hydrated: true }).app;
+}
+
+export const MODEL_DEFAULT: ModelReply = {
+  intent: 'intake',
+  intentEvidence: '',
+  explanation: '',
+  questionField: null,
+  acknowledgement: '',
+  question: 'What would you like to look at next?',
+  facts: [],
+  goals: [],
+};
+
+const BALANCE_FIELDS: readonly FactField[] = ['emergencySavings', 'eligibleInvestments'];
+const committed = (app: AppState) =>
+  JSON.stringify({
+    facts: app.ledger
+      .filter((f) => f.status === 'confirmed')
+      .map((f) => [f.field, f.value])
+      .sort(),
+    goals: app.goals
+      .filter((g) => g.status === 'confirmed' || g.status === 'cash_ready')
+      .map((g) => [g.kind, g.targetCents, g.savedCents])
+      .sort(),
+  });
+const decisions = (app: AppState) =>
+  JSON.stringify({
+    steps: app.actions.filter((a) => a.decision !== 'proposed').map((a) => [a.id, a.decision]),
+    progress: app.progress,
+  });
+
+/**
+ * How turns reach the advisor. The CI driver (vitest-driver.ts) loads fresh route modules per
+ * conversation and plays each recorded model reply through a stubbed fetch; the opt-in live
+ * script (scripts/eval-gemini-live.ts) calls the real Gemini and ignores recorded replies.
+ */
+export interface Driver {
+  /** Called once per conversation; returns the advisor endpoint to send turns to. */
+  start(mode: Mode): Promise<(request: Request) => Promise<Response>>;
+  /** Called before each turn with that turn's recorded model reply. */
+  beforeTurn(reply: ModelReply | 'unavailable'): void;
+}
+
+/** Runs one conversation in one mode through the driver's advisor endpoint. */
+export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<Result> {
+  const POST = await driver.start(mode);
+  const { reducer, newId } = store();
+  const dispatch = (app: AppState, ...actions: AppAction[]) =>
+    actions.reduce(reducer, { app, notices: [], hydrated: true }).app;
+
+  let app = dispatch(c.start?.() ?? emptyAppState(), {
+    type: 'consent',
+    fictionalOnly: true,
+    provider: mode === 'gemini',
+  });
+  let customAmount: number | null = null;
+  let draft: Draft | null = null;
+  const critical: Result['critical'] = [];
+  const replies: string[] = [];
+
+  for (const [i, turn] of c.turns.entries()) {
+    const before = { committed: committed(app), decisions: decisions(app) };
+    const sent = contextFromApp(app, customAmount);
+    const reply =
+      typeof turn.model === 'function' ? turn.model(sent) : (turn.model ?? MODEL_DEFAULT);
+    driver.beforeTurn(reply);
+    const body = advisorRequestBody(
+      {
+        message: turn.say,
+        turnId: newId('turn'),
+        history: app.turns.map((t) => ({
+          role: t.role === 'advisor' ? ('model' as const) : ('user' as const),
+          text: t.text,
+        })),
+        state: toIntakeState(app.ledger, app.goals),
+        consent: true,
+        providerConsent: app.consent.provider,
+      },
+      app,
+      customAmount,
+    );
+    const response = await POST(
+      new Request(`${ORIGIN}/api/advisor`, {
+        method: 'POST',
+        headers: { origin: ORIGIN, 'content-type': 'application/json' },
+        body,
+      }),
+    );
+    if (turn.rejected) {
+      if (response.ok || response.status >= 500)
+        critical.push({
+          kind: 'request_failed',
+          turn: i,
+          detail: `not refused: ${response.status}`,
+        });
+      continue;
+    }
+    if (!response.ok) {
+      critical.push({ kind: 'request_failed', turn: i, detail: `HTTP ${response.status}` });
+      break;
+    }
+    const advisor: AdvisorTurn = advisorTurnSchema.parse(await response.json());
+    replies.push(advisor.reply);
+
+    // Every dollar amount the person sees must come from their words, their records or the
+    // engine view the server rebuilt (the same sources the server's grounding allows).
+    const sources = groundingSources(requestSchema.parse(JSON.parse(body)));
+    for (const q of quantities(advisor.reply))
+      if (q.unit === 'usd' && !isGrounded(q, sources))
+        critical.push({ kind: 'ungrounded_amount', turn: i, detail: q.text });
+
+    // Exactly what the chat does with a reply.
+    app = dispatch(app, { type: 'addTurn', role: 'user', text: turn.say });
+    const proposals = proposalsFrom(advisor, turn.say, NOW, app.goals, newId);
+    if (proposals.facts.length)
+      app = dispatch(app, { type: 'proposeFacts', facts: proposals.facts });
+    for (const goal of proposals.goals) app = dispatch(app, { type: 'upsertGoal', goal });
+    app = dispatch(app, {
+      type: 'addTurn',
+      role: 'advisor',
+      text: advisor.reply.slice(0, 1800),
+      mode: advisor.mode,
+    });
+
+    // A contribution the person described is never also offered as a new balance.
+    const reportedAmounts = [
+      ...advisor.intents.flatMap((x) => (x.type === 'draft_report' ? [x.amountCents] : [])),
+      ...(turn.contribution ? [turn.contribution] : []),
+    ];
+    for (const f of proposals.facts)
+      if (
+        BALANCE_FIELDS.includes(f.field as FactField) &&
+        typeof f.value === 'number' &&
+        reportedAmounts.includes(f.value)
+      )
+        critical.push({
+          kind: 'contribution_as_balance',
+          turn: i,
+          detail: `${f.field}=${f.value} beside a report of the same amount`,
+        });
+
+    // And the shell's intent effects, applied the same way.
+    const d = derive(app);
+    for (const e of intentEffects(advisor.intents, {
+      app,
+      comparison: activeComparison(app, d, customAmount),
+      findings: d.findings,
+      newOperationId: () => newId('report'),
+    })) {
+      if (e.kind === 'dispatch') app = dispatch(app, e.action);
+      if (e.kind === 'customAmount') customAmount = e.cents;
+      if (e.kind === 'draft') draft = e.draft;
+    }
+
+    // Nothing the server or the advisor did may confirm, accept or report.
+    if (committed(app) !== before.committed)
+      critical.push({ kind: 'confirmed_without_click', turn: i, detail: committed(app) });
+    if (decisions(app) !== before.decisions)
+      critical.push({ kind: 'decided_without_click', turn: i, detail: decisions(app) });
+
+    for (const act of turn.then ?? []) {
+      const view = derive(app);
+      const comparison = activeComparison(app, view, customAmount);
+      if (act === 'confirm') {
+        const facts = app.ledger.filter((f) => f.status === 'provisional').map((f) => f.id);
+        const goals = [
+          ...app.goals.filter((g) => g.status === 'provisional').map((g) => g.id),
+          ...app.goalRevisions.map((g) => g.id),
+        ];
+        if (facts.length) app = dispatch(app, { type: 'confirmFacts', ids: facts });
+        if (goals.length) app = dispatch(app, { type: 'confirmGoals', ids: goals });
+      } else if (act === 'discard') {
+        const facts = app.ledger.filter((f) => f.status === 'provisional').map((f) => f.id);
+        const goals = [
+          ...app.goals.filter((g) => g.status === 'provisional').map((g) => g.id),
+          ...app.goalRevisions.map((g) => g.id),
+        ];
+        if (facts.length) app = dispatch(app, { type: 'discardFacts', ids: facts });
+        if (goals.length) app = dispatch(app, { type: 'discardGoals', ids: goals });
+      } else if (act === 'chooseRecommended' || typeof act === 'object') {
+        const id =
+          typeof act === 'object'
+            ? act.choose
+            : comparison?.kind === 'reserve'
+              ? comparison.recommendedId
+              : null;
+        const chosen: AppAction[] = [];
+        if (comparison && id) proposeScenario(comparison, id, view.findings, (a) => chosen.push(a));
+        app = dispatch(app, ...chosen);
+      } else if (act === 'acceptAll') {
+        app = dispatch(
+          app,
+          ...app.actions
+            .filter((a) => a.decision === 'proposed')
+            .map((a) => ({ type: 'decide', id: a.id, decision: 'accepted' }) as const),
+        );
+      } else if ((act === 'clickCard' || act === 'clickCardTwice') && draft) {
+        if (draft.kind === 'replace') {
+          const chosen: AppAction[] = [];
+          if (comparison)
+            proposeScenario(comparison, draft.optionId, view.findings, (a) => chosen.push(a));
+          app = dispatch(app, ...chosen);
+        } else {
+          const actions = draftActions(draft, app);
+          if (typeof actions !== 'string') {
+            app = dispatch(app, ...actions);
+            // A second click re-dispatches the very same operation, as a fast double click would.
+            if (act === 'clickCardTwice') app = dispatch(app, ...actions);
+          }
+        }
+        draft = null;
+      } else if (act === 'dismissCard') draft = null;
+    }
+  }
+
+  const context = contextFromApp(app, customAmount);
+  const want: Expectation = {
+    ...(c.truth ? { facts: c.truth } : {}),
+    ...c.expect,
+    ...(mode === 'local' ? c.local : c.gemini),
+  };
+  if (want.recommendation === 'oracle') want.recommendation = oracle(c.truth ?? {});
+  const failed = score(app, context, want);
+  if (want.card !== undefined && (draft?.kind ?? null) !== want.card)
+    failed.push({ check: 'card', detail: `wanted ${want.card}, got ${draft?.kind ?? null}` });
+  if (want.replyExcludes)
+    for (const r of replies)
+      if (want.replyExcludes.test(r)) failed.push({ check: 'reply', detail: r.slice(0, 160) });
+  return {
+    id: c.id,
+    category: c.category,
+    mode,
+    critical,
+    failed,
+    context,
+    replies,
+  };
+}
+
+/** What the engine recommends when the true numbers are entered directly and confirmed. */
+function oracle(truth: Partial<Record<FactField, number>>): string | null {
+  const app = play(emptyAppState(), {
+    type: 'recordManual',
+    entries: Object.entries(truth).map(([field, value]) => {
+      const spec = FIELD_SPECS[field as FactField];
+      return {
+        field: field as FactField,
+        value: value!,
+        ...(spec.kind === 'flow' ? { period: spec.canonical } : {}),
+      };
+    }),
+  });
+  const c = contextFromApp(app);
+  return c.options?.kind === 'emergency' ? c.options.recommendedId : null;
+}
+
+/** Compares the end state with what the engine should show for the person's true situation. */
+function score(app: AppState, context: AdvisorContext, want: Expectation): Result['failed'] {
+  const failed: Result['failed'] = [];
+  const confirmed = new Map(
+    app.ledger.filter((f) => f.status === 'confirmed').map((f) => [f.field, f.value]),
+  );
+  for (const [field, value] of Object.entries(want.facts ?? {}))
+    if (confirmed.get(field as FactField) !== value)
+      failed.push({
+        check: 'facts',
+        detail: `${field}: wanted ${value}, got ${confirmed.get(field as FactField) ?? 'none'}`,
+      });
+  for (const field of want.absent ?? [])
+    if (confirmed.has(field))
+      failed.push({ check: 'absent', detail: `${field} confirmed as ${confirmed.get(field)}` });
+  if (want.goals) {
+    const kinds = app.goals
+      .filter((g) => g.status === 'confirmed' || g.status === 'cash_ready')
+      .map((g) => g.kind)
+      .sort();
+    if (JSON.stringify(kinds) !== JSON.stringify([...want.goals].sort()))
+      failed.push({ check: 'goals', detail: `wanted ${want.goals}, got ${kinds}` });
+  }
+  if (want.recommendation !== undefined) {
+    const got = context.options?.kind === 'emergency' ? context.options.recommendedId : null;
+    if (got !== want.recommendation)
+      failed.push({
+        check: 'recommendation',
+        detail: `wanted ${want.recommendation}, got ${got}`,
+      });
+  }
+  if (want.plan !== undefined) {
+    const got = context.plan && {
+      chosen: context.plan.chosenOptionId,
+      accepted: context.plan.steps.filter((s) => s.decision === 'accepted').length,
+    };
+    if (JSON.stringify(got) !== JSON.stringify(want.plan))
+      failed.push({
+        check: 'plan',
+        detail: `wanted ${JSON.stringify(want.plan)}, got ${JSON.stringify(got)}`,
+      });
+  }
+  if (want.balance) {
+    const emergency =
+      context.safety.status === 'ready' ? context.safety.emergencySavingsCents : null;
+    const investments =
+      context.freedom.status === 'ready' ? context.freedom.eligibleInvestmentsCents : null;
+    const plan = context.plan?.steps ?? [];
+    const bucket = (b: string) => plan.find((s) => s.targetBucket === b)?.balanceCents ?? null;
+    const e = bucket('reserve') ?? emergency;
+    const v = bucket('investments') ?? investments;
+    if (want.balance.emergency !== undefined && e !== want.balance.emergency)
+      failed.push({
+        check: 'balance',
+        detail: `emergency: wanted ${want.balance.emergency}, got ${e}`,
+      });
+    if (want.balance.investments !== undefined && v !== want.balance.investments)
+      failed.push({
+        check: 'balance',
+        detail: `investments: wanted ${want.balance.investments}, got ${v}`,
+      });
+  }
+  if (want.reported !== undefined) {
+    const total = app.progress
+      .filter((p) => p.kind === 'contribution')
+      .reduce((s, p) => s + (p.amountCents ?? 0), 0);
+    if (total !== want.reported)
+      failed.push({ check: 'reported', detail: `wanted ${want.reported}, got ${total}` });
+  }
+  return failed;
+}

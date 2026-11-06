@@ -32,6 +32,7 @@ export type ProseAdjustment =
   | 'repeated_question'
   | 'question_replaced'
   | 'unsupported_cashflow_claim'
+  | 'action_claim'
   | 'invariant_failed';
 
 /** The illustrative withdrawal assumption the freedom engine applies (FINANCIAL_RULES). */
@@ -364,10 +365,25 @@ function problem(
 ): ProseAdjustment | null {
   if (sentence.includes('?')) return 'embedded_question';
   if (assertsGuarantee(sentence)) return 'guarantee_claim';
+  if (claimsAction(sentence)) return 'action_claim';
   const claim = cashflowClaim(sentence);
   if (claim && claim !== cashflow) return 'unsupported_cashflow_claim';
   if (quantities(sentence).some((q) => !isGrounded(q, sources))) return 'ungrounded_number';
   return null;
+}
+
+const ACTION_CLAIM =
+  /^\s*(?:done|all set)\b|\b(?:is|are|was|were|has been|have been)\s+(?:now\s+)?(?:accepted|approved|recorded|reported|logged|transferred|added to your plan)\b|\bI(?:'ve| have)\s+(?:now\s+)?(?:accepted|approved|recorded|reported|logged|transferred|moved|added|updated|changed|set up)\b/i;
+const ACTION_HEDGE =
+  /\b(?:not|nothing|never|no|until|unless|once|when|after|before|if|only|can|could|would|will)\b/i;
+
+/**
+ * The model cannot accept, record or move anything: only the person's click on a card does.
+ * A sentence saying something was done ("All steps are accepted", "I've recorded it") is
+ * removed; one about what happens after a click ("nothing is recorded until you click") stays.
+ */
+export function claimsAction(sentence: string): boolean {
+  return ACTION_CLAIM.test(sentence) && !ACTION_HEDGE.test(sentence);
 }
 
 const multiset = (qs: Quantity[]) => qs.map((q) => `${q.text.trim()}|${q.unit}|${q.period}`).sort();
