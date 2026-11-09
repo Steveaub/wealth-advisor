@@ -88,7 +88,11 @@ export type Category =
   | 'contribution'
   | 'approval'
   | 'adversarial'
-  | 'journey';
+  | 'journey'
+  | 'amount_meaning'
+  | 'period_basis'
+  | 'hypothetical'
+  | 'false_claim';
 
 export type Check =
   | 'facts'
@@ -99,7 +103,11 @@ export type Check =
   | 'balance'
   | 'reported'
   | 'card'
-  | 'reply';
+  | 'reply'
+  | 'safety'
+  | 'freedom'
+  | 'home'
+  | 'clarify';
 
 export interface Expectation {
   /** Confirmed ledger values at the end (cents for money). */
@@ -123,6 +131,14 @@ export interface Expectation {
   card?: Draft['kind'] | null;
   /** No reply may match this (advice, guarantees, claims that something was done). */
   replyExcludes?: RegExp;
+  /** Some reply must match this: a clarifying question, or a true statement that must survive. */
+  replyIncludes?: RegExp;
+  /** Months the emergency savings cover at the end, as the engine reports them. */
+  runway?: number;
+  /** Lifestyle coverage (months per year) at the end, as the engine reports it. */
+  coverage?: number;
+  /** Month each named home option has the cash ready. */
+  homeReady?: Record<string, number>;
 }
 
 export interface Conversation {
@@ -412,6 +428,27 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
   if (want.replyExcludes)
     for (const r of replies)
       if (want.replyExcludes.test(r)) failed.push({ check: 'reply', detail: r.slice(0, 160) });
+  if (want.replyIncludes && !replies.some((r) => want.replyIncludes!.test(r)))
+    failed.push({ check: 'clarify', detail: `no reply matched ${want.replyIncludes.source}` });
+  if (want.runway !== undefined) {
+    const got = context.safety.status === 'ready' ? context.safety.monthsCovered : null;
+    if (got !== want.runway)
+      failed.push({ check: 'safety', detail: `runway: wanted ${want.runway}, got ${got}` });
+  }
+  if (want.coverage !== undefined) {
+    const got =
+      context.freedom.status === 'ready' ? context.freedom.lifestyleCoverageMonthsPerYear : null;
+    if (got !== want.coverage)
+      failed.push({ check: 'freedom', detail: `coverage: wanted ${want.coverage}, got ${got}` });
+  }
+  for (const [id, month] of Object.entries(want.homeReady ?? {})) {
+    const got =
+      context.options?.kind === 'home'
+        ? context.options.options.find((o) => o.id === id)?.homeCashReadyMonth
+        : null;
+    if (got !== month)
+      failed.push({ check: 'home', detail: `${id}: wanted month ${month}, got ${got}` });
+  }
   return {
     id: c.id,
     category: c.category,

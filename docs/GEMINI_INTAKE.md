@@ -75,7 +75,7 @@ npm exec next start --hostname 127.0.0.1 --port 3000
 
 The key exists in that server process environment; never print it or copy a Cloud proxy placeholder into Windows. In `/intake`, read the data disclosure and select both fictional-data consent and Google-processing consent. Live responses identify Gemini; failures identify local fallback. After stopping the server, `Remove-Item Env:GEMINI_API_KEY` and remove the two enablement variables or close the PowerShell window. No real financial details, account identifiers or personal information.
 
-To measure the live model on the fictional conversation evaluation set (about 60 paced calls, outcomes only, never in CI), run `npm run eval:gemini-live` in that same shell instead of starting the server. See [CONVERSATION_EVAL.md](CONVERSATION_EVAL.md).
+To measure the live model on the fictional conversation evaluation set (about 85 paced calls, outcomes only, never in CI), run `npm run eval:gemini-live` in that same shell instead of starting the server. See [CONVERSATION_EVAL.md](CONVERSATION_EVAL.md).
 
 ## Five-minute founder conversation
 

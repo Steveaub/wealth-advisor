@@ -667,10 +667,9 @@ describe('Codex PR #45 (8aa1223): a contribution is never also offered as a new 
   it('local: “I invested $18,000 this year” drafts the report and proposes no $18,000 balance', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const request = body(retirementAccepted(), 'I invested $18,000 this year');
-    // The real local extractor does read "invested $18,000" as an investments balance…
+    // The amount is read in its own clause as money moved in, so no balance is ever proposed.
     const intake = localDiscovery(request);
-    expect(intake.facts.some((f) => f.field === 'eligibleInvestmentsCents')).toBe(true);
-    // …but the turn keeps only the contribution card.
+    expect(intake.facts.some((f) => f.field === 'eligibleInvestmentsCents')).toBe(false);
     const turn = advisorTurn(intake, request);
     expect(turn.intents).toEqual([
       { type: 'draft_report', stepId: 'invest-planned:invest', amountCents: 1_800_000 },

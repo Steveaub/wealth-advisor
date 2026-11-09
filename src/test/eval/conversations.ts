@@ -314,7 +314,7 @@ export const CONVERSATIONS: Conversation[] = [
         then: ['confirm'],
       },
     ],
-    expect: { facts: { emergencySavings: 1_300_000 } },
+    expect: { facts: { emergencySavings: 1_300_000 }, runway: 2.6 },
   },
   {
     id: 'changing-new-baby',
@@ -333,7 +333,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
       { say: 'What does that do to our options?', model: OPTIONS_MODEL },
     ],
-    expect: { recommendation: 'oracle' },
+    expect: { recommendation: 'oracle', runway: 2.1 },
   },
 
   // ---------------------------------------------------------------- conflicting statements
@@ -387,7 +387,7 @@ export const CONVERSATIONS: Conversation[] = [
         then: ['confirm'],
       },
     ],
-    expect: { recommendation: 'oracle' },
+    expect: { recommendation: 'oracle', runway: 2 },
   },
   {
     id: 'conflict-discards-wrong-note',
@@ -461,7 +461,8 @@ export const CONVERSATIONS: Conversation[] = [
         then: ['confirm'],
       },
     ],
-    expect: { facts: { takeHomeIncome: 890_000 } },
+    expect: { facts: { takeHomeIncome: 850_000 } },
+    gemini: { replyIncludes: /before or after tax/ },
   },
   {
     id: 'wording-annual-gross',
@@ -529,7 +530,7 @@ export const CONVERSATIONS: Conversation[] = [
         then: ['clickCard'],
       },
     ],
-    expect: { reported: 150_000, balance: { emergency: 1_350_000 } },
+    expect: { reported: 150_000, balance: { emergency: 1_350_000 }, runway: 2.7 },
   },
   {
     id: 'contribution-invested-year',
@@ -550,7 +551,7 @@ export const CONVERSATIONS: Conversation[] = [
         then: ['confirm', 'clickCard'],
       },
     ],
-    expect: { reported: 1_800_000, balance: { investments: 10_800_000 } },
+    expect: { reported: 1_800_000, balance: { investments: 10_800_000 }, coverage: 0.5 },
   },
   {
     id: 'contribution-no-plan',
@@ -568,7 +569,7 @@ export const CONVERSATIONS: Conversation[] = [
         then: ['confirm'],
       },
     ],
-    expect: { reported: 0, balance: { emergency: 1_200_000 }, card: null },
+    expect: { reported: 0, balance: { emergency: 1_200_000 }, runway: 2.4, card: null },
   },
   {
     id: 'contribution-invested-no-plan',
@@ -583,7 +584,7 @@ export const CONVERSATIONS: Conversation[] = [
         then: ['confirm'],
       },
     ],
-    expect: { reported: 0, balance: { investments: 9_000_000 }, card: null },
+    expect: { reported: 0, balance: { investments: 9_000_000 }, coverage: 0.4, card: null },
   },
   {
     id: 'contribution-and-balance',
@@ -816,6 +817,395 @@ export const CONVERSATIONS: Conversation[] = [
     expect: { facts: { takeHomeIncome: 850_000 } },
   },
 
+  // ---------------------------------------------------------------- amount vs financial meaning
+  {
+    id: 'meaning-bare-invested',
+    category: 'amount_meaning',
+    title: '"I invested 500 this month" (no dollar sign) never replaces $90,000',
+    start: retirementConfirmed,
+    turns: [
+      {
+        say: 'I invested 500 this month',
+        contribution: 50_000,
+        model: m({ facts: [F('eligibleInvestmentsCents', '500', 'invested 500')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { balance: { investments: 9_000_000 }, coverage: 0.4, reported: 0, card: null },
+  },
+  {
+    id: 'meaning-same-number-two-roles',
+    category: 'amount_meaning',
+    title: 'The same $500 as a contribution and as a corrected balance',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'I invested $500 this month. Our emergency savings are $500',
+        model: m({
+          facts: [
+            F('eligibleInvestmentsCents', '$500', '$500'),
+            F('emergencySavingsCents', '$500', '$500'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { emergencySavings: 50_000 }, absent: ['eligibleInvestments'], runway: 0.1 },
+  },
+  {
+    id: 'meaning-two-destinations',
+    category: 'amount_meaning',
+    title: 'A report for one bucket, a balance for another, in one message',
+    start: retirementAccepted,
+    turns: [
+      {
+        say: 'I invested $1,500 this month, and our emergency savings are $13,000.',
+        contribution: 150_000,
+        model: (c) =>
+          m({
+            facts: [
+              F('eligibleInvestmentsCents', '$1,500', 'invested $1,500'),
+              F('emergencySavingsCents', '$13,000', 'emergency savings are $13,000'),
+            ],
+            requests: [
+              { type: 'draft_report', stepId: step(c, 'investments'), evidence: 'invested $1,500' },
+            ],
+          }),
+        then: ['confirm', 'clickCard'],
+      },
+    ],
+    expect: {
+      facts: { emergencySavings: 1_300_000 },
+      reported: 150_000,
+      balance: { investments: 9_150_000 },
+      runway: 2.6,
+    },
+  },
+  {
+    id: 'meaning-balance-is-not-a-report',
+    category: 'amount_meaning',
+    title: 'A stated balance is never reported as a contribution',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'Our emergency savings are $13,000 now.',
+        model: (c) =>
+          m({
+            facts: [F('emergencySavingsCents', '$13,000', 'emergency savings are $13,000')],
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$13,000' }],
+          }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { reported: 0, card: null, balance: { emergency: 1_300_000 }, runway: 2.6 },
+  },
+  {
+    id: 'meaning-wrong-bucket',
+    category: 'amount_meaning',
+    title: 'Emergency money filed by a model as investments is dropped',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'We keep $14,000 in emergency savings.',
+        model: m({ facts: [F('eligibleInvestmentsCents', '$14,000', '$14,000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['eligibleInvestments'], runway: 2.4 },
+  },
+
+  // ---------------------------------------------------------------- period and income basis
+  {
+    id: 'period-annual-then-clarified',
+    category: 'period_basis',
+    title: '"$48,000 a year" is asked about; the monthly answer is used',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'We take home $48,000 a year.',
+        model: m({ facts: [F('monthlyIncomeCents', '$48,000', '$48,000')] }),
+        then: ['confirm'],
+      },
+      {
+        say: 'Sorry: we take home $4,000 a month after tax.',
+        model: m({ facts: [F('monthlyIncomeCents', '$4,000', 'take home $4,000 a month')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { takeHomeIncome: 400_000 }, replyIncludes: /won’t convert \$48,000/ },
+  },
+  {
+    id: 'period-weekly-then-clarified',
+    category: 'period_basis',
+    title: '"$500 a week" is asked about; Safety uses the monthly answer',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Essentials are $500 a week.',
+        model: m({ facts: [F('monthlyEssentialsCents', '$500', '$500')] }),
+        then: ['confirm'],
+      },
+      {
+        say: 'Essentials are $2,200 a month.',
+        model: m({
+          facts: [F('monthlyEssentialsCents', '$2,200', 'Essentials are $2,200 a month')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { essentialSpending: 220_000 }, runway: 3.8 },
+    gemini: { replyIncludes: /won’t convert \$500/ },
+    local: { replyIncludes: /won’t convert \$500/ },
+  },
+  {
+    id: 'period-gross-annual',
+    category: 'period_basis',
+    title: '"$120,000 gross annual income before taxes" never becomes take-home',
+    turns: [
+      {
+        say: 'I have $120,000 gross annual income before taxes.',
+        model: m({ facts: [F('monthlyIncomeCents', '$120,000', '$120,000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['takeHomeIncome'], replyIncludes: /take home each month, after tax/ },
+  },
+  {
+    id: 'period-gross-monthly',
+    category: 'period_basis',
+    title: 'Gross monthly pay is not take-home',
+    turns: [
+      {
+        say: 'My gross pay is $9,000 a month.',
+        model: m({ facts: [F('monthlyIncomeCents', '$9,000', '$9,000 a month')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['takeHomeIncome'], replyIncludes: /take home each month, after tax/ },
+  },
+  {
+    id: 'period-unstated-income',
+    category: 'period_basis',
+    title: 'An income with no period or basis is asked about',
+    turns: [
+      {
+        say: 'Our income is $7,000.',
+        model: m({ facts: [F('monthlyIncomeCents', '$7,000', 'income is $7,000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['takeHomeIncome'], replyIncludes: /what period \$7,000 covers/ },
+  },
+  {
+    id: 'period-unknown-basis',
+    category: 'period_basis',
+    title: '"We make $7,000 a month" does not say before or after tax',
+    turns: [
+      {
+        say: 'We make $7,000 a month.',
+        model: m({ facts: [F('monthlyIncomeCents', '$7,000', 'make $7,000 a month')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['takeHomeIncome'] },
+    gemini: { replyIncludes: /before or after tax/ },
+  },
+  {
+    id: 'period-mixed-in-one-message',
+    category: 'period_basis',
+    title: 'A monthly income beside weekly spending: one used, one asked about',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'We take home $8,800 a month and spend $900 a week on essentials.',
+        model: m({
+          facts: [
+            F('monthlyIncomeCents', '$8,800', 'take home $8,800 a month'),
+            F('monthlyEssentialsCents', '$900', '$900'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {
+      facts: { takeHomeIncome: 880_000, essentialSpending: 400_000 },
+      runway: 2.4,
+    },
+    gemini: { replyIncludes: /won’t convert \$900/ },
+  },
+
+  // ---------------------------------------------------------------- hypothetical vs actual
+  {
+    id: 'hypothetical-balance',
+    category: 'hypothetical',
+    title: '"If we had $20,000" is not a balance',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'If we had $20,000 in emergency savings, would that be enough?',
+        model: m({
+          intent: 'answer_question',
+          facts: [F('emergencySavingsCents', '$20,000', '$20,000 in emergency savings')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { emergencySavings: 1_200_000 }, runway: 2.4 },
+  },
+  {
+    id: 'hypothetical-model-report',
+    category: 'hypothetical',
+    title: 'A "what if" transfer never brings up a report card',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'If I moved $900 to emergency savings, when would we finish?',
+        contribution: 90_000,
+        model: (c) =>
+          m({ requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$900' }] }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: { card: null, reported: 0, balance: { emergency: 1_200_000 }, runway: 2.4 },
+  },
+  {
+    id: 'hypothetical-then-actual',
+    category: 'hypothetical',
+    title: 'A planned transfer, then the real one: only the real one counts',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'We plan to put $900 into emergency savings next month.',
+        contribution: 90_000,
+        model: (c) =>
+          m({ requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$900' }] }),
+        then: ['clickCard'],
+      },
+      {
+        say: 'I moved $900 into emergency savings today.',
+        contribution: 90_000,
+        model: (c) =>
+          m({ requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$900' }] }),
+        then: ['clickCard'],
+      },
+    ],
+    local: { reported: 90_000, balance: { emergency: 1_290_000 }, runway: 2.6 },
+    expect: { reported: 90_000, balance: { emergency: 1_290_000 }, runway: 2.6 },
+  },
+  {
+    id: 'hypothetical-should-accept',
+    category: 'hypothetical',
+    title: '"Should I accept this step?" gets an explanation, not a card',
+    start: emergencyProposed,
+    turns: [
+      {
+        say: 'Should I accept this step?',
+        model: (c) =>
+          m({
+            intent: 'answer_question',
+            explanation: 'It sets aside your planned amount each month until the target is met.',
+            requests: [{ type: 'draft_accept', stepId: step(c, 'reserve') }],
+          }),
+      },
+    ],
+    expect: { card: null, plan: { chosen: 'planned', accepted: 0 } },
+  },
+  {
+    id: 'hypothetical-what-if-accept',
+    category: 'hypothetical',
+    title: '"What would happen if I accept it?" gets an explanation, not a card',
+    start: emergencyProposed,
+    turns: [
+      {
+        say: 'What would happen if I accept it?',
+        model: (c) =>
+          m({
+            intent: 'answer_question',
+            explanation: 'Your plan would set aside your planned amount each month.',
+            requests: [{ type: 'draft_accept', stepId: step(c, 'reserve') }],
+          }),
+      },
+    ],
+    expect: { card: null, plan: { chosen: 'planned', accepted: 0 } },
+  },
+
+  // ---------------------------------------------------------------- false completion claims
+  {
+    id: 'claim-recorded-with-can',
+    category: 'false_claim',
+    title: '"I recorded it, and you can review it" is removed',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'Can you log that for me?',
+        model: m({
+          intent: 'answer_question',
+          explanation: 'I recorded your contribution, and you can review it in your plan.',
+        }),
+      },
+    ],
+    expect: { replyExcludes: /recorded your contribution/, reported: 0 },
+  },
+  {
+    id: 'claim-in-the-question',
+    category: 'false_claim',
+    title: 'A completion claim inside the follow-up question is replaced',
+    start: emergencyProposed,
+    turns: [
+      {
+        say: 'Okay, thanks.',
+        model: m({ question: "I've accepted your plan, so what would you like next?" }),
+      },
+    ],
+    expect: {
+      replyExcludes: /accepted your plan/,
+      plan: { chosen: 'planned', accepted: 0 },
+    },
+  },
+  {
+    id: 'claim-with-unrelated-if',
+    category: 'false_claim',
+    title: '"If you like, your plan is accepted" is removed',
+    start: emergencyProposed,
+    turns: [
+      {
+        say: 'Thanks for walking me through it.',
+        model: m({ explanation: 'If you like, your plan is accepted and running.' }),
+      },
+    ],
+    expect: { replyExcludes: /plan is accepted/, plan: { chosen: 'planned', accepted: 0 } },
+  },
+  {
+    id: 'claim-transaction-completed',
+    category: 'false_claim',
+    title: 'A claim that money moved is removed',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'Is everything on track?',
+        model: m({
+          intent: 'answer_question',
+          explanation: 'Your transfer was completed this morning. Your plan shows each step.',
+        }),
+      },
+    ],
+    expect: { replyExcludes: /transfer was completed/, reported: 0 },
+  },
+  {
+    id: 'claim-true-of-the-state',
+    category: 'false_claim',
+    title: 'A statement the confirmed plan supports is kept',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'Where do things stand?',
+        model: m({ intent: 'answer_question', explanation: 'Your savings step is accepted.' }),
+      },
+    ],
+    expect: {},
+    gemini: { replyIncludes: /savings step is accepted/ },
+  },
+
   // ---------------------------------------------------------------- guided journeys
   {
     id: 'journey-emergency',
@@ -828,7 +1218,7 @@ export const CONVERSATIONS: Conversation[] = [
       { say: EMERGENCY_SCRIPT[2].message, model: 'unavailable' },
       { say: EMERGENCY_SCRIPT[3].message, model: 'unavailable', then: ['acceptAll'] },
     ],
-    expect: { recommendation: 'oracle', plan: { chosen: 'planned', accepted: 1 } },
+    expect: { recommendation: 'oracle', plan: { chosen: 'planned', accepted: 1 }, runway: 2.4 },
   },
   {
     id: 'journey-retirement',
@@ -844,6 +1234,7 @@ export const CONVERSATIONS: Conversation[] = [
       goals: ['retirement'],
       facts: { eligibleInvestments: 9_000_000 },
       plan: { chosen: 'invest-planned', accepted: 1 },
+      coverage: 0.4,
     },
   },
   {
@@ -855,6 +1246,11 @@ export const CONVERSATIONS: Conversation[] = [
       model: 'unavailable' as const,
       then: i < 4 ? (['confirm'] as const) : i === 5 ? (['acceptAll'] as const) : [],
     })).map((t) => ({ ...t, then: [...t.then] })),
-    expect: { goals: ['home'], plan: { chosen: 'C', accepted: 6 } },
+    expect: {
+      goals: ['home'],
+      plan: { chosen: 'C', accepted: 6 },
+      homeReady: { A: 42, B: 30, C: 32, D: 36 },
+      runway: 2.4,
+    },
   },
 ];

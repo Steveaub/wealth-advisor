@@ -1,3 +1,4 @@
+import { isReportable, localReport, requestExpression } from '@/lib/intake/money-meaning';
 import { z } from 'zod';
 import type { AdvisorContext } from './engine-context';
 import type { AdvisorTurn } from './contracts';
@@ -46,61 +47,25 @@ export type DropReason =
   | 'several_drafts'
   | 'not_a_choice'
   | 'not_asked'
+  | 'not_a_report'
   | 'not_monthly'
   | 'too_many';
 
 type Intent = AdvisorTurn['intents'][number];
 const VIEWS = ['today', 'safety', 'freedom', 'goals', 'plan'] as const;
 const MAX_CENTS = 100_000_000;
-/** A whole dollar amount as written: every digit, separator, decimal and a "k" suffix. */
-const MONEY_TOKEN = /\$\s?\d[\d,]*(?:\.\d+)?(?:\s?k\b)?/gi;
-const AMOUNT = /^\$\s?(\d[\d,]*(?:\.\d{1,2})?)(\s?k)?$/i;
-
-/** The complete dollar amount starting at `index` in `text`, as written. */
-function tokenAt(text: string, index: number): string | null {
-  const re = new RegExp(MONEY_TOKEN.source, 'gi');
-  re.lastIndex = index;
-  const m = re.exec(text);
-  return m && m.index === index ? m[0] : null;
-}
-
 /**
  * The amount in an exact quote from the person's message, or null. The quote must appear in the
- * message as written and carry exactly one dollar amount, and that amount must be a COMPLETE
- * amount in the message: "$5" quoted from "$500", or "$2.5" from "$2.5k", is refused
- * (Codex PR #45). A model can never supply a number the person did not say.
+ * message and hold one amount, complete as written: "$5" quoted from "$500", or "$2.5" from
+ * "$2.5k", is refused (Codex PR #45). A model can never supply a number the person did not say.
  */
-/** A period other than a month: yearly, weekly, daily, quarterly, per paycheck and the like. */
-const NON_MONTHLY =
-  /^[^.?!$]{0,25}?\b(?:(?:a|an|per|each|every)\s+(?:year|yr|annum|week|wk|day|quarter|fortnight|paycheck|pay ?check|pay period)|annually|yearly|weekly|bi-?weekly|daily|quarterly|semi-?monthly|twice a month)\b/i;
-
-/**
- * Whether the person stated a non-monthly period right after the quoted amount, wherever the
- * quote occurs ("$1,000 a year", "$250 every week"). Only monthly amounts are tried.
- */
-export function statedNonMonthly(evidence: string, message: string): boolean {
-  for (let at = message.indexOf(evidence); at >= 0; at = message.indexOf(evidence, at + 1)) {
-    const token = [...evidence.matchAll(new RegExp(MONEY_TOKEN.source, 'gi'))][0];
-    const end = at + (token ? token.index! + token[0].length : evidence.length);
-    if (NON_MONTHLY.test(message.slice(end))) return true;
-  }
-  return false;
+export function quotedCents(evidence: string | undefined, message: string): number | null {
+  return requestExpression(message, evidence)?.cents ?? null;
 }
 
-export function quotedCents(evidence: string | undefined, message: string): number | null {
-  if (!evidence) return null;
-  const tokens = [...evidence.matchAll(new RegExp(MONEY_TOKEN.source, 'gi'))];
-  if (tokens.length !== 1) return null;
-  const token = tokens[0][0];
-  const offset = tokens[0].index!;
-  let complete = false;
-  for (let at = message.indexOf(evidence); at >= 0; at = message.indexOf(evidence, at + 1))
-    if (tokenAt(message, at + offset) === token) complete = true;
-  if (!complete) return null;
-  const m = AMOUNT.exec(token);
-  if (!m) return null;
-  const dollars = Number(m[1].replace(/,/g, '')) * (m[2] ? 1000 : 1);
-  return Number.isFinite(dollars) ? Math.round(dollars * 100) : null;
+/** Whether the person stated a non-monthly period for the quoted amount. Only months are tried. */
+export function statedNonMonthly(evidence: string, message: string): boolean {
+  return requestExpression(message, evidence)?.period === 'other';
 }
 
 function optionAvailable(c: AdvisorContext, id: string): 'ok' | 'unknown' | 'unavailable' {
@@ -178,9 +143,8 @@ export function validateRequests(
       case 'draft_accept': {
         const step = context?.plan?.steps.find((s) => s.id === r.stepId);
         if (!step) return 'unknown_step';
-        // The person must ask to accept, in this message and not negated, exactly as the local
-        // parser requires; a question about a step never brings up its accept card (PR 3 eval).
-        if (!ACCEPT.test(message) || NEGATED.test(message)) return 'not_asked';
+        // A question about a step, or thinking aloud about it, never brings up its accept card.
+        if (!askedToAccept(message)) return 'not_asked';
         return step.decision === 'proposed'
           ? { type: 'draft_accept', stepId: step.id }
           : 'step_not_proposed';
@@ -190,9 +154,12 @@ export function validateRequests(
         if (!step) return 'unknown_step';
         if (step.kind !== 'contribution' || step.decision === 'dismissed')
           return 'step_not_reportable';
-        const cents = quotedCents(r.evidence, message);
-        if (cents === null) return 'amount_not_quoted';
+        const quoted = requestExpression(message, r.evidence);
+        if (!quoted) return 'amount_not_quoted';
+        const cents = quoted.cents;
         if (cents <= 0 || cents > MAX_CENTS) return 'amount_out_of_range';
+        // A report needs money the person says moved: not a balance, a plan or a "what if".
+        if (!isReportable(quoted)) return 'not_a_report';
         return { type: 'draft_report', stepId: step.id, amountCents: cents };
       }
       default:
@@ -215,32 +182,29 @@ const TRY = new RegExp(
   String.raw`\bwhat if (?:we|i)\s+(?:saved|save|put|invested|invest|set aside|put aside)\s+(?:away\s+)?(${MONEY})(?:\s*(?:a|per|each)\s*month)?`,
   'i',
 );
-const REPORT = new RegExp(
-  String.raw`\b(?:we|i)(?:'ve| have)?\s+(?:just\s+)?(?:moved|put|saved|added|transferred|invested|contributed|deposited)\s+(${MONEY})`,
-  'i',
-);
-/**
- * A verb that moves money into a bucket, right before the amount: "I moved $500", "we put another
- * $1,000". Such an amount is a contribution, never a balance (see contributedCents).
- */
-const CONTRIBUTED = new RegExp(
-  String.raw`\b(?:moved|put|added|transferred|invested|contributed|deposited)\s+(?:in\s+)?(?:another\s+|an extra\s+)?(${MONEY})`,
-  'gi',
-);
-
-/**
- * Every amount the message describes as money moved in (whether done, planned or imagined).
- * The advisor turn never proposes one of these as a new emergency savings or investments
- * balance, with or without a plan step to report it on (PR 3 eval).
- */
-export function contributedCents(message: string): number[] {
-  return [...message.matchAll(CONTRIBUTED)]
-    .map((m) => quotedCents(m[1], message))
-    .filter((c): c is number => c !== null);
-}
-
 const ACCEPT =
   /\b(?:accept(?: it| that| the step)?|approve(?: it| that)?|add (?:it|that|the step) to (?:my|our) plan|yes,? (?:let'?s|please)? ?(?:do|add|accept) (?:it|that))\b/i;
+/** Thinking about accepting, rather than asking to: no card, an explanation instead. */
+const EXPLORING =
+  /\b(?:if|should|would|could|might|may|whether|maybe|before|after|once|when|until|unless|considering|thinking about|wondering|not sure)\b/i;
+
+/** A question without its question mark: "do i accept this". */
+const ASKING = /^\s*(?:do|does|did|is|are|what|why|how|when|where|who|shall)\b/i;
+
+/**
+ * Affirmative intent to accept, in this message: the accept words, stated plainly. Never a
+ * question, a negation or a musing. The one rule for the local parser and for Gemini's requests.
+ */
+export function askedToAccept(message: string): boolean {
+  return (
+    ACCEPT.test(message) &&
+    !message.includes('?') &&
+    !NEGATED.test(message) &&
+    !EXPLORING.test(message) &&
+    !ASKING.test(message)
+  );
+}
+
 const CHOOSE = /\b(?:go with|choose|pick|let'?s do|we'?ll take|use)\b/i;
 
 /**
@@ -261,8 +225,6 @@ const BUCKET_WORDS: [
  * "for the house"), after the amount.
  */
 const DESTINATION = /\b(?:into|in|to|towards?|for)\s+(?:my |our |the )?([a-z' ]{1,40})/i;
-/** A verb that itself names investments as the destination. */
-const INVESTED = /\binvest(?:ed)?\b/i;
 /** Where it came from ("from emergency savings"), after the amount. */
 const SOURCE =
   /\b(?:from|out of)\s+(?:my |our |the )?([a-z']+(?: [a-z']+){0,3}?)(?=\s+(?:into|to|towards?)\b|[.,;!?]|$)/i;
@@ -323,13 +285,13 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
     return out;
   }
 
-  const report = REPORT.exec(message);
+  const report = localReport(message);
   if (report) {
     // The whole message, not just the words up to the amount: a condition, a question or a
     // correction anywhere ("…if the transfer went through", "…? No, I did not.") means the
     // contribution is not a settled fact, so nothing is drafted (Codex PR #45).
     if (NEGATED.test(message) || HYPOTHETICAL.test(message) || message.includes('?')) return out;
-    const after = message.slice(report.index + report[0].length);
+    const after = message.slice(report.end);
     // Money taken from one of the person's own buckets is never a contribution to it, and a
     // stated destination must be a supported one ("to pay rent" is not).
     const source = SOURCE.exec(after)?.[1];
@@ -338,7 +300,7 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
     const byPhrase = destination ? BUCKET_WORDS.find(([w]) => w.test(destination)) : undefined;
     if (destination && !byPhrase) return out;
     // The verb can name the destination too: "invested" means investments (Codex PR #45).
-    const byVerb = INVESTED.test(report[0]) ? BUCKET_WORDS[1] : undefined;
+    const byVerb = report.verb === 'invested' ? BUCKET_WORDS[1] : undefined;
     if (byPhrase && byVerb && byPhrase !== byVerb) return out;
     const named = byPhrase ?? byVerb;
     // With no destination named, the only accepted step stands in only if nothing in the
@@ -351,11 +313,11 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
       ? accepted.filter((s) => s.targetBucket !== null && named[1](s.targetBucket, goalKind))
       : accepted;
     if (matching.length === 1)
-      out.push({ type: 'draft_report', stepId: matching[0].id, evidence: report[1] });
+      out.push({ type: 'draft_report', stepId: matching[0].id, evidence: report.text });
     return out;
   }
 
-  if (ACCEPT.test(message) && !NEGATED.test(message)) {
+  if (askedToAccept(message)) {
     const proposed = steps.filter((s) => s.decision === 'proposed');
     if (proposed.length === 1) out.push({ type: 'draft_accept', stepId: proposed[0].id });
     return out;

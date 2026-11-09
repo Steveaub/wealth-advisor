@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contextFromApp } from '@/lib/advisor/engine-context';
-import { contributedCents, validateRequests } from '@/lib/advisor/requests';
+import { validateRequests } from '@/lib/advisor/requests';
 import { advisorRequestBody } from '@/lib/advisor/state-wire';
 import { advisorTurn } from '@/lib/advisor/turn';
-import { emptyState, requestSchema, type IntakeResponse } from '@/lib/intake/contracts';
+import { emptyState, requestSchema } from '@/lib/intake/contracts';
 import { localDiscovery, proposedFact } from '@/lib/intake/discovery';
+import { isContribution, moneyExpressions } from '@/lib/intake/money-meaning';
 import { boundProse, claimsAction, type ProseAdjustment } from '@/lib/intake/grounding';
 import type { AppState } from '@/lib/state/contracts';
-import { emergencyConfirmed, emergencyProposed, retirementConfirmed } from './eval/starts';
+import { emergencyAccepted, emergencyProposed, retirementConfirmed } from './eval/starts';
 
 /**
  * Regressions for what the conversation evaluation found (Natural Conversations PR 3). Each was
@@ -30,12 +31,16 @@ const advisorRequest = (app: AppState, message: string) =>
 
 describe('a contribution is never proposed as a balance, with or without a plan step', () => {
   it('finds amounts introduced by a money-moving verb, and only those', () => {
-    expect(contributedCents('I moved $1,500 into emergency savings this month')).toEqual([150_000]);
-    expect(contributedCents('I invested $18,000 this year')).toEqual([1_800_000]);
-    expect(contributedCents('we put another $1,000 in the fund')).toEqual([100_000]);
-    expect(contributedCents('If I put $500 into savings next month')).toEqual([50_000]);
-    expect(contributedCents('We have $90,000 invested')).toEqual([]);
-    expect(contributedCents('Our emergency fund is $12,000')).toEqual([]);
+    const moved = (message: string) =>
+      moneyExpressions(message)
+        .filter(isContribution)
+        .map((e) => e.cents);
+    expect(moved('I moved $1,500 into emergency savings this month')).toEqual([150_000]);
+    expect(moved('I invested $18,000 this year')).toEqual([1_800_000]);
+    expect(moved('we put another $1,000 in the fund')).toEqual([100_000]);
+    expect(moved('We have $90,000 invested')).toEqual([]);
+    expect(moved('Our emergency fund is $12,000')).toEqual([]);
+    expect(moved("We've saved $15k toward it")).toEqual([]);
   });
 
   it('local: “I invested $500 this month” with no investment step proposes no balance', () => {
@@ -53,32 +58,15 @@ describe('a contribution is never proposed as a balance, with or without a plan 
   });
 
   it('Gemini: a model filing the deposit as the new balance is dropped', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const app = emergencyConfirmed();
     const message = 'I put $500 into our emergency savings today.';
-    const intake: IntakeResponse = {
-      mode: 'gemini',
-      notice: 'Gemini.',
-      reply:
-        'New notes awaiting your confirmation: Emergency savings: $500. They are not calculation inputs yet. Thanks for letting me know.',
-      facts: [
-        {
-          id: 'f1',
-          field: 'emergencySavingsCents',
-          value: 50_000,
-          evidence: '$500 into our emergency savings',
-          turnId: 'turn_e',
-          status: 'proposed',
-          estimated: false,
-          source: 'user_report',
-        },
-      ],
-      goals: [],
-    };
-    const turn = advisorTurn(intake, advisorRequest(app, message));
-    expect(turn.facts).toEqual([]);
-    // The acknowledgement that listed the dropped balance goes with it.
-    expect(turn.reply).toBe('Thanks for letting me know.');
+    expect(
+      proposedFact(
+        intakeRequest(message),
+        'emergencySavingsCents',
+        '$500',
+        '$500 into our emergency savings',
+      ),
+    ).toBeNull();
   });
 
   it('a different balance in the same message stays', () => {
@@ -93,6 +81,82 @@ describe('a contribution is never proposed as a balance, with or without a plan 
       'eligibleInvestments',
       9_500_000,
     ]);
+  });
+});
+
+describe('money meaning: edges the review pointed toward', () => {
+  const balance = (message: string, raw: string) =>
+    proposedFact(intakeRequest(message), 'emergencySavingsCents', raw, raw);
+  const income = (message: string, raw: string) =>
+    proposedFact(intakeRequest(message), 'monthlyIncomeCents', raw, raw);
+
+  it.each([
+    'We take home $48,000/yr',
+    'We take home $48,000 annually',
+    'Our annual take-home is $48,000',
+    'Each year we take home $48,000',
+    'We take home $2,000 every two weeks',
+    'We take home $2,000 biweekly',
+  ])('%s is not monthly', (message) => {
+    const raw = /\$[\d,]+/.exec(message)![0];
+    expect(income(message, raw)).toBeNull();
+  });
+
+  it.each([
+    '$8,500 a month pretax take home',
+    'My salary is $8,500 a month',
+    'We take home $8,500',
+  ])('%s has no usable basis or period', (message) => expect(income(message, '$8,500')).toBeNull());
+
+  it('an answer to “what do you take home each month?” carries that meaning', () => {
+    const request = {
+      ...intakeRequest('About $8,500.'),
+      history: [
+        {
+          role: 'model' as const,
+          text: 'About how much does your household take home each month, after tax?',
+        },
+      ],
+    };
+    expect(proposedFact(request, 'monthlyIncomeCents', '$8,500', '$8,500')?.value).toBe(850_000);
+  });
+
+  it.each([
+    "I'm putting $500 into emergency savings",
+    'We need $500 in emergency savings',
+    'I withdrew $500 from emergency savings',
+    'I do not have $500 in emergency savings',
+    '$500 a month goes to emergency savings',
+  ])('%s is not an emergency balance', (message) => {
+    expect(balance(message, '$500')).toBeNull();
+  });
+
+  it('a withdrawal is never reported as a contribution', () => {
+    const { intents, dropped } = validateRequests(
+      [{ type: 'draft_report', stepId: 'planned:reserve', evidence: '$500' }],
+      contextFromApp(emergencyAccepted()),
+      'I withdrew $500 from emergency savings',
+    );
+    expect(intents).toEqual([]);
+    expect(dropped).toEqual(['not_a_report']);
+  });
+
+  it('claims stay claims however they are hedged; true statements stay', () => {
+    for (const s of [
+      'I went ahead and accepted the step.',
+      'Your contribution went through.',
+      'Successfully recorded.',
+      'No worries, your plan is accepted.',
+      'Your contribution is recorded, and you can change it if needed.',
+    ])
+      expect(claimsAction(s), s).toBe(true);
+    expect(claimsAction('Your step is accepted.', { accepted: true, reported: false })).toBe(false);
+    expect(claimsAction('Your step is accepted.', { accepted: false, reported: true })).toBe(true);
+    expect(claimsAction('I accepted your step.', { accepted: true, reported: true })).toBe(true);
+    expect(claimsAction('Your transfer was completed.', { accepted: true, reported: true })).toBe(
+      true,
+    );
+    expect(claimsAction('After you click Report, your contribution is recorded.')).toBe(false);
   });
 });
 

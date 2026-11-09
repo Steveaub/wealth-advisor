@@ -3,14 +3,9 @@ import { fromIntakeFacts } from '@/lib/profile/intake-adapter';
 import { MAX_EVIDENCE_CHARS, redactSensitive } from '@/lib/profile/facts';
 import { advisorTurnSchema, type AdvisorTurn } from './contracts';
 import { contextForRequest } from './engine-context';
-import {
-  contributedCents,
-  localRequests,
-  requestLine,
-  validateRequests,
-  type ModelRequest,
-} from './requests';
+import { localRequests, requestLine, validateRequests, type ModelRequest } from './requests';
 import { scriptedTurn } from './script';
+import { locateFact, requestExpression } from '@/lib/intake/money-meaning';
 
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
   not_configured: 'Gemini is not set up on this server',
@@ -62,34 +57,8 @@ function fromIntake(r: IntakeResponse, now: Date): AdvisorTurn {
   });
 }
 
-/** Fields a contribution must never replace: the balances contributions are added to. */
-const BALANCES = new Set(['emergencySavings', 'eligibleInvestments']);
-
-/**
- * "I put $500 into emergency savings" describes money moved in, not the new balance. Whatever
- * proposed it (the model or the local matcher), a balance equal to such an amount is dropped,
- * with or without a plan step to report it on. A different balance in the same message stays.
- */
-function withoutContributionBalances(turn: AdvisorTurn, message: string): AdvisorTurn {
-  const moved = new Set(contributedCents(message));
-  if (!moved.size) return turn;
-  const facts = turn.facts.filter(
-    (f) => !(BALANCES.has(f.field) && typeof f.value === 'number' && moved.has(f.value)),
-  );
-  if (facts.length === turn.facts.length) return turn;
-  console.warn('[advisor] facts dropped: contribution_as_balance');
-  // The reply was written before the drop: its list of new notes may name the dropped balance,
-  // and with nothing left, "I've made notes" would be untrue. The review card lists what stays.
-  let reply = turn.reply.replace(PENDING_NOTES, '');
-  if (!facts.length && !turn.goals.length) reply = reply.replace(LOCAL_NOTES, '');
-  reply = reply.trim() || 'What else would you like to look at?';
-  return { ...turn, facts, reply };
-}
-
-const PENDING_NOTES =
-  /New notes awaiting your confirmation.*?They are not calculation inputs yet\.\s*/;
-const LOCAL_NOTES =
-  /I’ve made notes for you to review\. Nothing changes your calculations until you confirm it\.\s*/;
+const amountOf = (i: AdvisorTurn['intents'][number]) =>
+  i.type === 'draft_report' ? i.amountCents : i.type === 'try_amount' ? i.monthlyCents : null;
 
 /**
  * Applies conversational requests to a turn after validating them against the engine view
@@ -102,7 +71,6 @@ function withRequests(
   requests: readonly ModelRequest[],
   request: TurnRequest,
 ): AdvisorTurn {
-  turn = withoutContributionBalances(turn, request.message);
   if (!requests.length) return turn;
   const { intents, dropped } = validateRequests(
     requests,
@@ -112,15 +80,19 @@ function withRequests(
   if (dropped.length)
     console.warn(`[advisor] requests dropped: ${[...new Set(dropped)].sort().join(',')}`);
   if (!intents.length) return turn;
-  // An amount read as a contribution (or an amount to try) is not also a new balance or
-  // planned-savings figure: "I invested $18,000" must not propose investments of $18,000
-  // beside the report card (Codex PR #45). A different amount stated in the same message stays.
-  const used = new Set(
-    intents.flatMap((i) =>
-      i.type === 'draft_report' ? [i.amountCents] : i.type === 'try_amount' ? [i.monthlyCents] : [],
-    ),
-  );
-  const facts = turn.facts.filter((f) => !(typeof f.value === 'number' && used.has(f.value)));
+  // The very amount a request acts on is not also a fact: the same expression in the message,
+  // not merely the same number ("I invested $500. Our emergency savings are $500" keeps the
+  // second). A different amount, or the same amount said about something else, stays.
+  const acted = requests.flatMap((r) => {
+    if (r.type !== 'draft_report' && r.type !== 'try_amount') return [];
+    const e = requestExpression(request.message, r.evidence);
+    return e && intents.some((i) => amountOf(i) === e.cents) ? [e.start] : [];
+  });
+  const facts = turn.facts.filter((f) => {
+    if (typeof f.value !== 'number') return true;
+    const e = locateFact(request.message, f.field, f.value, f.evidence);
+    return !e || !acted.includes(e.start);
+  });
   const lines = intents.map(requestLine).filter((l): l is string => l !== null);
   const nothingNoted = !facts.length && !turn.goals.length;
   const reply =

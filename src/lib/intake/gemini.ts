@@ -16,15 +16,19 @@ import {
 import { localDiscovery, nextField, proposedFact, proposedGoal, questions } from './discovery';
 import { intakeSummary } from './finance';
 import { readText } from './http';
+import { clarifyingQuestion } from './money-meaning';
 import { contextForRequest } from '@/lib/advisor/engine-context';
 import {
   assertsGuarantee,
   boundProse,
+  claimsAction,
   fitReply,
   groundingSources,
   isGrounded,
   quantities,
+  sentences,
   WITHDRAWAL_ASSUMPTION_PERCENT,
+  type ActionState,
   type ProseAdjustment,
 } from './grounding';
 import {
@@ -307,6 +311,11 @@ export async function converseIntake(
       `Gemini output was withheld by the safety check. ${FAILURE_NOTICE}`,
     );
 
+  // What the person's own records support saying has happened; the model did none of it.
+  const actions: ActionState = {
+    accepted: input.advisor?.actions.some((a) => a.decision === 'accepted') ?? false,
+    reported: input.advisor?.progress.some((p) => p.kind === 'contribution') ?? false,
+  };
   let facts = data.facts
     .map((f) => proposedFact(input, f.field, f.raw, f.evidence, f.estimated))
     .filter((f) => f !== null);
@@ -317,7 +326,7 @@ export async function converseIntake(
     if (bills !== undefined) facts = facts.filter((f) => f.field !== 'monthlyCommittedCents');
   }
   const goals = data.goals
-    .filter((g) => g.name.trim())
+    .filter((g) => g.name.trim() && !claimsAction(g.name, actions))
     .map((g) =>
       proposedGoal(
         input,
@@ -343,8 +352,14 @@ export async function converseIntake(
   const sources = groundingSources(next);
   // Model prose may compare spending with income only when the deterministic status agrees.
   const cashflow = intakeSummary(next.state).cashflow.status;
-  const acknowledgement = boundProse(data.acknowledgement, sources, adjustments, { cashflow });
-  const explanation = boundProse(data.explanation, sources, adjustments, { cashflow });
+  const acknowledgement = boundProse(data.acknowledgement, sources, adjustments, {
+    cashflow,
+    actions,
+  });
+  const explanation = boundProse(data.explanation, sources, adjustments, {
+    cashflow,
+    actions,
+  });
 
   // One question. Never re-ask something already supplied (confirmed, proposed or estimated).
   let question = data.question.slice(0, data.question.indexOf('?') + 1).trim();
@@ -366,13 +381,18 @@ export async function converseIntake(
     question = '';
   if (
     question &&
-    (quantities(question).some((q) => !isGrounded(q, sources)) || assertsGuarantee(question))
+    (quantities(question).some((q) => !isGrounded(q, sources)) ||
+      assertsGuarantee(question) ||
+      sentences(question).some((s) => claimsAction(s.text, actions)))
   )
     question = '';
   if (!question) {
     if (!adjustments.has('repeated_question')) adjustments.add('question_replaced');
     question = review ? reviewQuestion(next) : questions[nextField(next)];
   }
+  // An amount whose period or tax basis cannot be used is asked about, never converted.
+  const clarify = clarifyingQuestion(input, data.facts);
+  if (clarify) question = clarify;
   if (adjustments.size)
     console.warn(`[intake] gemini reply adjusted: ${[...adjustments].sort().join(',')}`);
 

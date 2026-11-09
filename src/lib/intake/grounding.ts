@@ -145,7 +145,7 @@ interface Token {
 }
 
 /** Numeric spans, digits or spelled out. Plan labels such as 401(k) are names, not amounts. */
-function tokens(text: string): Token[] {
+export function tokens(text: string): Token[] {
   const found: Token[] = [];
   for (const m of text.matchAll(DIGITS)) {
     const start = m.index!,
@@ -362,28 +362,53 @@ function problem(
   sentence: string,
   sources: Source[],
   cashflow: CashflowStatus,
+  actions: ActionState,
 ): ProseAdjustment | null {
   if (sentence.includes('?')) return 'embedded_question';
   if (assertsGuarantee(sentence)) return 'guarantee_claim';
-  if (claimsAction(sentence)) return 'action_claim';
+  if (claimsAction(sentence, actions)) return 'action_claim';
   const claim = cashflowClaim(sentence);
   if (claim && claim !== cashflow) return 'unsupported_cashflow_claim';
   if (quantities(sentence).some((q) => !isGrounded(q, sources))) return 'ungrounded_number';
   return null;
 }
 
-const ACTION_CLAIM =
-  /^\s*(?:done|all set)\b|\b(?:is|are|was|were|has been|have been)\s+(?:now\s+)?(?:accepted|approved|recorded|reported|logged|transferred|added to your plan)\b|\bI(?:'ve| have)\s+(?:now\s+)?(?:accepted|approved|recorded|reported|logged|transferred|moved|added|updated|changed|set up)\b/i;
-const ACTION_HEDGE =
-  /\b(?:not|nothing|never|no|until|unless|once|when|after|before|if|only|can|could|would|will)\b/i;
+/** What the person's own confirmed state supports saying has happened. */
+export interface ActionState {
+  /** At least one plan step is accepted. */
+  accepted: boolean;
+  /** At least one contribution is on record. */
+  reported: boolean;
+}
+export const NO_ACTIONS: ActionState = { accepted: false, reported: false };
+
+const PASSIVE_CLAIM =
+  /\b(?:is|are|was|were|has been|have been)\s+(?:(?:now|already|all)\s+)*(accepted|approved|added to your plan|recorded|reported|logged|transferred|completed|processed|executed|submitted|set up)\b/gi;
+const OWN_CLAIM =
+  /^\s*(?:done|all set)\b|^\s*(?:accepted|recorded|completed)\s*[.!]|\b(?:transfer|payment|deposit|contribution)\s+(?:went through|has cleared)\b|\bsuccessfully\s+(?:accepted|approved|recorded|reported|logged|transferred|moved|added|completed|processed|submitted)\b|\b(?:i|we)(?:['’]ve| have)?\s+(?:(?:now|already|just|went ahead and)\s+)*(?:accepted|approved|recorded|reported|logged|transferred|moved|added|updated|changed|set up|completed|processed|executed|submitted)\b/i;
+const NEGATED_SUBJECT =
+  /\b(?:nothing|none|not|never|no\s+(?:step|steps|contribution|contributions|money|plan|transfer|change|changes))\b[^,;]*$/i;
+const AFTER_THE_PERSON_ACTS =
+  /\b(?:once|after|when|if|until|unless|before)\s+you\s+(?:\w+\s+)?(?:accept|approve|click|confirm|report|press|tap|choose)\b/i;
 
 /**
- * The model cannot accept, record or move anything: only the person's click on a card does.
- * A sentence saying something was done ("All steps are accepted", "I've recorded it") is
- * removed; one about what happens after a click ("nothing is recorded until you click") stays.
+ * The model cannot accept, record or move anything: only the person's click on a card does. It
+ * may never say it did. It may say a step is accepted or a contribution recorded only when the
+ * person's state shows one. What keeps a passive sentence is what it actually governs: a
+ * negated subject ("nothing is recorded…") or the person's own later action ("once you click
+ * Report, it is recorded"), never a stray "can" or "if" elsewhere in the sentence.
  */
-export function claimsAction(sentence: string): boolean {
-  return ACTION_CLAIM.test(sentence) && !ACTION_HEDGE.test(sentence);
+export function claimsAction(sentence: string, state: ActionState = NO_ACTIONS): boolean {
+  if (OWN_CLAIM.test(sentence)) return true;
+  for (const m of sentence.matchAll(PASSIVE_CLAIM)) {
+    if (NEGATED_SUBJECT.test(sentence.slice(0, m.index))) continue;
+    if (AFTER_THE_PERSON_ACTS.test(sentence)) continue;
+    const word = m[1].toLowerCase();
+    if (/^(?:accepted|approved|added)/.test(word) && state.accepted) continue;
+    if (/^(?:recorded|reported|logged)/.test(word) && state.reported) continue;
+    return true;
+  }
+  return false;
 }
 
 const multiset = (qs: Quantity[]) => qs.map((q) => `${q.text.trim()}|${q.unit}|${q.period}`).sort();
@@ -398,11 +423,12 @@ export function boundProse(
   sources: Source[],
   adjustments: Set<ProseAdjustment>,
   // Unknown unless the caller passes the deterministic status, so claims are dropped by default.
-  options: { cashflow?: CashflowStatus } = {},
+  options: { cashflow?: CashflowStatus; actions?: ActionState } = {},
 ): string {
   const cashflow = options.cashflow ?? 'incomplete';
+  const actions = options.actions ?? NO_ACTIONS;
   const kept = sentences(text).filter((s) => {
-    const p = problem(s.text, sources, cashflow);
+    const p = problem(s.text, sources, cashflow, actions);
     if (p) adjustments.add(p);
     return p === null;
   });
@@ -419,7 +445,11 @@ export function boundProse(
     return i >= 0;
   });
   const verbatim = kept.every((s) => text.slice(s.start, s.start + s.text.length) === s.text);
-  if (!subset || !verbatim || sentences(output).some((s) => problem(s.text, sources, cashflow))) {
+  if (
+    !subset ||
+    !verbatim ||
+    sentences(output).some((s) => problem(s.text, sources, cashflow, actions))
+  ) {
     adjustments.add('invariant_failed');
     return '';
   }

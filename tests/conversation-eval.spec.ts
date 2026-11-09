@@ -96,6 +96,40 @@ test('a deposit with no plan step is never offered as a new balance', async ({ p
   await expect(page.getByTestId(T.safetyRunway).first()).toHaveText('2.4');
 });
 
+test('a yearly income is asked about, never converted, and the monthly answer is used', async ({
+  page,
+}) => {
+  await household(page);
+  await say(page, 'We take home $48,000 a year.');
+  await expect(page.getByTestId(T.advisorBubble).last()).toContainText('won’t convert $48,000');
+  await expect(page.getByTestId(T.reviewCard)).toHaveCount(0);
+  await say(page, 'We take home $9,000 a month.');
+  await expect(page.getByTestId(T.pendingChange).first()).toContainText('$9,000');
+});
+
+test('the same amount as a deposit and as a balance: only the balance is offered', async ({
+  page,
+}) => {
+  await household(page);
+  await say(page, 'I invested $500 this month. Our emergency savings are $500');
+  const pending = page.getByTestId(T.pendingChange);
+  await expect(pending).toHaveCount(1);
+  await expect(pending.first()).toContainText('$500');
+  await page.getByTestId(T.reviewConfirmAll).click();
+  await show(page, 'Picture');
+  await expect(page.getByTestId(T.safetyRunway).first()).toHaveText('0.1');
+});
+
+test('“Should I accept this step?” explains; it never brings up a card', async ({ page }) => {
+  await household(page);
+  await say(page, "Let's go with the recommended one");
+  await say(page, 'Should I accept this step?');
+  await say(page, 'What would happen if I accept it?');
+  await expect(page.getByTestId(T.confirmCard)).toHaveCount(0);
+  await show(page, 'Plan');
+  await expect(step(page).getByTestId(T.actionStatus)).toHaveText('Proposed');
+});
+
 test('asking to accept shows a card; a question does not; only the click accepts', async ({
   page,
 }) => {

@@ -44,9 +44,9 @@ function fact(
 const runwayState = (): IntakeState => ({
   facts: [
     fact('Emergency savings $7500', 'emergencySavingsCents', '7500'),
-    fact('Essentials $4000', 'monthlyEssentialsCents', '4000'),
-    fact('Other bills $500', 'monthlyCommittedCents', '500'),
-    fact('Meals out $1000', 'monthlyDiningEntertainmentCents', '1000'),
+    fact('Essentials $4000 a month', 'monthlyEssentialsCents', '4000'),
+    fact('Other bills $500 a month', 'monthlyCommittedCents', '500'),
+    fact('Meals out $1000 a month', 'monthlyDiningEntertainmentCents', '1000'),
   ],
   goals: [],
 });

@@ -17,6 +17,8 @@ import {
   debtGoalTradeoff,
   hasAnswer,
 } from './response-selection';
+import { clarifyingQuestion, factProblem, numericToken } from './money-meaning';
+
 export const questions: Record<Field | 'goals', string> = {
   householdNote: 'Who shares your finances or relies on your income?',
   dependents: 'How many people rely on your income?',
@@ -75,13 +77,7 @@ export function nextField(input: IntakeRequest): Field | 'goals' {
     ) ?? 'goals'
   );
 }
-export function numericToken(value: string): number | undefined {
-  const v = value.trim().replace(/^\$/, '').replaceAll(',', '');
-  if (!/^\d+(?:\.\d{1,2})?[kKmM]?$/.test(v)) return;
-  const scale = /k$/i.test(v) ? 1000 : /m$/i.test(v) ? 1000000 : 1;
-  const n = Number(v.replace(/[km]$/i, '')) * scale;
-  return Number.isFinite(n) && n >= 0 && n <= 100000000 ? n : undefined;
-}
+export { numericToken };
 export function proposedFact(
   input: IntakeRequest,
   field: Field,
@@ -92,15 +88,6 @@ export function proposedFact(
   const quote = matchEvidence(input.message, evidence);
   if (quote === null) return null;
   evidence = quote;
-  if (
-    field.startsWith('monthly') &&
-    /annual|yearly|per year|a year|each year|every year|per annum|\/yr|weekly|per week|a week|each week|fortnight|every two weeks|paycheck/i.test(
-      evidence,
-    )
-  )
-    return null;
-  // Monthly income means after tax: a gross or pre-tax figure is never filed as take-home.
-  if (field === 'monthlyIncomeCents' && /gross|before.tax|pre.tax/i.test(evidence)) return null;
   let value: number | string;
   if (field === 'householdNote') {
     value = evidence.slice(0, 300);
@@ -113,9 +100,15 @@ export function proposedFact(
   } else {
     const n = numericToken(raw);
     if (n === undefined) return null;
-    const tokens = evidence.match(/\$?\d[\d,]*(?:\.\d{1,2})?[kKmM]?\b/g) ?? [];
-    if (!tokens.some((t) => numericToken(t) === n)) return null;
-    value = field.endsWith('Cents') ? Math.round(n * 100) : n;
+    if (field.endsWith('Cents')) {
+      // Judged in the person's own words: its period, tax basis and role, whoever proposed it.
+      if (factProblem(input, field, n, evidence).problem) return null;
+      value = Math.round(n * 100);
+    } else {
+      const tokens = evidence.match(/\$?\d[\d,]*(?:\.\d{1,2})?[kKmM]?\b/g) ?? [];
+      if (!tokens.some((t) => numericToken(t) === n)) return null;
+      value = n;
+    }
   }
   if (!validValue(field, value)) return null;
   const estimate = estimated || /about|around|roughly|estimate|approximately/i.test(evidence);
@@ -181,6 +174,7 @@ export function localDiscovery(
   const diagnostic = fallbackReason ? { fallbackReason } : {};
   const facts: Fact[] = [];
   const goals: IntakeGoal[] = [];
+  const attempts: { field: Field; raw: string; evidence: string }[] = [];
   const patterns: Partial<Record<Field, RegExp>> = {
     monthlyIncomeCents:
       /(?:take home|bring home|after.tax income|net income|monthly income|income (?:is|to))[^\d$]{0,30}(\$?\d[\d,]*(?:\.\d{1,2})?[km]?)/i,
@@ -218,15 +212,11 @@ export function localDiscovery(
     retirementAge: /\bretire (?:at|by) (?:age )?(\d{2})\b/i,
   };
   for (const [field, pattern] of Object.entries(patterns)) {
-    if (
-      field === 'monthlyIncomeCents' &&
-      (/gross|before.tax|annual|year|weekly|per week/i.test(input.message) ||
-        !/month|take home|bring home|net income/i.test(input.message))
-    )
-      continue;
     const m = input.message.match(pattern);
     if (m) {
-      const fact = proposedFact(input, field as Field, m.slice(1).find(Boolean)!, m[0]);
+      const raw = m.slice(1).find(Boolean)!;
+      attempts.push({ field: field as Field, raw, evidence: m[0] });
+      const fact = proposedFact(input, field as Field, raw, m[0]);
       if (fact) facts.push(fact);
     }
   }
@@ -299,16 +289,19 @@ export function localDiscovery(
       facts,
       goals,
     };
+  const clarify = clarifyingQuestion(input, attempts);
   const prefix = /emergency.*\?|what.*emergency|how.*emergency/i.test(input.message)
     ? 'Emergency savings are cash for unexpected costs or a stretch without income. Keep them separate from investments and planned purchases. We can come back to the rest. '
     : facts.length || goals.length
       ? 'I’ve made notes for you to review. Nothing changes your calculations until you confirm it. '
-      : 'This local fallback has limited language understanding. You can rephrase or return to this topic when Gemini is available. ';
+      : clarify
+        ? ''
+        : 'This local fallback has limited language understanding. You can rephrase or return to this topic when Gemini is available. ';
   return {
     mode: 'local',
     ...diagnostic,
     notice: reason,
-    reply: prefix + questions[nextField(next)],
+    reply: prefix + (clarify ?? questions[nextField(next)]),
     facts,
     goals,
   };

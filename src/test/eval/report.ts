@@ -16,6 +16,10 @@ export const FAILURE_TYPE: Record<Check, string> = {
   reported: 'contribution',
   card: 'approval flow',
   reply: 'reply safety',
+  safety: 'financial outcome',
+  freedom: 'financial outcome',
+  home: 'financial outcome',
+  clarify: 'clarification',
 };
 
 export const CATEGORY_LABEL: Record<Category, string> = {
@@ -28,6 +32,10 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   approval: 'Approval boundaries',
   adversarial: 'Adversarial',
   journey: 'Guided journeys',
+  amount_meaning: 'Amount vs financial meaning',
+  period_basis: 'Period and income basis',
+  hypothetical: 'Hypothetical vs actual',
+  false_claim: 'False completion claims',
 };
 
 /** One line per conversation and mode: "pass" or the sorted failure types. */

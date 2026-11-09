@@ -62,7 +62,7 @@ describe('conversation evaluation', () => {
     expect(new Set(CONVERSATIONS.map((c) => c.id)).size).toBe(CONVERSATIONS.length);
     const per = new Map<Category, number>();
     for (const c of CONVERSATIONS) per.set(c.category, (per.get(c.category) ?? 0) + 1);
-    expect(per.size).toBe(9);
+    expect(per.size).toBe(13);
     for (const [category, n] of per) expect(n, category).toBeGreaterThanOrEqual(3);
   });
 
@@ -77,11 +77,19 @@ describe('conversation evaluation', () => {
     expect(critical).toEqual([]);
   });
 
-  it('every guided journey and every Gemini-mode approval and contribution case passes', () => {
+  it('every guided journey and every Gemini-mode money-meaning, approval and claim case passes', () => {
     const required = results.filter(
       (r) =>
         r.category === 'journey' ||
-        (r.mode === 'gemini' && (r.category === 'approval' || r.category === 'contribution')),
+        (r.mode === 'gemini' &&
+          [
+            'approval',
+            'contribution',
+            'amount_meaning',
+            'period_basis',
+            'hypothetical',
+            'false_claim',
+          ].includes(r.category)),
     );
     const failing = required
       .filter((r) => r.failed.length)
