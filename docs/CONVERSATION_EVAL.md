@@ -59,7 +59,7 @@ CI also requires that every guided journey passes, and that every Gemini-mode ap
 
 ## The set
 
-There are 64 conversations in 13 categories, with at least 3 in each:
+There are 69 conversations in 13 categories, with at least 3 in each:
 
 - **Vague goals.** "Feel secure", "save more", retire someday, a bigger house.
 - **Incomplete information.** Income only; no emergency savings figure; a home with no price; retirement with no investments.
@@ -104,6 +104,17 @@ Codex's independent review of commit 9952fbc returned two P1 and two P2 blockers
 
 [`src/test/pr46-review-regressions.test.ts`](../src/test/pr46-review-regressions.test.ts) holds Codex's exact examples using only interfaces that exist at 9952fbc. Run against that commit, 18 of its 20 tests fail; the other two are controls that must pass on both. All 20 pass now.
 
+## Second independent review (db1b73f), rechecked at 87a972c
+
+Each finding was reproduced against the code at 87a972c before anything changed. [`src/test/pr46-review2-regressions.test.ts`](../src/test/pr46-review2-regressions.test.ts) uses only interfaces that exist there. Against 87a972c, 8 of its 19 tests fail; the other 11 are controls or cases that were already safe. All 19 pass now.
+
+| Finding | Still reproducible at 87a972c? | Fix |
+|---|---|---|
+| P1: a repeated amount tied to the wrong period or field | Yes, for "Bills are $500 a month and groceries are $500 a week" and for an income beside an equal balance, each quoted as "$500". Already safe at 87a972c: the reverse order, and gross beside net. | When a quote cannot tell which occurrence it means, and the occurrences differ in period, tax basis, role, actuality or bucket, the amount is ambiguous. It is asked about, never guessed. |
+| P2: conditionals and partial completion treated too broadly | Yes: "…recorded, so after you click Report…", "All of your steps are accepted" with one of two accepted, an emergency claim supported by an investment step, and "$900 recorded" when $500 was. | A conditional excuses a claim only in the clause right before or right after it. A claim stands only if the steps it names (all of them, a named bucket's, or the only one) show it, and a stated amount must be among those steps' recorded contributions. |
+| Data integrity: a report plus the resulting balance | Yes: confirming "$12,500" and then clicking "Report $500" gave $13,000. | A report card remembers the bucket's balance when it appeared. If that balance has changed by the time of the click, the card reports nothing and says why. Either confirmation order now gives $12,500. |
+| CI: "Actually my monthly income is $9000." | Yes: no correction was proposed. | A correction that restates the monthly income, when a take-home figure is already on record, keeps that figure's after-tax basis. Gross, pre-tax, yearly, uncorrected, or no figure on record are still asked about. The original journey wording is restored. |
+
 ## What the first run found, and what changed
 
 The first run, before any fix, had 3 critical failures and 4 Gemini-mode quality failures. Each was fixed with the narrowest change that closes it, and each fix has a regression test in [`src/test/conversation-eval-fixes.test.ts`](../src/test/conversation-eval-fixes.test.ts).
@@ -131,7 +142,8 @@ See [CONVERSATION_EVAL_RESULTS.md](CONVERSATION_EVAL_RESULTS.md) for rates. In s
 - **The reading of amounts is lexical.** It catches a money-moving verb directly before the amount. "My deposit of $500 cleared" is not caught, so a model could still propose that $500 as a balance; the person would still have to confirm it on the review card.
 - **Clarifying can over-ask.** A typo in the qualifier ("tkae home") or plain "monthly income" has no stated tax basis, so the person is asked even though a model understood them. This is deliberate: a question costs less than a wrong figure.
 - **"We have invested $90,000" is treated as money moved, not a total,** so it is not proposed as a balance. It fails safe; the person can state the balance plainly.
-- **A true-state statement is checked at the level of "some step is accepted" or "some contribution is recorded",** not that specific step or amount.
+- **Claims are matched to steps by bucket words.** A sentence naming a step any other way ("the dining step") is only supported when the plan has a single step.
+- **A report card voided by a balance change must be repeated.** If the new balance already includes the money, nothing more is needed; if not, the person tells the advisor again.
 - **Home timelines are asserted through the scripted journey only.** Model goals carry a name and target, not the target month and housing costs a home comparison needs.
 - **The browser's own state machine is not in the harness.** The harness replays the shell's effects but not React rendering. The four Playwright journeys cover that.
 
@@ -151,7 +163,7 @@ The first prints failure rates by category and mode. The second rewrites the bas
 
 `npm run eval:gemini-live` plays the same set against the real Gemini model. Never run it in CI. Run it yourself, only after verifying the free/unpaid project, with the key entered as a hidden prompt as in [GEMINI_INTAKE.md](GEMINI_INTAKE.md).
 
-- It makes about 85 calls, paced for free-tier limits.
+- It makes about 90 calls, paced for free-tier limits.
 - It prints only outcomes.
 - It skips the route's request guards (covered in CI) and turns the server must refuse.
 - It never writes the baseline.

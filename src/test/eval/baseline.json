@@ -243,6 +243,26 @@
     "local": "pass",
     "gemini": "pass"
   },
+  "period-repeated-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-partial-plan": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-resulting-balance-confirmed-first": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-resulting-balance-reported-first": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "changing-income-correction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
   "journey-emergency": {
     "local": "pass",
     "gemini": "pass"

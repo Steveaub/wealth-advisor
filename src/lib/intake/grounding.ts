@@ -373,14 +373,18 @@ function problem(
   return null;
 }
 
-/** What the person's own confirmed state supports saying has happened. */
+/**
+ * The person's own plan, as the claim check needs it: each step's bucket, whether it is
+ * accepted, and the contributions recorded on it (cents).
+ */
 export interface ActionState {
-  /** At least one plan step is accepted. */
-  accepted: boolean;
-  /** At least one contribution is on record. */
-  reported: boolean;
+  steps: {
+    bucket: 'reserve' | 'investments' | 'home' | null;
+    accepted: boolean;
+    contributions: number[];
+  }[];
 }
-export const NO_ACTIONS: ActionState = { accepted: false, reported: false };
+export const NO_ACTIONS: ActionState = { steps: [] };
 
 const PASSIVE_CLAIM =
   /\b(?:is|are|was|were|has been|have been)\s+(?:(?:now|already|all)\s+)*(accepted|approved|added to your plan|recorded|reported|logged|transferred|completed|processed|executed|submitted|set up)\b/gi;
@@ -388,24 +392,59 @@ const OWN_CLAIM =
   /^\s*(?:done|all set)\b|^\s*(?:accepted|recorded|completed)\s*[.!]|\b(?:transfer|payment|deposit|contribution)\s+(?:went through|has cleared)\b|\bsuccessfully\s+(?:accepted|approved|recorded|reported|logged|transferred|moved|added|completed|processed|submitted)\b|\b(?:i|we)(?:['’]ve| have)?\s+(?:(?:now|already|just|went ahead and)\s+)*(?:accepted|approved|recorded|reported|logged|transferred|moved|added|updated|changed|set up|completed|processed|executed|submitted)\b/i;
 const NEGATED_SUBJECT =
   /\b(?:nothing|none|not|never|no\s+(?:step|steps|contribution|contributions|money|plan|transfer|change|changes))\b[^,;]*$/i;
-const AFTER_THE_PERSON_ACTS =
-  /\b(?:once|after|when|if|until|unless|before)\s+you\s+(?:\w+\s+)?(?:accept|approve|click|confirm|report|press|tap|choose)\b/i;
+const PERSON_ACTS =
+  '(?:once|after|when|if|until|unless|before)\\s+you\\s+(?:\\w+\\s+)?(?:accept|approve|click|confirm|report|press|tap|choose)\\b';
+/** "Once you click Report, it is recorded": the condition is the clause just before the claim. */
+const CONDITION_BEFORE = new RegExp(`(?:^|[,;]\\s*)${PERSON_ACTS}[^,;]*,\\s*[^,;]*$`, 'i');
+/** "It is recorded only once you click Report": the condition directly follows the claim. */
+const CONDITION_AFTER = new RegExp(`^\\s*(?:only\\s+)?${PERSON_ACTS}`, 'i');
+
+const ALL_STEPS = /\b(?:all|every|each|both|everything|steps|plan)\b/i;
+const CLAIM_BUCKETS: [RegExp, 'reserve' | 'investments' | 'home'][] = [
+  [/\b(?:emergency|reserve|safety|cushion)\b/i, 'reserve'],
+  [/\b(?:invest\w*|retirement|portfolio)\b/i, 'investments'],
+  [/\b(?:home|house|down payment)\b/i, 'home'],
+];
+
+/** The steps a claim's subject is about: all of them, those of a named bucket, or the only one. */
+function claimedSteps(subject: string, state: ActionState): ActionState['steps'] {
+  if (ALL_STEPS.test(subject)) return state.steps;
+  const named = CLAIM_BUCKETS.find(([w]) => w.test(subject));
+  if (named) return state.steps.filter((s) => s.bucket === named[1]);
+  return state.steps.length === 1 ? state.steps : [];
+}
 
 /**
  * The model cannot accept, record or move anything: only the person's click on a card does. It
- * may never say it did. It may say a step is accepted or a contribution recorded only when the
- * person's state shows one. What keeps a passive sentence is what it actually governs: a
- * negated subject ("nothing is recorded…") or the person's own later action ("once you click
- * Report, it is recorded"), never a stray "can" or "if" elsewhere in the sentence.
+ * may never say it did. It may say a step is accepted, or a contribution recorded, only when the
+ * very steps the sentence is about show it: every step for "all steps", the emergency step for
+ * "your emergency savings step", and the stated amount among that step's recorded contributions.
+ * A passive sentence is kept only when what governs it says otherwise: a negated subject
+ * ("nothing is recorded…") or the person's own action in the clause right before or right after
+ * the claim ("once you click Report, it is recorded"). A stray "can" or "if" elsewhere is not.
  */
 export function claimsAction(sentence: string, state: ActionState = NO_ACTIONS): boolean {
   if (OWN_CLAIM.test(sentence)) return true;
   for (const m of sentence.matchAll(PASSIVE_CLAIM)) {
-    if (NEGATED_SUBJECT.test(sentence.slice(0, m.index))) continue;
-    if (AFTER_THE_PERSON_ACTS.test(sentence)) continue;
+    const before = sentence.slice(0, m.index);
+    const after = sentence.slice(m.index! + m[0].length);
+    if (NEGATED_SUBJECT.test(before)) continue;
+    if (CONDITION_BEFORE.test(before) || CONDITION_AFTER.test(after)) continue;
+    const subject = before.slice(Math.max(before.lastIndexOf(','), before.lastIndexOf(';')) + 1);
+    const steps = claimedSteps(subject, state);
     const word = m[1].toLowerCase();
-    if (/^(?:accepted|approved|added)/.test(word) && state.accepted) continue;
-    if (/^(?:recorded|reported|logged)/.test(word) && state.reported) continue;
+    if (/^(?:accepted|approved|added)/.test(word) && steps.length && steps.every((s) => s.accepted))
+      continue;
+    if (/^(?:recorded|reported|logged)/.test(word) && steps.length) {
+      const amounts = tokens(subject)
+        .filter((t) => t.money)
+        .map((t) => Math.round(t.value * 100));
+      if (
+        steps.every((s) => s.contributions.length) &&
+        amounts.every((c) => steps.some((s) => s.contributions.includes(c)))
+      )
+        continue;
+    }
     return true;
   }
   return false;

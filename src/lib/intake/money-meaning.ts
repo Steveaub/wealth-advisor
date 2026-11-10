@@ -1,4 +1,4 @@
-import type { Field, IntakeRequest } from './contracts';
+import type { Field, IntakeRequest, IntakeState } from './contracts';
 import { sentences, tokens } from './grounding';
 
 /**
@@ -172,24 +172,45 @@ export function numericToken(value: string): number | undefined {
   return Number.isFinite(n) && n >= 0 && n <= 100000000 ? n : undefined;
 }
 
+/** Everything that changes what an amount means. Two readings that differ here conflict. */
+const meaning = (e: MoneyExpression) =>
+  [
+    e.period,
+    e.basis,
+    isContribution(e),
+    e.hypothetical,
+    e.negated,
+    e.aspirational,
+    BUCKET_WORDS.emergency.test(e.clause),
+    BUCKET_WORDS.investments.test(e.clause),
+  ].join('|');
+
+/** One reading, or 'ambiguous' when the same amount is said with conflicting meanings. */
+function oneReading(pool: MoneyExpression[]): MoneyExpression | 'ambiguous' | null {
+  if (!pool.length) return null;
+  return pool.every((e) => meaning(e) === meaning(pool[0])) ? pool[0] : 'ambiguous';
+}
+
 /**
  * The one occurrence a fact refers to: its amount, inside its quote, preferring the clause that
  * names the fact's own bucket. "I invested $500. Our emergency savings are $500" has two $500s
- * with different meanings; each fact is judged by its own, however short its quote.
+ * with different meanings; each fact is judged by its own, however short its quote. When the
+ * quote cannot tell which occurrence it means and they mean different things ("bills are $500 a
+ * month and groceries are $500 a week", quoted as "$500"), it is 'ambiguous': never a guess.
  */
 export function locateFact(
   message: string,
   field: string,
   cents: number,
   evidence: string,
-): MoneyExpression | null {
+): MoneyExpression | 'ambiguous' | null {
   const candidates = expressionsInQuote(message, evidence).filter((e) => e.cents === cents);
   const bucket = bucketOf(field);
   if (bucket) {
-    const named = candidates.find((e) => BUCKET_WORDS[bucket].test(e.clause));
-    if (named) return named;
+    const named = candidates.filter((e) => BUCKET_WORDS[bucket].test(e.clause));
+    if (named.length) return oneReading(named);
   }
-  return candidates[0] ?? null;
+  return oneReading(candidates);
 }
 
 /** The amount a request quotes: the single expression in its quote, money moved first. */
@@ -201,7 +222,11 @@ export function requestExpression(
   const inQuote = expressionsInQuote(message, evidence);
   const distinct = new Set(inQuote.map((e) => e.cents));
   if (distinct.size !== 1) return null;
-  return inQuote.find((e) => e.verb) ?? inQuote[0];
+  const one = oneReading(inQuote);
+  if (one !== 'ambiguous') return one;
+  // A report quotes the money that moved: usable only when exactly one occurrence says so.
+  const moved = inQuote.filter((e) => e.verb && !e.hypothetical && !e.negated);
+  return moved.length === 1 ? moved[0] : null;
 }
 
 /** Money put into a bucket. "Saved" needs a window or destination: "we've saved $15k" is a total. */
@@ -230,9 +255,14 @@ export type FactProblem =
   | 'non_monthly'
   | 'unclear_period'
   | 'gross_income'
-  | 'unclear_basis';
+  | 'unclear_basis'
+  | 'ambiguous';
 
-type Conversation = Pick<IntakeRequest, 'message' | 'history'>;
+type Conversation = Pick<IntakeRequest, 'message' | 'history'> & { state?: IntakeState };
+
+/** Words that mark a message as correcting something already said. */
+const CORRECTING =
+  /\b(?:actually|correction|sorry|i meant|update|instead|rather|changed|went (?:up|down)|is now|now)\b/i;
 
 /** What the question the person is answering already established. */
 function askedFor(input: Conversation) {
@@ -254,10 +284,34 @@ function periodProblem(input: Conversation, e: MoneyExpression): FactProblem | n
   return all.some((x) => x.period === 'month') || askedFor(input).monthly ? null : 'unclear_period';
 }
 
+/**
+ * "Actually my monthly income is $9000" corrects the take-home figure already on record: it
+ * replaces that figure, so it carries its after-tax basis. Only a correction does, only of a
+ * monthly amount, and never when gross or pre-tax words appear (those are refused above).
+ */
+function correctsTakeHome(input: Conversation, e: MoneyExpression): boolean {
+  const onRecord = input.state?.facts.some(
+    (f) => f.field === 'monthlyIncomeCents' && !['discarded', 'superseded'].includes(f.status),
+  );
+  // It must restate the income itself ("my monthly income is…"); "we make $9,000 now" does not.
+  return (
+    Boolean(onRecord) &&
+    e.period === 'month' &&
+    /\bincome\b/i.test(e.clause) &&
+    CORRECTING.test(input.message)
+  );
+}
+
 function basisProblem(input: Conversation, e: MoneyExpression): FactProblem | null {
   if (e.basis === 'gross') return 'gross_income';
-  return e.basis === 'net' || askedFor(input).net ? null : 'unclear_basis';
+  return e.basis === 'net' || askedFor(input).net || correctsTakeHome(input, e)
+    ? null
+    : 'unclear_basis';
 }
+
+/** The first occurrence of an ambiguous amount, to quote back in the question. */
+const ambiguousExpression = (message: string, amount: number) =>
+  moneyExpressions(message).find((x) => x.cents === Math.round(amount * 100)) ?? null;
 
 /** Why this amount cannot be this field, or null when its words support it. */
 export function factProblem(
@@ -266,8 +320,10 @@ export function factProblem(
   amount: number,
   evidence: string,
 ): { problem: FactProblem | null; expression: MoneyExpression | null } {
-  const e = locateFact(input.message, field, Math.round(amount * 100), evidence);
+  const located = locateFact(input.message, field, Math.round(amount * 100), evidence);
+  const e = located === 'ambiguous' ? ambiguousExpression(input.message, amount) : located;
   const result = (problem: FactProblem | null) => ({ problem, expression: e });
+  if (located === 'ambiguous') return result('ambiguous');
   if (!e) return result('amount_not_found');
   // Retirement spending is about the future by nature; everything else must be stated as fact.
   if (e.negated || (e.hypothetical && field !== 'monthlyRetirementSpendingCents'))
@@ -297,6 +353,8 @@ function questionFor(field: Field | 'income', problem: FactProblem, e: MoneyExpr
   // Repeats the person's words only as they wrote them: "$48,000 a year", not a rearrangement.
   const adjacent = e.periodText && e.clause.includes(`${e.text} ${e.periodText}`);
   const stated = adjacent ? `${e.text} ${e.periodText}` : e.text;
+  if (problem === 'ambiguous')
+    return `You mentioned ${e.text} more than once, for different things. Could you tell me each amount with what it is for and how often it comes up?`;
   if (field === 'income' || field === 'monthlyIncomeCents') {
     if (problem === 'unclear_basis')
       return `I can’t tell whether ${stated} is before or after tax, and I only use take-home pay. ${TAKE_HOME}`;
@@ -314,6 +372,7 @@ const ASK_ABOUT: readonly FactProblem[] = [
   'unclear_period',
   'gross_income',
   'unclear_basis',
+  'ambiguous',
 ];
 
 /**

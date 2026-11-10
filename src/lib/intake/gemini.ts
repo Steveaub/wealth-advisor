@@ -313,8 +313,19 @@ export async function converseIntake(
 
   // What the person's own records support saying has happened; the model did none of it.
   const actions: ActionState = {
-    accepted: input.advisor?.actions.some((a) => a.decision === 'accepted') ?? false,
-    reported: input.advisor?.progress.some((p) => p.kind === 'contribution') ?? false,
+    steps: (input.advisor?.actions ?? []).map((a) => ({
+      bucket:
+        a.targetBucket === 'reserve' || a.targetBucket === 'investments'
+          ? a.targetBucket
+          : a.targetBucket &&
+              input.advisor?.goals.some((g) => g.id === a.targetBucket && g.kind === 'home')
+            ? 'home'
+            : null,
+      accepted: a.decision === 'accepted',
+      contributions: (input.advisor?.progress ?? [])
+        .filter((p) => p.actionId === a.id && p.kind === 'contribution')
+        .map((p) => p.amountCents ?? 0),
+    })),
   };
   let facts = data.facts
     .map((f) => proposedFact(input, f.field, f.raw, f.evidence, f.estimated))

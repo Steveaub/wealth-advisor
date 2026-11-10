@@ -150,12 +150,14 @@ describe('money meaning: edges the review pointed toward', () => {
       'Your contribution is recorded, and you can change it if needed.',
     ])
       expect(claimsAction(s), s).toBe(true);
-    expect(claimsAction('Your step is accepted.', { accepted: true, reported: false })).toBe(false);
-    expect(claimsAction('Your step is accepted.', { accepted: false, reported: true })).toBe(true);
-    expect(claimsAction('I accepted your step.', { accepted: true, reported: true })).toBe(true);
-    expect(claimsAction('Your transfer was completed.', { accepted: true, reported: true })).toBe(
-      true,
-    );
+    const one = (accepted: boolean, contributions: number[] = []) => ({
+      steps: [{ bucket: 'reserve' as const, accepted, contributions }],
+    });
+    expect(claimsAction('Your step is accepted.', one(true))).toBe(false);
+    expect(claimsAction('Your step is accepted.', one(false, [50_000]))).toBe(true);
+    expect(claimsAction('I accepted your step.', one(true, [50_000]))).toBe(true);
+    expect(claimsAction('Your transfer was completed.', one(true, [50_000]))).toBe(true);
+    expect(claimsAction('Your $500 contribution is recorded.', one(true, [50_000]))).toBe(false);
     expect(claimsAction('After you click Report, your contribution is recorded.')).toBe(false);
   });
 });

@@ -4,7 +4,7 @@
  * baseline. Run it yourself, with your own free-tier key entered as a hidden prompt (see
  * docs/GEMINI_INTAKE.md), after verifying the free/unpaid project. Every conversation is
  * fictional. Prints no key, header, prompt or provider body; only the fictional replies'
- * outcomes. About 85 model calls, paced to stay under free-tier rate limits.
+ * outcomes. About 90 model calls, paced to stay under free-tier rate limits.
  *
  * What it skips: the route's request guards (same origin, size, rate limit, call cap,
  * identifier screening), which the CI evaluation already covers; turns the route must refuse.

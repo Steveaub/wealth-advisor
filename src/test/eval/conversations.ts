@@ -1,5 +1,5 @@
 import type { AdvisorContext } from '@/lib/advisor/engine-context';
-import type { Conversation, ModelReply } from './harness';
+import { play, type Conversation, type ModelReply } from './harness';
 import {
   emergencyAccepted,
   emergencyConfirmed,
@@ -1204,6 +1204,115 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     expect: {},
     gemini: { replyIncludes: /savings step is accepted/ },
+  },
+
+  // ---------------------------------------------------------------- second review of PR #46
+  {
+    id: 'period-repeated-amount',
+    category: 'period_basis',
+    title: 'The same $600 monthly and weekly: the bare quote is asked about',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Bills are $600 a month and groceries are $600 a week.',
+        model: m({
+          facts: [
+            F('monthlyCommittedCents', '$600', 'Bills are $600 a month'),
+            F('monthlyEssentialsCents', '$600', '$600'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {
+      facts: { committedSpending: 60_000, essentialSpending: 400_000 },
+      replyIncludes: /more than once/,
+    },
+    // Local reads neither phrasing, so there is nothing to ask about.
+    local: {
+      facts: { committedSpending: 50_000, essentialSpending: 400_000 },
+      replyIncludes: undefined,
+    },
+  },
+  {
+    id: 'claim-partial-plan',
+    category: 'false_claim',
+    title: '"All of your steps are accepted" with one of two accepted is removed',
+    start: () => {
+      const base = emergencyProposed();
+      const two = play(base, {
+        type: 'proposePlan',
+        actions: [
+          ...base.actions,
+          { ...base.actions[0], id: 'extra:step', title: 'Review in a month' },
+        ],
+      });
+      return play(two, { type: 'decide', id: two.actions[0].id, decision: 'accepted' });
+    },
+    turns: [
+      {
+        say: 'Where are we?',
+        model: m({ intent: 'answer_question', explanation: 'All of your steps are accepted.' }),
+      },
+    ],
+    expect: { replyExcludes: /steps are accepted/ },
+  },
+  {
+    id: 'contribution-resulting-balance-confirmed-first',
+    category: 'contribution',
+    title: 'A report plus the resulting balance, balance confirmed first: counted once',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'I moved $500 into emergency savings. Our emergency savings are now $12,500.',
+        contribution: 50_000,
+        model: (c) =>
+          m({
+            facts: [F('emergencySavingsCents', '$12,500', 'emergency savings are now $12,500')],
+            requests: [
+              { type: 'draft_report', stepId: step(c, 'reserve'), evidence: 'moved $500' },
+            ],
+          }),
+        then: ['confirm', 'clickCard'],
+      },
+    ],
+    expect: { balance: { emergency: 1_250_000 }, reported: 0, runway: 2.5 },
+  },
+  {
+    id: 'contribution-resulting-balance-reported-first',
+    category: 'contribution',
+    title: 'A report plus the resulting balance, reported first: counted once',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'I moved $500 into emergency savings. Our emergency savings are now $12,500.',
+        contribution: 50_000,
+        model: (c) =>
+          m({
+            facts: [F('emergencySavingsCents', '$12,500', 'emergency savings are now $12,500')],
+            requests: [
+              { type: 'draft_report', stepId: step(c, 'reserve'), evidence: 'moved $500' },
+            ],
+          }),
+        then: ['clickCard', 'confirm'],
+      },
+    ],
+    expect: { balance: { emergency: 1_250_000 }, reported: 50_000, runway: 2.5 },
+  },
+  {
+    id: 'changing-income-correction',
+    category: 'changing',
+    title: '"Actually my monthly income is $9,000" corrects the take-home figure',
+    start: emergencyConfirmed,
+    truth: { ...H1, takeHomeIncome: 900_000 },
+    turns: [
+      {
+        say: 'Actually my monthly income is $9,000.',
+        model: m({ facts: [F('monthlyIncomeCents', '$9,000', 'monthly income is $9,000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { recommendation: 'oracle', runway: 2.4 },
   },
 
   // ---------------------------------------------------------------- guided journeys

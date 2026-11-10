@@ -1,5 +1,7 @@
 import { buildInvestmentPlan, buildPlan, type Finding } from '@/lib/advice/contracts';
+import { bucketBalanceCents } from '@/lib/actions/lifecycle';
 import type { AppState } from '@/lib/state/contracts';
+import { derive } from '@/lib/state/derive';
 import { canChooseInvestment, planFindings, type Comparison } from '@/lib/state/compare';
 import type { AppAction } from '@/lib/state/reducer';
 import type { AdvisorTurn } from './contracts';
@@ -18,7 +20,14 @@ import type { AdvisorTurn } from './contracts';
  */
 export type Draft =
   | { kind: 'accept'; stepId: string }
-  | { kind: 'report'; stepId: string; amountCents: number; operationId: string }
+  | {
+      kind: 'report';
+      stepId: string;
+      amountCents: number;
+      operationId: string;
+      /** The bucket's balance when the card appeared; a changed balance voids the card. */
+      balanceCents?: number | null;
+    }
   /** Choosing an option while steps are accepted would replace them: asked, never assumed. */
   | { kind: 'replace'; optionId: string; label: string };
 
@@ -133,10 +142,17 @@ export function intentEffects(
           amountCents: intent.amountCents,
           // Fixed now, so repeated clicks on this card can never count twice.
           operationId: view.newOperationId(),
+          balanceCents: balanceOf(app, intent.stepId),
         },
       });
   }
   return effects;
+}
+
+/** The balance of the bucket a step pays into, as the engine sees it now. */
+function balanceOf(app: AppState, stepId: string): number | null {
+  const bucket = app.actions.find((a) => a.id === stepId)?.targetBucket;
+  return bucket ? bucketBalanceCents(derive(app).engine, bucket) : null;
 }
 
 /**
@@ -153,6 +169,14 @@ export function draftActions(
     return `“${step.title}” is ${step.decision === 'accepted' ? 'already in your plan' : 'not in your plan'}.`;
   if (draft.kind === 'report' && (step.kind !== 'contribution' || step.decision === 'dismissed'))
     return `“${step.title}” does not take a contribution.`;
+  // A balance confirmed after the card appeared ("…are now $12,500") may already include this
+  // money; adding it again would count it twice, whichever was confirmed first.
+  if (
+    draft.kind === 'report' &&
+    draft.balanceCents !== undefined &&
+    balanceOf(app, step.id) !== draft.balanceCents
+  )
+    return 'That balance changed after this card appeared, so nothing was reported. If the money isn’t already in your new balance, tell me about it again.';
   return [
     ...(step.decision === 'proposed'
       ? [{ type: 'decide', id: step.id, decision: 'accepted' } as const]

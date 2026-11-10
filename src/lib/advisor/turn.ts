@@ -91,7 +91,7 @@ function withRequests(
   const facts = turn.facts.filter((f) => {
     if (typeof f.value !== 'number') return true;
     const e = locateFact(request.message, f.field, f.value, f.evidence);
-    return !e || !acted.includes(e.start);
+    return !e || e === 'ambiguous' || !acted.includes(e.start);
   });
   const lines = intents.map(requestLine).filter((l): l is string => l !== null);
   const nothingNoted = !facts.length && !turn.goals.length;
