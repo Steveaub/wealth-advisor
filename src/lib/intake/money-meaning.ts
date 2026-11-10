@@ -1,5 +1,6 @@
 import type { Field, IntakeRequest, IntakeState } from './contracts';
 import { sentences, tokens } from './grounding';
+import { BUCKET_WORDS } from './bucket-words';
 
 /**
  * What each amount in a message means. This is the one place that reads a monetary expression
@@ -70,10 +71,6 @@ const INCOME =
   /\b(?:income|salary|wages?|earn|earns|earning|make|makes|paid|take[- ]?home|bring[- ]?home)\b/i;
 
 type Bucket = 'emergency' | 'investments';
-const BUCKET_WORDS: Record<Bucket, RegExp> = {
-  emergency: /\bemergency\b|\breserve\b|\brainy.day\b|\bcushion\b/i,
-  investments: /\binvest|\bportfolio\b|\bbrokerage\b|\b401|\bira\b/i,
-};
 /** Works for both field vocabularies: emergencySavings(Cents), eligibleInvestments(Cents). */
 const bucketOf = (field: string): Bucket | null =>
   field.startsWith('emergencySavings')
@@ -115,7 +112,8 @@ function lastClauseStart(text: string): number {
 
 /** Every monetary expression in a message, however it is written ("$500", "500", "8.5k"). */
 export function moneyExpressions(message: string): MoneyExpression[] {
-  return sentences(message).flatMap((s) => {
+  const parts = sentences(message);
+  return parts.flatMap((s, sentenceIndex) => {
     const amounts = tokens(s.text).filter(
       (t) =>
         !t.percent &&
@@ -125,6 +123,21 @@ export function moneyExpressions(message: string): MoneyExpression[] {
           (!NOT_AN_AMOUNT.test(s.text.slice(t.end)) &&
             !/\b(?:age|aged)\s*$|\bretire\s+(?:at|by)\s*$/i.test(s.text.slice(0, t.start)))),
     );
+    // A qualifier-only follow-up still describes the preceding figure. Keep it even when
+    // that figure already says "monthly" or "take-home": the contradiction needs review.
+    let followup = '';
+    for (const next of parts.slice(sentenceIndex + 1)) {
+      if (tokens(next.text).length) break;
+      const qualifier = next.text.trim().replace(/[.!?]+$/, '');
+      const refersBack = /^(?:that|this|it|those|these)(?:['’]s|\s+(?:is|are|was|were))\b/i.test(
+        qualifier,
+      );
+      const qualifierOnly =
+        periodIn(qualifier, 'first')?.text.toLowerCase() === qualifier.toLowerCase() ||
+        /^(?:before[- ]tax(?:es)?|after[- ]tax(?:es)?|pre[- ]?tax|gross|net)\b/i.test(qualifier);
+      if (!refersBack && !qualifierOnly) break;
+      followup += ` ${next.text}`;
+    }
     const trimmed = s.text.trimEnd();
     let consumed = 0;
     return amounts.map((t, i): MoneyExpression => {
@@ -143,22 +156,28 @@ export function moneyExpressions(message: string): MoneyExpression[] {
       // The amount's own words first; a period that only the trailing clauses state still
       // counts, and two different periods for one amount are never read as monthly.
       const periods = [periodIn(after, 'first') ?? periodIn(before, 'last')]
-        .concat([...trailing.matchAll(PERIOD)].map((m) => periodIn(m[0], 'first')))
+        .concat([...`${trailing} ${followup}`.matchAll(PERIOD)].map((m) => periodIn(m[0], 'first')))
         .filter((p) => p !== null);
       const period: { kind: MoneyExpression['period']; text: string | null } | null =
-        periods.find((p) => p.kind === 'other') ??
-        periods[0] ??
-        (periodIn(between, 'first') ? { kind: 'unclear', text: null } : null);
-      const own = `${before} ${after} ${trailing}`;
+        amounts.length > 1 && periodIn(followup, 'first')
+          ? { kind: 'unclear', text: null }
+          : (periods.find((p) => p.kind === 'other') ??
+            periods[0] ??
+            (periodIn(between, 'first') ? { kind: 'unclear', text: null } : null));
+      const own = `${before} ${after} ${trailing} ${followup}`;
       // Sentence-wide take-home words count only for a sentence's lone amount; with two
       // amounts they may belong to the other one ("$9000, which is $7000 after tax").
-      const basis = GROSS.test(own)
-        ? ('gross' as const)
-        : NET.test(own) || (amounts.length === 1 && NET.test(s.text) && !GROSS.test(s.text))
-          ? ('net' as const)
-          : GROSS.test(between) || NET.test(between)
-            ? ('unclear' as const)
-            : null;
+      // "That" cannot establish which of several preceding amounts has this basis/period.
+      const basis: MoneyExpression['basis'] =
+        amounts.length > 1 && (GROSS.test(followup) || NET.test(followup))
+          ? 'unclear'
+          : GROSS.test(own)
+            ? 'gross'
+            : NET.test(own) || (amounts.length === 1 && NET.test(s.text) && !GROSS.test(s.text))
+              ? 'net'
+              : GROSS.test(between) || NET.test(between)
+                ? 'unclear'
+                : null;
       const verb = MOVED_VERB.exec(before);
       const prefix = s.text.slice(0, t.start);
       const beforeVerb = verb ? before.slice(0, verb.index) : '';
@@ -315,7 +334,10 @@ function askedFor(input: Conversation) {
   return {
     monthly: /\beach month\b|\bper month\b|\ba month\b|\bmonthly\b/i.test(asked),
     // Only a lone amount can be the answer to "what do you take home?".
-    net: moneyExpressions(input.message).length === 1 && NET.test(asked),
+    net:
+      moneyExpressions(input.message).length === 1 &&
+      !TAX_TALK.test(input.message) &&
+      NET.test(asked),
   };
 }
 
@@ -323,6 +345,10 @@ function periodProblem(input: Conversation, e: MoneyExpression): FactProblem | n
   if (e.period === 'other') return 'non_monthly';
   if (e.period === 'unclear') return 'unclear_period';
   if (e.period === 'month') return null;
+  // Do not supply monthly units from the question when an unassociated sentence says
+  // otherwise ("$500. Weekly."). Explicit periods on other amounts remain independent.
+  if ([...input.message.matchAll(PERIOD)].some((m) => periodIn(m[0], 'first')?.kind === 'other'))
+    return 'unclear_period';
   const all = moneyExpressions(input.message);
   // A message with no other period reads as monthly when it states months elsewhere, or
   // answers a question asked about each month.

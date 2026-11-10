@@ -104,6 +104,23 @@ Codex's independent review of commit 9952fbc returned two P1 and two P2 blockers
 
 [`src/test/pr46-review-regressions.test.ts`](../src/test/pr46-review-regressions.test.ts) holds Codex's exact examples using only interfaces that exist at 9952fbc. Run against that commit, 18 of its 20 tests fail; the other two are controls that must pass on both. All 20 pass now.
 
+## Follow-up to the review at 743cbf6
+
+Qualifiers in a follow-up sentence take precedence over the advisor's preceding question.
+"$9000. That is before taxes" cannot inherit take-home status, and "$500. That is per week"
+cannot inherit monthly units. A direct qualifier also overrides a conflicting "monthly" or
+"take-home" label in the preceding sentence. Unassociated tax or non-monthly wording blocks
+implicit defaults; explicit, independently stated net/monthly amounts remain usable.
+
+Intake and completion checks share account aliases in `src/lib/intake/bucket-words.ts`, including
+IRA, brokerage and 401(k). An unknown account cannot fall back to the only recorded plan step.
+This classifies destinations into the existing planning buckets; it does not verify individual
+institution accounts or transactions.
+
+`src/test/pr46-context-regressions.test.ts` exercises local and mocked Gemini routes, confirmation,
+the reducer and engine, including cash flow, reserve targets and runway. The browser regressions
+in `tests/qualifier-context.spec.ts` cover the contextual question and clarification UI.
+
 ## Fifth independent review (cf92a65)
 
 Every finding was reproduced at cf92a65 first. [`src/test/pr46-review5-regressions.test.ts`](../src/test/pr46-review5-regressions.test.ts) uses only interfaces that exist there. Against cf92a65, 16 of its 31 tests fail; the other 15 are positive controls or variants already safe there. All 31 pass now.

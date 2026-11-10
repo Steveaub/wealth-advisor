@@ -13,6 +13,7 @@ import { contextForRequest, contextQuantities } from '@/lib/advisor/engine-conte
 import { DEFAULT_ASSUMPTIONS, percent } from '@/lib/finance/assumptions';
 import type { Fact, Field, IntakeRequest } from './contracts';
 import { intakeSummary } from './finance';
+import { BUCKET_WORDS } from './bucket-words';
 
 export type Unit = 'usd' | 'percent' | 'months' | 'years' | 'age' | 'count' | 'none';
 export type Period = 'month' | 'year' | null;
@@ -401,8 +402,8 @@ const CONDITION_AFTER = new RegExp(`^\\s*(?:only\\s+)?${PERSON_ACTS}`, 'i');
 
 const ALL_STEPS = /\b(?:all|every|each|both|everything|steps|plan)\b/i;
 const CLAIM_BUCKETS: [RegExp, 'reserve' | 'investments' | 'home'][] = [
-  [/\b(?:emergency|reserve|safety|cushion)\b/i, 'reserve'],
-  [/\b(?:invest\w*|retirement|portfolio)\b/i, 'investments'],
+  [BUCKET_WORDS.emergency, 'reserve'],
+  [BUCKET_WORDS.investments, 'investments'],
   [/\b(?:home|house|down payment)\b/i, 'home'],
 ];
 
@@ -418,6 +419,8 @@ function claimedSteps(subject: string, clause: string, state: ActionState): Acti
     return named.every((b) => state.steps.some((s) => s.bucket === b))
       ? state.steps.filter((s) => s.bucket !== null && named.includes(s.bucket))
       : [];
+  // An explicitly named account that we cannot classify is not the plan's only bucket.
+  if (/\baccounts?\b/i.test(clause)) return [];
   if (ALL_STEPS.test(subject)) return state.steps;
   return state.steps.length === 1 ? state.steps : [];
 }
