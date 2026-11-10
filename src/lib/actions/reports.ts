@@ -184,8 +184,9 @@ export function bucketBalance(
   return s.goals.find((g) => g.id === bucket)?.savedCents ?? null;
 }
 
+/** Shown by every report path (the chat's card and the Plan view's form) for a stale report. */
 export const BALANCE_CHANGED =
-  'That balance changed after this card appeared, so nothing was reported. If the money isn’t already in your new balance, tell me about it again.';
+  'That balance changed after this report was started, so nothing was added. If the money isn’t already in your new balance, report it again.';
 
 export function reportContribution(
   s: PlanState,

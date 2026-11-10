@@ -24,8 +24,11 @@ export type Draft =
       stepId: string;
       amountCents: number;
       operationId: string;
-      /** The bucket's balance when the card appeared; a changed balance voids the card. */
-      balanceCents?: number | null;
+      /**
+       * The bucket's balance when the report was prepared: when the card appeared, or when the
+       * person started typing in the Plan form. A changed balance voids the report.
+       */
+      balanceCents: number | null;
     }
   /** Choosing an option while steps are accepted would replace them: asked, never assumed. */
   | { kind: 'replace'; optionId: string; label: string };
@@ -149,14 +152,16 @@ export function intentEffects(
 }
 
 /** The balance of the bucket a step pays into, exactly as a report would read it. */
-function balanceOf(app: AppState, stepId: string): number | null {
+export function balanceOf(app: AppState, stepId: string): number | null {
   const bucket = app.actions.find((a) => a.id === stepId)?.targetBucket;
   return bucket ? bucketBalance(app, bucket) : null;
 }
 
 /**
- * What a click on an accept or report card's primary button does, re-read from the person's own
- * state at click time. A string is the message the card shows instead (nothing changes).
+ * What a click on an accept or report card's primary button, or a Plan-form report, does, re-read
+ * from the person's own state at click time. A string is the message shown instead (nothing
+ * changes). Every contribution report in the app is built here, so each carries the balance it
+ * was prepared for and the reducer re-checks that balance in the same step that adds.
  */
 export function draftActions(
   draft: Exclude<Draft, { kind: 'replace' }>,
@@ -170,11 +175,7 @@ export function draftActions(
     return `“${step.title}” does not take a contribution.`;
   // A balance confirmed after the card appeared ("…are now $12,500") may already include this
   // money; adding it again would count it twice, whichever was confirmed first.
-  if (
-    draft.kind === 'report' &&
-    draft.balanceCents !== undefined &&
-    balanceOf(app, step.id) !== draft.balanceCents
-  )
+  if (draft.kind === 'report' && balanceOf(app, step.id) !== draft.balanceCents)
     return BALANCE_CHANGED;
   return [
     ...(step.decision === 'proposed'
@@ -187,11 +188,9 @@ export function draftActions(
             id: step.id,
             amountCents: draft.amountCents,
             operationId: draft.operationId,
-            // The reducer re-checks this atomically: the card's own check above can be stale
-            // when clicks are queued before a render.
-            ...(draft.balanceCents !== undefined
-              ? { expectedBalanceCents: draft.balanceCents }
-              : {}),
+            // The reducer re-checks this atomically: the check above can be stale when clicks
+            // are queued before a render.
+            expectedBalanceCents: draft.balanceCents,
           } as const,
         ]
       : []),

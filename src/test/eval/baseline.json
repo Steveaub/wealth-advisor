@@ -275,6 +275,22 @@
     "local": "pass",
     "gemini": "pass"
   },
+  "period-qualifier-with-description": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-weekly-with-description": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-written-currency": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-wrong-destination": {
+    "local": "pass",
+    "gemini": "pass"
+  },
   "journey-emergency": {
     "local": "pass",
     "gemini": "pass"

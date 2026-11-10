@@ -191,7 +191,7 @@ export function PlanPane({
               )}
             </div>
           )}
-          <PlanChecklist model={planModel(app, derived)} dispatch={dispatch} />
+          <PlanChecklist app={app} model={planModel(app, derived)} dispatch={dispatch} />
         </>
       )}
     </>

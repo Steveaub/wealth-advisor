@@ -166,7 +166,7 @@ describe('the report mutation itself refuses a stale balance', () => {
     expect(s.status === 'ready' && s.emergencySavingsCents).toBe(1_250_000);
   });
 
-  it('the Plan view’s own report form, which names no expected balance, still works', () => {
+  it('a reducer report that names no expected balance (state-level tests, demo seeds) still works', () => {
     const after = play(emergencyAccepted(), {
       type: 'reportContribution',
       id: 'planned:reserve',

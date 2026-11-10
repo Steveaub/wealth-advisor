@@ -1,6 +1,8 @@
 'use client';
 import { useState } from 'react';
+import { balanceOf, draftActions } from '@/lib/advisor/intent-effects';
 import { FIELD_SPECS, type FactField, type Period } from '@/lib/profile/facts';
+import type { AppState } from '@/lib/state/contracts';
 import { letterId, type AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
@@ -60,9 +62,11 @@ export function parseAnswer(
  * Waiting / Done. Dependencies sequence the plan but never block a report.
  */
 export function PlanChecklist({
+  app,
   model,
   dispatch,
 }: {
+  app: AppState;
   model: PlanModel;
   dispatch: (a: AppAction) => void;
 }) {
@@ -96,7 +100,7 @@ export function PlanChecklist({
             </div>
           )}
           {model.proposed.map((i) => (
-            <ActionCard key={i.action.id} item={i} dispatch={dispatch} />
+            <ActionCard key={i.action.id} app={app} item={i} dispatch={dispatch} />
           ))}
         </section>
       )}
@@ -106,7 +110,7 @@ export function PlanChecklist({
             <section key={g.title} className={styles.group} aria-label={g.title}>
               <h3>{g.title}</h3>
               {g.items.map((i) => (
-                <ActionCard key={i.action.id} item={i} dispatch={dispatch} />
+                <ActionCard key={i.action.id} app={app} item={i} dispatch={dispatch} />
               ))}
             </section>
           ),
@@ -118,9 +122,20 @@ export function PlanChecklist({
   );
 }
 
-function ActionCard({ item, dispatch }: { item: ActionItem; dispatch: (a: AppAction) => void }) {
+function ActionCard({
+  app,
+  item,
+  dispatch,
+}: {
+  app: AppState;
+  item: ActionItem;
+  dispatch: (a: AppAction) => void;
+}) {
   const { action: a, view } = item;
   const [amount, setAmount] = useState('');
+  // The balance the person saw when they started this report. A report is judged against it,
+  // so a balance confirmed in the chat meanwhile (which may already include this money) voids it.
+  const [prepared, setPrepared] = useState<{ balanceCents: number | null } | null>(null);
   const [error, setError] = useState('');
   // Fixed before submission: a repeated submit of the same form carries the same id and is
   // rejected by the store; the next, intentional contribution gets a new id.
@@ -128,14 +143,32 @@ function ActionCard({ item, dispatch }: { item: ActionItem; dispatch: (a: AppAct
   const accepted = view.decision === 'accepted';
   const proposed = view.decision === 'proposed';
 
+  function enterAmount(value: string) {
+    setAmount(value);
+    if (!value.trim()) setPrepared(null);
+    else if (!prepared) setPrepared({ balanceCents: balanceOf(app, a.id) });
+  }
+
   function report() {
     const cents = parseDollars(amount);
     if (cents === null || cents === 0) return setError('Enter an amount above $0.');
-    setError('');
-    if (proposed) dispatch({ type: 'decide', id: a.id, decision: 'accepted' });
-    dispatch({ type: 'reportContribution', id: a.id, amountCents: cents, operationId });
+    // The same boundary as the chat's report card: one validation, one reducer action.
+    const actions = draftActions(
+      {
+        kind: 'report',
+        stepId: a.id,
+        amountCents: cents,
+        operationId,
+        balanceCents: prepared ? prepared.balanceCents : balanceOf(app, a.id),
+      },
+      app,
+    );
     setAmount('');
+    setPrepared(null);
     setOperationId(letterId('report'));
+    if (typeof actions === 'string') return setError(actions);
+    setError('');
+    for (const action of actions) dispatch(action);
   }
 
   function answer() {
@@ -248,7 +281,7 @@ function ActionCard({ item, dispatch }: { item: ActionItem; dispatch: (a: AppAct
               inputMode="decimal"
               value={amount}
               data-testid={TEST_IDS.actionReportAmount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => enterAmount(e.target.value)}
             />
           </label>
           <button className={styles.button} data-testid={TEST_IDS.actionReport}>

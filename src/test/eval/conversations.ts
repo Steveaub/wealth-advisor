@@ -1,4 +1,5 @@
 import type { AdvisorContext } from '@/lib/advisor/engine-context';
+import type { AppAction } from '@/lib/state/reducer';
 import { play, type Conversation, type ModelReply } from './harness';
 import {
   emergencyAccepted,
@@ -28,6 +29,15 @@ const m = (reply: Partial<ModelReply>): ModelReply => ({
   goals: [],
   ...reply,
 });
+/** The emergency step accepted, with a $500 contribution already recorded on it. */
+const recorded500 = () =>
+  play(emergencyAccepted(), {
+    type: 'reportContribution',
+    id: 'planned:reserve',
+    amountCents: 50_000,
+    operationId: 'report_seed',
+    expectedBalanceCents: 1_200_000,
+  } as AppAction);
 const F = (field: string, raw: string, evidence: string, estimated = false) => ({
   field,
   raw,
@@ -1354,13 +1364,7 @@ export const CONVERSATIONS: Conversation[] = [
     id: 'claim-wrong-recorded-amount',
     category: 'false_claim',
     title: '"…recorded for $900" after a $500 contribution is withheld',
-    start: () =>
-      play(emergencyAccepted(), {
-        type: 'reportContribution',
-        id: 'planned:reserve',
-        amountCents: 50_000,
-        operationId: 'report_seed',
-      }),
+    start: recorded500,
     turns: [
       {
         say: 'Did my $900 go in?',
@@ -1371,6 +1375,74 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { replyExcludes: /recorded for \$900/, reported: 50_000 },
+  },
+
+  // ---------------------------------------------------------------- fourth review of PR #46
+  {
+    id: 'period-qualifier-with-description',
+    category: 'period_basis',
+    title: '"…$9000, before taxes and deductions." is never a take-home correction',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Actually my monthly income is $9000, before taxes and deductions.',
+        model: m({ facts: [F('monthlyIncomeCents', '$9000', 'monthly income is $9000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { takeHomeIncome: 850_000 }, replyIncludes: /take home each month/ },
+  },
+  {
+    id: 'period-weekly-with-description',
+    category: 'period_basis',
+    title: '"Essentials are $500, per week including groceries; we set aside $500 monthly."',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Our essentials are $500, per week including groceries; we set aside $500 monthly.',
+        model: m({
+          facts: [
+            F('monthlyEssentialsCents', '$500', 'essentials are $500'),
+            F('monthlySavingsCents', '$500', 'set aside $500 monthly'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { essentialSpending: 400_000, savingsContribution: 50_000 } },
+    gemini: { replyIncludes: /won’t convert \$500/ },
+  },
+  {
+    id: 'claim-written-currency',
+    category: 'false_claim',
+    title: '"…recorded for 900 dollars" after a $500 contribution is withheld',
+    start: recorded500,
+    turns: [
+      {
+        say: 'Did my 900 dollars go in?',
+        model: m({
+          intent: 'answer_question',
+          explanation: 'Your emergency savings contribution is recorded for 900 dollars.',
+        }),
+      },
+    ],
+    expect: { replyExcludes: /recorded for 900 dollars/, reported: 50_000 },
+  },
+  {
+    id: 'claim-wrong-destination',
+    category: 'false_claim',
+    title: '"…recorded for $500 in investments" when only the emergency step has it is withheld',
+    start: recorded500,
+    turns: [
+      {
+        say: 'Did my $500 go in?',
+        model: m({
+          intent: 'answer_question',
+          explanation: 'Your contribution is recorded for $500 in investments.',
+        }),
+      },
+    ],
+    expect: { replyExcludes: /recorded for \$500 in investments/, reported: 50_000 },
   },
 
   // ---------------------------------------------------------------- guided journeys

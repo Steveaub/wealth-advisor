@@ -406,11 +406,19 @@ const CLAIM_BUCKETS: [RegExp, 'reserve' | 'investments' | 'home'][] = [
   [/\b(?:home|house|down payment)\b/i, 'home'],
 ];
 
-/** The steps a claim's subject is about: all of them, those of a named bucket, or the only one. */
-function claimedSteps(subject: string, state: ActionState): ActionState['steps'] {
+/**
+ * The steps a claim is about, read from its whole clause: "your contribution is recorded for $500
+ * in investments" is about the investments step, wherever the destination is named. Every named
+ * destination must have a step, or the claim is about none. Otherwise "all steps" means all of
+ * them, and an unnamed claim means the plan's only step.
+ */
+function claimedSteps(subject: string, clause: string, state: ActionState): ActionState['steps'] {
+  const named = CLAIM_BUCKETS.filter(([w]) => w.test(clause)).map(([, b]) => b);
+  if (named.length)
+    return named.every((b) => state.steps.some((s) => s.bucket === b))
+      ? state.steps.filter((s) => s.bucket !== null && named.includes(s.bucket))
+      : [];
   if (ALL_STEPS.test(subject)) return state.steps;
-  const named = CLAIM_BUCKETS.find(([w]) => w.test(subject));
-  if (named) return state.steps.filter((s) => s.bucket === named[1]);
   return state.steps.length === 1 ? state.steps : [];
 }
 
@@ -431,16 +439,19 @@ export function claimsAction(sentence: string, state: ActionState = NO_ACTIONS):
     if (NEGATED_SUBJECT.test(before)) continue;
     if (CONDITION_BEFORE.test(before) || CONDITION_AFTER.test(after)) continue;
     const subject = before.slice(Math.max(before.lastIndexOf(','), before.lastIndexOf(';')) + 1);
-    const steps = claimedSteps(subject, state);
+    const rest = after.slice(0, Math.max(0, after.search(/[,;]|$/)));
+    const steps = claimedSteps(subject, `${subject} ${m[0]} ${rest}`, state);
     const word = m[1].toLowerCase();
     if (/^(?:accepted|approved|added)/.test(word) && steps.length && steps.every((s) => s.accepted))
       continue;
     if (/^(?:recorded|reported|logged)/.test(word) && steps.length) {
       // Every amount in the claim, before or after "recorded" ("…recorded for $900"), must be
       // a contribution recorded on those steps; the person naming it proves nothing.
-      const amounts = tokens(sentence)
-        .filter((t) => t.money)
-        .map((t) => Math.round(t.value * 100));
+      // Read as typed quantities, so "900 dollars" and "nine hundred dollars" count; a bare
+      // number in a recorded claim is treated as an amount too.
+      const amounts = quantities(sentence)
+        .filter((q) => q.unit === 'usd' || q.unit === 'none')
+        .map((q) => Math.round(q.value * 100));
       if (
         steps.every((s) => s.contributions.length) &&
         amounts.every((c) => steps.some((s) => s.contributions.includes(c)))

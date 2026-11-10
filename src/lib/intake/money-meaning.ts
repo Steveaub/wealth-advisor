@@ -85,19 +85,21 @@ function periodIn(text: string, nearest: 'first' | 'last') {
   return { kind: MONTHLY.test(word) ? ('month' as const) : ('other' as const), text: m[0] };
 }
 
-/** One period or tax-basis qualifier, possibly after punctuation. */
-const QUALIFIER =
-  /^[\s,:()–—-]*(?:(?:a|an|per|each|every)\s+(?:single\s+)?(?:month|mo|mth|mnth|year|yr|annum|week|wk|day|quarter|fortnight|pay ?check|pay period)|\/\s*(?:month|mo|mth|year|yr|week|wk|day)|monthly|annual(?:ly)?|yearly|weekly|bi-?weekly|fortnightly|daily|quarterly|semi-?monthly|twice a month|every (?:two|2|other) weeks?|gross|net|pre[- ]?tax|before[- ]tax(?:es)?|after[- ]tax(?:es)?|take[- ]?home(?: pay)?)\b/i;
+const CLAUSE_ENDS = new RegExp(CLAUSE_END.source, 'gi');
 
 /**
- * The qualifiers that open `text` (the words after an amount's clause break), or '' when they
- * lead into words of their own: "…a month, before tax it's $10,000" leaves "before tax" to the
- * next amount, while "…$9000, before taxes." keeps it.
+ * The clauses after an amount's own clause that hold no amount of their own. Nothing else can
+ * claim their period or tax words, so they still describe this amount, however many descriptive
+ * words follow: "$9000, before taxes and deductions." and "$500, per week including groceries;".
+ * The clause that leads into the next amount is that amount's own ("…a month, before tax it's
+ * $10,000"), so it is never included.
  */
-function trailingQualifiers(text: string): string {
-  let at = 0;
-  for (let m = QUALIFIER.exec(text); m; m = QUALIFIER.exec(text.slice(at))) at += m[0].length;
-  return at && /^\s*(?:[.;!?,)]|$)/.test(text.slice(at)) ? text.slice(0, at) : '';
+function trailingClauses(rest: string, stop: number, hasNext: boolean): string {
+  if (stop < 0) return '';
+  const tail = rest.slice(stop);
+  if (!hasNext) return tail;
+  const breaks = [...tail.matchAll(CLAUSE_ENDS)];
+  return breaks.length > 1 ? tail.slice(0, breaks.at(-1)!.index) : '';
 }
 
 function lastClauseStart(text: string): number {
@@ -124,15 +126,19 @@ export function moneyExpressions(message: string): MoneyExpression[] {
       const next = amounts[i + 1]?.start ?? s.text.length;
       const rest = s.text.slice(t.end, next);
       const stop = rest.search(CLAUSE_END);
-      // "$9000, before taxes." and "$500, per week;": qualifiers set off by punctuation still
-      // belong to the amount, when nothing but the qualifiers follows before the clause ends.
-      const after = stop < 0 ? rest : rest.slice(0, stop) + trailingQualifiers(rest.slice(stop));
+      const after = stop < 0 ? rest : rest.slice(0, stop);
+      const trailing = trailingClauses(rest, stop, i + 1 < amounts.length);
       const lead = s.text.slice(consumed, t.start);
       const before = lead.slice(lastClauseStart(lead));
-      consumed = t.end + after.length;
+      consumed = t.end + after.length + trailing.length;
 
-      const period = periodIn(after, 'first') ?? periodIn(before, 'last');
-      const own = `${before} ${after}`;
+      // The amount's own words first; a period that only the trailing clauses state still
+      // counts, and two different periods for one amount are never read as monthly.
+      const periods = [periodIn(after, 'first') ?? periodIn(before, 'last')]
+        .concat([...trailing.matchAll(PERIOD)].map((m) => periodIn(m[0], 'first')))
+        .filter((p) => p !== null);
+      const period = periods.find((p) => p.kind === 'other') ?? periods[0] ?? null;
+      const own = `${before} ${after} ${trailing}`;
       const basis = GROSS.test(own)
         ? ('gross' as const)
         : NET.test(own) || (NET.test(s.text) && !GROSS.test(s.text))
