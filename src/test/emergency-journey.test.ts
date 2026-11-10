@@ -177,6 +177,7 @@ describe('emergency-savings walkthrough (E1)', () => {
         id: 'planned:reserve',
         amountCents: 150_000,
         operationId: 'op_1',
+        expectedBalanceCents: 1_200_000,
       },
     );
     const again = createAppReducer(testDeps())(
@@ -186,6 +187,7 @@ describe('emergency-savings walkthrough (E1)', () => {
         id: 'planned:reserve',
         amountCents: 150_000,
         operationId: 'op_1',
+        expectedBalanceCents: 1_200_000,
       },
     );
     expect(again.app.progress).toHaveLength(1);
@@ -217,6 +219,7 @@ describe('emergency-savings walkthrough (E1)', () => {
       id: 'planned:reserve',
       amountCents: 150_000,
       operationId: 'op_3',
+      expectedBalanceCents: 1_200_000,
     });
     const status = (a: AppState) => {
       const d = derive(a);
@@ -263,6 +266,7 @@ describe('emergency-savings walkthrough (E1)', () => {
         id: 'planned:reserve',
         amountCents: 1_800_000,
         operationId: 'op_2',
+        expectedBalanceCents: 1_200_000,
       },
     );
     expect(planStatus(app, reserve(app).c, derive(app).findings, derive(app).inputs).status).toBe(

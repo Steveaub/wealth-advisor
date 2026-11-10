@@ -166,13 +166,52 @@ export const DUPLICATE_REPORT = 'That report was already recorded.';
  * the step. `operationId` is fixed by the form before it is submitted: the same id is applied at
  * most once, so a double submission cannot count twice; a new contribution gets a new id.
  */
+/**
+ * A bucket's current balance as a report would add to it: the confirmed emergency savings or
+ * investments, or a goal's saved amount; null when there is none to add to.
+ */
+export function bucketBalance(
+  s: Pick<PlanState, 'ledger' | 'goals'>,
+  bucket: string,
+): number | null {
+  if (bucket === RESERVE_BUCKET || bucket === INVESTMENTS_BUCKET) {
+    const field = bucket === RESERVE_BUCKET ? 'emergencySavings' : 'eligibleInvestments';
+    const current = resolveFacts(s.ledger).fields[field];
+    return current?.state === 'confirmed' && typeof current.value === 'number'
+      ? current.value
+      : null;
+  }
+  return s.goals.find((g) => g.id === bucket)?.savedCents ?? null;
+}
+
+/** Shown by every report path (the chat's card and the Plan view's form) for a stale report. */
+export const BALANCE_CHANGED =
+  'That balance changed after this report was started, so nothing was added. If the money isn’t already in your new balance, report it again.';
+
+/** A report that does not name the balance it was prepared for is never applied. */
+export const NO_EXPECTED_BALANCE =
+  'That report didn’t say which balance it was made for, so nothing was added. Please report it again.';
+
 export function reportContribution(
   s: PlanState,
   id: string,
   amountCents: number,
   deps: ReportDeps,
   operationId: string,
+  /**
+   * The balance the person saw when they chose to report. If it has changed since ("our
+   * emergency savings are now $12,500" was confirmed first), the money may already be in it,
+   * so nothing is added. Checked here, in the same step that adds, so no queued click can
+   * slip between the check and the change.
+   */
+  expectedBalanceCents: number | null,
 ): PlanState {
+  // Checked at run time too: an action from persisted or untyped code may omit it.
+  if (
+    expectedBalanceCents !== null &&
+    (typeof expectedBalanceCents !== 'number' || !Number.isSafeInteger(expectedBalanceCents))
+  )
+    throw new ReportRejected(NO_EXPECTED_BALANCE);
   if (s.progress.some((p) => p.id === operationId)) throw new ReportRejected(DUPLICATE_REPORT);
   const a = find(s, id);
   requireAccepted(a);
@@ -180,6 +219,8 @@ export function reportContribution(
     throw new ReportRejected('Only contribution steps take an amount.');
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0)
     throw new ReportRejected('Enter an amount above $0.');
+  if (bucketBalance(s, a.targetBucket) !== expectedBalanceCents)
+    throw new ReportRejected(BALANCE_CHANGED);
   const ahead = isAheadOfPlan(s, a, deps);
   let { ledger, goals, goalChanges } = s;
   let factId: string | undefined;

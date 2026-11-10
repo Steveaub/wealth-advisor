@@ -52,6 +52,7 @@ const planned = () =>
       id: 'c_reserve',
       amountCents: 200_000,
       operationId: letterId('report'),
+      expectedBalanceCents: 1_200_000,
     },
   ]).app;
 
@@ -233,6 +234,7 @@ describe('app reducer', () => {
         id: 'c_reserve',
         amountCents: 200_000,
         operationId: letterId('report'),
+        expectedBalanceCents: null,
       },
     ]);
     expect(s.app.ledger).toEqual([]);

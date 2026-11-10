@@ -13,6 +13,7 @@ import { contextForRequest, contextQuantities } from '@/lib/advisor/engine-conte
 import { DEFAULT_ASSUMPTIONS, percent } from '@/lib/finance/assumptions';
 import type { Fact, Field, IntakeRequest } from './contracts';
 import { intakeSummary } from './finance';
+import { BUCKET_WORDS } from './bucket-words';
 
 export type Unit = 'usd' | 'percent' | 'months' | 'years' | 'age' | 'count' | 'none';
 export type Period = 'month' | 'year' | null;
@@ -32,6 +33,7 @@ export type ProseAdjustment =
   | 'repeated_question'
   | 'question_replaced'
   | 'unsupported_cashflow_claim'
+  | 'action_claim'
   | 'invariant_failed';
 
 /** The illustrative withdrawal assumption the freedom engine applies (FINANCIAL_RULES). */
@@ -144,7 +146,7 @@ interface Token {
 }
 
 /** Numeric spans, digits or spelled out. Plan labels such as 401(k) are names, not amounts. */
-function tokens(text: string): Token[] {
+export function tokens(text: string): Token[] {
   const found: Token[] = [];
   for (const m of text.matchAll(DIGITS)) {
     const start = m.index!,
@@ -361,13 +363,119 @@ function problem(
   sentence: string,
   sources: Source[],
   cashflow: CashflowStatus,
+  actions: ActionState,
 ): ProseAdjustment | null {
   if (sentence.includes('?')) return 'embedded_question';
   if (assertsGuarantee(sentence)) return 'guarantee_claim';
+  if (claimsAction(sentence, actions)) return 'action_claim';
   const claim = cashflowClaim(sentence);
   if (claim && claim !== cashflow) return 'unsupported_cashflow_claim';
   if (quantities(sentence).some((q) => !isGrounded(q, sources))) return 'ungrounded_number';
   return null;
+}
+
+/**
+ * The person's own plan, as the claim check needs it: each step's bucket, whether it is
+ * accepted, and the contributions recorded on it (cents).
+ */
+export interface ActionState {
+  steps: {
+    bucket: 'reserve' | 'investments' | 'home' | null;
+    accepted: boolean;
+    contributions: number[];
+  }[];
+}
+export const NO_ACTIONS: ActionState = { steps: [] };
+
+const PASSIVE_CLAIM =
+  /\b(?:is|are|was|were|has been|have been)\s+(?:(?:now|already|all)\s+)*(accepted|approved|added to your plan|recorded|reported|logged|transferred|completed|processed|executed|submitted|set up)\b/gi;
+const OWN_CLAIM =
+  /^\s*(?:done|all set)\b|^\s*(?:accepted|recorded|completed)\s*[.!]|\b(?:transfer|payment|deposit|contribution)\s+(?:went through|has cleared)\b|\bsuccessfully\s+(?:accepted|approved|recorded|reported|logged|transferred|moved|added|completed|processed|submitted)\b|\b(?:i|we)(?:['’]ve| have)?\s+(?:(?:now|already|just|went ahead and)\s+)*(?:accepted|approved|recorded|reported|logged|transferred|moved|added|updated|changed|set up|completed|processed|executed|submitted)\b/i;
+const NEGATED_SUBJECT =
+  /\b(?:nothing|none|not|never|no\s+(?:step|steps|contribution|contributions|money|plan|transfer|change|changes))\b[^,;]*$/i;
+const PERSON_ACTS =
+  '(?:once|after|when|if|until|unless|before)\\s+you\\s+(?:\\w+\\s+)?(?:accept|approve|click|confirm|report|press|tap|choose)\\b';
+/** "Once you click Report, it is recorded": the condition is the clause just before the claim. */
+const CONDITION_BEFORE = new RegExp(`(?:^|[,;]\\s*)${PERSON_ACTS}[^,;]*,\\s*[^,;]*$`, 'i');
+/** "It is recorded only once you click Report": the condition directly follows the claim. */
+const CONDITION_AFTER = new RegExp(`^\\s*(?:only\\s+)?${PERSON_ACTS}`, 'i');
+
+const ALL_STEPS = /\b(?:all|every|each|both|everything|steps|plan)\b/i;
+const CLAIM_BUCKETS: [RegExp, 'reserve' | 'investments' | 'home'][] = [
+  [BUCKET_WORDS.emergency, 'reserve'],
+  [BUCKET_WORDS.investments, 'investments'],
+  [/\b(?:home|house|down payment)\b/i, 'home'],
+];
+
+/**
+ * The steps a claim is about, read from its whole clause: "your contribution is recorded for $500
+ * in investments" is about the investments step, wherever the destination is named. Every named
+ * destination must have a step, or the claim is about none. Otherwise "all steps" means all of
+ * them, and an unnamed claim means the plan's only step.
+ */
+function claimedSteps(subject: string, clause: string, state: ActionState): ActionState['steps'] {
+  const named = CLAIM_BUCKETS.filter(([w]) => w.test(clause)).map(([, b]) => b);
+  if (named.length)
+    return named.every((b) => state.steps.some((s) => s.bucket === b))
+      ? state.steps.filter((s) => s.bucket !== null && named.includes(s.bucket))
+      : [];
+  // An explicitly named account that we cannot classify is not the plan's only bucket.
+  if (/\baccounts?\b/i.test(clause)) return [];
+  if (ALL_STEPS.test(subject)) return state.steps;
+  return state.steps.length === 1 ? state.steps : [];
+}
+
+/**
+ * The model cannot accept, record or move anything: only the person's click on a card does. It
+ * may never say it did. It may say a step is accepted, or a contribution recorded, only when the
+ * very steps the sentence is about show it: every step for "all steps", the emergency step for
+ * "your emergency savings step", and the stated amount among that step's recorded contributions.
+ * A passive sentence is kept only when what governs it says otherwise: a negated subject
+ * ("nothing is recorded…") or the person's own action in the clause right before or right after
+ * the claim ("once you click Report, it is recorded"). A stray "can" or "if" elsewhere is not.
+ */
+export function claimsAction(sentence: string, state: ActionState = NO_ACTIONS): boolean {
+  if (OWN_CLAIM.test(sentence)) return true;
+  // Each claim runs from its subject to the next claim's subject, so "…recorded for $500, in
+  // investments" keeps its destination, and in "your emergency contribution is recorded for
+  // $500, and your investments contribution is recorded for $300" each claim keeps its own.
+  const claims = [...sentence.matchAll(PASSIVE_CLAIM)].map((m) => {
+    const before = sentence.slice(0, m.index);
+    return { m, start: Math.max(before.lastIndexOf(','), before.lastIndexOf(';')) + 1 };
+  });
+  for (const [k, { m, start }] of claims.entries()) {
+    const before = sentence.slice(0, m.index);
+    const after = sentence.slice(m.index! + m[0].length);
+    if (NEGATED_SUBJECT.test(before)) continue;
+    if (CONDITION_BEFORE.test(before) || CONDITION_AFTER.test(after)) continue;
+    const subject = sentence.slice(start, m.index);
+    const end = Math.max(claims[k + 1]?.start ?? sentence.length, m.index! + m[0].length);
+    // The claim's own words, with what leads into the first claim ("You sent $900, and it is
+    // recorded"): destinations and amounts are read from all of it, never from other claims.
+    const own = `${sentence.slice(0, claims[0].start)} ${sentence.slice(start, end)}`;
+    const steps = claimedSteps(subject, own, state);
+    const word = m[1].toLowerCase();
+    if (/^(?:accepted|approved|added)/.test(word) && steps.length && steps.every((s) => s.accepted))
+      continue;
+    if (/^(?:recorded|reported|logged)/.test(word) && steps.length) {
+      // Every amount in the claim, before or after "recorded" ("…recorded for $900"), must be
+      // a contribution recorded on those steps; the person naming it proves nothing.
+      // Read as typed quantities, so "900 dollars" and "nine hundred dollars" count; a bare
+      // number in a recorded claim is treated as an amount too.
+      const amounts = quantities(own)
+        .filter((q) => q.unit === 'usd' || q.unit === 'none')
+        .map((q) => Math.round(q.value * 100));
+      // Each step the claim names must itself hold every amount it states: $500 recorded on
+      // the emergency step does not make "$500 … in investments" true.
+      if (
+        steps.every((s) => s.contributions.length) &&
+        steps.every((s) => amounts.every((c) => s.contributions.includes(c)))
+      )
+        continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 const multiset = (qs: Quantity[]) => qs.map((q) => `${q.text.trim()}|${q.unit}|${q.period}`).sort();
@@ -382,11 +490,12 @@ export function boundProse(
   sources: Source[],
   adjustments: Set<ProseAdjustment>,
   // Unknown unless the caller passes the deterministic status, so claims are dropped by default.
-  options: { cashflow?: CashflowStatus } = {},
+  options: { cashflow?: CashflowStatus; actions?: ActionState } = {},
 ): string {
   const cashflow = options.cashflow ?? 'incomplete';
+  const actions = options.actions ?? NO_ACTIONS;
   const kept = sentences(text).filter((s) => {
-    const p = problem(s.text, sources, cashflow);
+    const p = problem(s.text, sources, cashflow, actions);
     if (p) adjustments.add(p);
     return p === null;
   });
@@ -403,7 +512,11 @@ export function boundProse(
     return i >= 0;
   });
   const verbatim = kept.every((s) => text.slice(s.start, s.start + s.text.length) === s.text);
-  if (!subset || !verbatim || sentences(output).some((s) => problem(s.text, sources, cashflow))) {
+  if (
+    !subset ||
+    !verbatim ||
+    sentences(output).some((s) => problem(s.text, sources, cashflow, actions))
+  ) {
     adjustments.add('invariant_failed');
     return '';
   }

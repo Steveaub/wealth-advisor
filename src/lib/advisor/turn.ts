@@ -5,6 +5,7 @@ import { advisorTurnSchema, type AdvisorTurn } from './contracts';
 import { contextForRequest } from './engine-context';
 import { localRequests, requestLine, validateRequests, type ModelRequest } from './requests';
 import { scriptedTurn } from './script';
+import { locateFact, requestExpression } from '@/lib/intake/money-meaning';
 
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
   not_configured: 'Gemini is not set up on this server',
@@ -56,6 +57,9 @@ function fromIntake(r: IntakeResponse, now: Date): AdvisorTurn {
   });
 }
 
+const amountOf = (i: AdvisorTurn['intents'][number]) =>
+  i.type === 'draft_report' ? i.amountCents : i.type === 'try_amount' ? i.monthlyCents : null;
+
 /**
  * Applies conversational requests to a turn after validating them against the engine view
  * rebuilt for this request. Dropped requests are logged by reason only (never content).
@@ -76,15 +80,19 @@ function withRequests(
   if (dropped.length)
     console.warn(`[advisor] requests dropped: ${[...new Set(dropped)].sort().join(',')}`);
   if (!intents.length) return turn;
-  // An amount read as a contribution (or an amount to try) is not also a new balance or
-  // planned-savings figure: "I invested $18,000" must not propose investments of $18,000
-  // beside the report card (Codex PR #45). A different amount stated in the same message stays.
-  const used = new Set(
-    intents.flatMap((i) =>
-      i.type === 'draft_report' ? [i.amountCents] : i.type === 'try_amount' ? [i.monthlyCents] : [],
-    ),
-  );
-  const facts = turn.facts.filter((f) => !(typeof f.value === 'number' && used.has(f.value)));
+  // The very amount a request acts on is not also a fact: the same expression in the message,
+  // not merely the same number ("I invested $500. Our emergency savings are $500" keeps the
+  // second). A different amount, or the same amount said about something else, stays.
+  const acted = requests.flatMap((r) => {
+    if (r.type !== 'draft_report' && r.type !== 'try_amount') return [];
+    const e = requestExpression(request.message, r.evidence);
+    return e && intents.some((i) => amountOf(i) === e.cents) ? [e.start] : [];
+  });
+  const facts = turn.facts.filter((f) => {
+    if (typeof f.value !== 'number') return true;
+    const e = locateFact(request.message, f.field, f.value, f.evidence);
+    return !e || e === 'ambiguous' || !acted.includes(e.start);
+  });
   const lines = intents.map(requestLine).filter((l): l is string => l !== null);
   const nothingNoted = !facts.length && !turn.goals.length;
   const reply =

@@ -7,6 +7,7 @@ import {
   contextQuantities,
   contextText,
 } from '@/lib/advisor/engine-context';
+import { balanceOf } from '@/lib/advisor/intent-effects';
 import { EMERGENCY_SCRIPT, RETIREMENT_SCRIPT, scriptedTurn } from '@/lib/advisor/script';
 import {
   ADVISOR_STATE_BUDGET,
@@ -66,6 +67,7 @@ const report = (app: AppState, actionId: string, amountCents: number) =>
     id: actionId,
     amountCents,
     operationId: letterId('report'),
+    expectedBalanceCents: balanceOf(app, actionId),
   });
 
 /** Jordan's demo with plan C accepted and $2,000 reported to the reserve. */

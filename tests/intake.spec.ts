@@ -55,7 +55,7 @@ test('five-minute household, income, home and retirement conversation with revie
     .click();
   await send(
     page,
-    'Essentials $4000, other must-pay bills $500 and meals out $1000. Emergency savings $30000 and investments $416666.67.',
+    'Essentials $4000 a month, other must-pay bills $500 a month and meals out $1000 a month. Emergency savings $30000 and investments $416666.67.',
   );
   for (const label of [
     'Monthly necessities',

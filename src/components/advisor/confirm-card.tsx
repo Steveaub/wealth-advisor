@@ -1,22 +1,14 @@
 'use client';
 import { useState } from 'react';
 import { money } from '@/components/format';
+import { draftActions, type Draft } from '@/lib/advisor/intent-effects';
 import type { AppState } from '@/lib/state/contracts';
 import type { AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
 import { NOT_VERIFIED, bucketName } from './plan-model';
 
-/**
- * A step the advisor asked the person to accept, or a contribution they described. Nothing
- * changes until they click; the operation id is fixed when the card appears, so a repeated
- * click can never count a contribution twice.
- */
-export type Draft =
-  | { kind: 'accept'; stepId: string }
-  | { kind: 'report'; stepId: string; amountCents: number; operationId: string }
-  /** Choosing an option while steps are accepted would replace them: asked, never assumed. */
-  | { kind: 'replace'; optionId: string; label: string };
+export type { Draft };
 
 /**
  * The confirmation card for a conversational request. It re-reads the step from the person's
@@ -52,7 +44,7 @@ export function ConfirmCard({
         onNo={onDone}
       />
     );
-  const step = app.actions.find((a) => a.id === draft.stepId);
+  const actions = draftActions(draft, app);
   const close = (text: string) => (
     <div className={styles.card} data-testid={TEST_IDS.confirmCard} role="status">
       <p>{text}</p>
@@ -68,13 +60,8 @@ export function ConfirmCard({
       </div>
     </div>
   );
-  if (!step) return close('That step is no longer in your plan.');
-  if (draft.kind === 'accept' && step.decision !== 'proposed')
-    return close(
-      `“${step.title}” is ${step.decision === 'accepted' ? 'already in your plan' : 'not in your plan'}.`,
-    );
-  if (draft.kind === 'report' && (step.kind !== 'contribution' || step.decision === 'dismissed'))
-    return close(`“${step.title}” does not take a contribution.`);
+  if (typeof actions === 'string') return close(actions);
+  const step = app.actions.find((a) => a.id === draft.stepId)!;
 
   const question =
     draft.kind === 'accept'
@@ -90,15 +77,7 @@ export function ConfirmCard({
   function confirm() {
     if (busy) return;
     setBusy(true);
-    if (step!.decision === 'proposed')
-      dispatch({ type: 'decide', id: step!.id, decision: 'accepted' });
-    if (draft.kind === 'report')
-      dispatch({
-        type: 'reportContribution',
-        id: step!.id,
-        amountCents: draft.amountCents,
-        operationId: draft.operationId,
-      });
+    for (const action of actions as AppAction[]) dispatch(action);
     onDone();
   }
 

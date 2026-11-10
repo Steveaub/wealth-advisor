@@ -1,14 +1,10 @@
 'use client';
 import { useState } from 'react';
 import { money } from '@/components/format';
-import { buildInvestmentPlan, buildPlan, type Finding } from '@/lib/advice/contracts';
+import type { Finding } from '@/lib/advice/contracts';
+import { proposeScenario } from '@/lib/advisor/intent-effects';
 import type { AppState } from '@/lib/state/contracts';
-import {
-  canChooseInvestment,
-  planFindings,
-  type Comparison,
-  type ScenarioRow,
-} from '@/lib/state/compare';
+import { type Comparison, type ScenarioRow } from '@/lib/state/compare';
 import type { Derived } from '@/lib/state/derive';
 import { planStatus } from '@/lib/state/plan-status';
 import type { AppAction } from '@/lib/state/reducer';
@@ -40,37 +36,7 @@ function compareNeeds(c: Comparison | null, goalKinds: readonly string[]): strin
   return 'No comparison is available yet';
 }
 
-/**
- * Proposes the chosen scenario's plan (nothing accepted). Returns false when it cannot be built,
- * leaving state unchanged. Used by the Choose button and the advisor's propose_actions intent.
- */
-export function proposeScenario(
-  comparison: Comparison,
-  scenarioId: string,
-  findings: Derived['findings'],
-  dispatch: (a: AppAction) => void,
-): boolean {
-  if (comparison.kind === 'retirement') {
-    const scenario = comparison.scenarios.find((s) => s.id === scenarioId);
-    if (!scenario || !canChooseInvestment(comparison, scenarioId)) return false;
-    dispatch({ type: 'setScenarios', scenarios: comparison.scenarios });
-    dispatch({ type: 'selectScenario', id: scenario.id });
-    dispatch({ type: 'proposePlan', actions: buildInvestmentPlan(scenario, comparison) });
-    return true;
-  }
-  const row = comparison.rows.find((r) => r.scenario.id === scenarioId);
-  if (row?.outcome.status !== 'ready') return false;
-  let actions;
-  try {
-    actions = buildPlan(row.scenario, row.outcome.result, planFindings(comparison, findings));
-  } catch {
-    return false;
-  }
-  dispatch({ type: 'setScenarios', scenarios: comparison.rows.map((r) => r.scenario) });
-  dispatch({ type: 'selectScenario', id: row.scenario.id });
-  dispatch({ type: 'proposePlan', actions });
-  return true;
-}
+export { proposeScenario };
 
 /** S5–S8: options in engine order, the A–D comparison, then the checklist for the chosen one. */
 export function PlanPane({
@@ -225,7 +191,7 @@ export function PlanPane({
               )}
             </div>
           )}
-          <PlanChecklist model={planModel(app, derived)} dispatch={dispatch} />
+          <PlanChecklist app={app} model={planModel(app, derived)} dispatch={dispatch} />
         </>
       )}
     </>

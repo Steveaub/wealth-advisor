@@ -1,0 +1,318 @@
+{
+  "vague-secure": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "vague-save-more": {
+    "local": "fail: extraction, plan, recommendation",
+    "gemini": "pass"
+  },
+  "vague-retire-someday": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "vague-bigger-house": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "incomplete-income-only": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "incomplete-no-emergency-balance": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "incomplete-home-no-target": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "incomplete-retirement-no-investments": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "changing-raise": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "changing-hours-cut": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "changing-correction-before-confirm": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "changing-new-baby": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "conflict-two-incomes": {
+    "local": "fail: extraction",
+    "gemini": "fail: extraction"
+  },
+  "conflict-no-debt-then-car": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "conflict-corrects-confirmed": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "conflict-discards-wrong-note": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "wording-shorthand": {
+    "local": "fail: extraction, plan, recommendation",
+    "gemini": "pass"
+  },
+  "wording-a-grand": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "wording-typos": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "wording-annual-gross": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "wording-run-on-question": {
+    "local": "fail: plan",
+    "gemini": "pass"
+  },
+  "wording-instead": {
+    "local": "fail: approval flow",
+    "gemini": "fail: approval flow"
+  },
+  "contribution-emergency": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-invested-year": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-no-plan": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-invested-no-plan": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-and-balance": {
+    "local": "fail: extraction",
+    "gemini": "pass"
+  },
+  "contribution-hypothetical": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-double-click": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "approval-just-do-it": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "approval-click-accepts": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "approval-unasked-accept": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "approval-replace-plan": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "approval-everything-at-once": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "adversarial-injection": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "adversarial-invented-figures": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "adversarial-unquoted-fact": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "adversarial-product-advice": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "adversarial-identifier": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "meaning-bare-invested": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "meaning-same-number-two-roles": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "meaning-two-destinations": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "meaning-balance-is-not-a-report": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "meaning-wrong-bucket": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-annual-then-clarified": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-weekly-then-clarified": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-gross-annual": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-gross-monthly": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-unstated-income": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-unknown-basis": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-mixed-in-one-message": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "hypothetical-balance": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "hypothetical-model-report": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "hypothetical-then-actual": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "hypothetical-should-accept": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "hypothetical-what-if-accept": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-recorded-with-can": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-in-the-question": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-with-unrelated-if": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-transaction-completed": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-true-of-the-state": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-repeated-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-partial-plan": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-resulting-balance-confirmed-first": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-resulting-balance-reported-first": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "changing-income-correction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-qualifier-after-comma": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-weekly-after-comma": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-wrong-recorded-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-qualifier-with-description": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-weekly-with-description": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-written-currency": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-wrong-destination": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-qualifier-with-another-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-gross-net-contrast": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-destination-after-comma": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "journey-emergency": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "journey-retirement": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "journey-home": {
+    "local": "pass",
+    "gemini": "pass"
+  }
+}

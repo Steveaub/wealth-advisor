@@ -12,7 +12,8 @@ import { Landing, type Entry } from './landing';
 import { PicturePane } from './picture-pane';
 import { opener, pictureModel, type PictureModel } from './picture-model';
 import { findingText, findingsNeedPlan, whatChanged } from './plan-model';
-import { PlanPane, proposeScenario } from './plan-pane';
+import { PlanPane } from './plan-pane';
+import { intentEffects, proposeScenario } from '@/lib/advisor/intent-effects';
 import type { AdvisorTurn } from '@/lib/advisor/contracts';
 import { QuickNumbersCard } from './quick-numbers-card';
 import { WhatChanged, type Change } from './what-changed';
@@ -93,65 +94,21 @@ export function AdvisorShell() {
   ];
   const active: Tab = visible.includes(tab) ? tab : 'chat';
 
-  /** An option's label in the active comparison, or null when it is not there. */
-  function optionLabel(id: string): string | null {
-    if (!comparison) return null;
-    const scenarios =
-      comparison.kind === 'retirement'
-        ? comparison.scenarios
-        : comparison.rows.map((r) => r.scenario);
-    return scenarios.find((s) => s.id === id)?.label ?? null;
-  }
-
-  function showPlan() {
-    setPlanAsked(true);
-    setTab('plan');
-  }
-
   /** Advisor intents only move the view or propose a plan; nothing is accepted for the person. */
   function applyIntents(intents: AdvisorTurn['intents']) {
-    for (const intent of intents) {
-      if (intent.type === 'show') {
-        if (intent.view === 'plan') showPlan();
-        else setTab('picture');
-      }
-      if (intent.type === 'compare') {
-        setCompareOpen(true);
-        showPlan();
-      }
-      // An explicit request reveals Plan even when the proposal cannot be built yet, so its
-      // missing-input guidance is shown instead of leaving the person on Chat.
-      if (intent.type === 'propose_actions') {
-        // Choosing replaces the plan, so with accepted steps the person is asked first, on a
-        // card in the chat (the view stays on Chat so the card is seen, on a phone too).
-        const label = optionLabel(intent.scenarioId);
-        if (app.actions.some((a) => a.decision === 'accepted') && label) {
-          setDraft({ kind: 'replace', optionId: intent.scenarioId, label });
-          setTab('chat');
-          continue;
-        }
-        if (
-          comparison &&
-          proposeScenario(comparison, intent.scenarioId, derived.findings, dispatch)
-        )
-          setCompareOpen(false);
-        showPlan();
-      }
-      // A monthly amount the person named: shown as an option, exactly as if typed in Plan.
-      if (intent.type === 'try_amount') {
-        setCustomAmount(intent.monthlyCents);
-        setCompareOpen(true);
-        showPlan();
-      }
-      if (intent.type === 'draft_accept') setDraft({ kind: 'accept', stepId: intent.stepId });
-      if (intent.type === 'draft_report')
-        setDraft({
-          kind: 'report',
-          stepId: intent.stepId,
-          amountCents: intent.amountCents,
-          // Fixed now, so repeated clicks on this card can never count twice.
-          operationId: letterId('report'),
-        });
+    const effects = intentEffects(intents, {
+      app,
+      comparison,
+      findings: derived.findings,
+      newOperationId: () => letterId('report'),
+    });
+    for (const e of effects) {
+      if (e.kind === 'dispatch') dispatch(e.action);
+      if (e.kind === 'tab') setTab(e.tab);
+      if (e.kind === 'planAsked') setPlanAsked(true);
+      if (e.kind === 'compareOpen') setCompareOpen(e.open);
+      if (e.kind === 'customAmount') setCustomAmount(e.cents);
+      if (e.kind === 'draft') setDraft(e.draft);
     }
   }
 

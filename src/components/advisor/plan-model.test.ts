@@ -88,6 +88,7 @@ describe('compare → plan → progress (spec §8 step 8)', () => {
       id: RESERVE,
       amountCents: 200_000,
       operationId: letterId('report'),
+      expectedBalanceCents: 1_200_000,
     });
     const { item, picture } = view(after);
     expect(picture.safety).toMatchObject({
@@ -125,6 +126,7 @@ describe('compare → plan → progress (spec §8 step 8)', () => {
       id: HOME_STEP,
       amountCents: 4_500_000,
       operationId: letterId('report'),
+      expectedBalanceCents: 1_500_000,
     });
     const { item } = view(app);
     expect(item(HOME_STEP)).toMatchObject({
@@ -158,6 +160,7 @@ describe('compare → plan → progress (spec §8 step 8)', () => {
         id: RESERVE,
         amountCents: 200_000,
         operationId: letterId('report'),
+        expectedBalanceCents: 1_200_000,
       },
     );
     const text = JSON.stringify(view(app).plan);
@@ -252,6 +255,7 @@ describe('reported progress is not a change of numbers (Guided Experiences E1)',
       id: RESERVE,
       amountCents: 200_000,
       operationId: letterId('report'),
+      expectedBalanceCents: 1_200_000,
     });
     expect(status(after)).toBe('current');
   });
@@ -264,6 +268,7 @@ describe('reported progress is not a change of numbers (Guided Experiences E1)',
         id: RESERVE,
         amountCents: 200_000,
         operationId: letterId('report'),
+        expectedBalanceCents: 1_200_000,
       },
       {
         type: 'recordManual',
@@ -281,6 +286,7 @@ describe('reported progress is not a change of numbers (Guided Experiences E1)',
         id: RESERVE,
         amountCents: 200_000,
         operationId: letterId('report'),
+        expectedBalanceCents: 1_200_000,
       },
       { type: 'recordManual', entries: [{ field: 'emergencySavings', value: 0 }] },
     );

@@ -53,7 +53,7 @@ describe('reviewed fictional intake', () => {
     const state = {
       facts: [
         accept('We are married', 'householdNote', ''),
-        accept('Monthly income is $8500', 'monthlyIncomeCents', '8500'),
+        accept('Monthly take-home income is $8500', 'monthlyIncomeCents', '8500'),
       ],
       goals: [],
     };
@@ -63,12 +63,12 @@ describe('reviewed fictional intake', () => {
     expect(r.reply.match(/\?/g)).toHaveLength(1);
   });
   it('retains confirmed values until correction is accepted, supports discard and supersession', () => {
-    const old = accept('Monthly income is $8500', 'monthlyIncomeCents', '8500');
+    const old = accept('Monthly take-home income is $8500', 'monthlyIncomeCents', '8500');
     const change = proposedFact(
-      request('Actually monthly income is $9000'),
+      request('Actually monthly take-home income is $9000'),
       'monthlyIncomeCents',
       '9000',
-      'monthly income is $9000',
+      'monthly take-home income is $9000',
     )!;
     const state = { facts: [old, change], goals: [] };
     expect(confirmed(state).monthlyIncomeCents).toBe(850000);
@@ -95,9 +95,9 @@ describe('reviewed fictional intake', () => {
     const state = {
       facts: [
         accept('Emergency savings $30000', 'emergencySavingsCents', '30000'),
-        accept('Necessities $4000', 'monthlyEssentialsCents', '4000'),
-        accept('Other must-pay bills $500', 'monthlyCommittedCents', '500'),
-        accept('Meals out $1000', 'monthlyDiningEntertainmentCents', '1000'),
+        accept('Necessities $4000 a month', 'monthlyEssentialsCents', '4000'),
+        accept('Other must-pay bills $500 a month', 'monthlyCommittedCents', '500'),
+        accept('Meals out $1000 a month', 'monthlyDiningEntertainmentCents', '1000'),
         accept(
           'Retirement spending $8333.33 per month',
           'monthlyRetirementSpendingCents',
@@ -116,10 +116,10 @@ describe('reviewed fictional intake', () => {
   it('includes a confirmed separate debt payment in the emergency budget (regression)', () => {
     const facts = [
       accept('Emergency savings $30000', 'emergencySavingsCents', '30000'),
-      accept('Necessities $4000', 'monthlyEssentialsCents', '4000'),
-      accept('Other must-pay bills $500', 'monthlyCommittedCents', '500'),
-      accept('Meals out $1000', 'monthlyDiningEntertainmentCents', '1000'),
-      accept('Optional travel $0', 'monthlyDiscretionaryTravelCents', '0'),
+      accept('Necessities $4000 a month', 'monthlyEssentialsCents', '4000'),
+      accept('Other must-pay bills $500 a month', 'monthlyCommittedCents', '500'),
+      accept('Meals out $1000 a month', 'monthlyDiningEntertainmentCents', '1000'),
+      accept('Optional travel $0 a month', 'monthlyDiscretionaryTravelCents', '0'),
       accept('I pay $1000 a month on my card', 'monthlyDebtPaymentCents', '1000'),
     ];
     const treatment = (value: 'separate' | 'included') => ({
@@ -371,10 +371,10 @@ describe('founder current-finances interruption regression', () => {
   ];
   const state = {
     facts: [
-      accept('Monthly income $8500', 'monthlyIncomeCents', '8500'),
-      accept('Necessities $4000', 'monthlyEssentialsCents', '4000'),
-      accept('Other must-pay bills $500', 'monthlyCommittedCents', '500'),
-      accept('Meals out $1000', 'monthlyDiningEntertainmentCents', '1000'),
+      accept('Monthly take-home income $8500', 'monthlyIncomeCents', '8500'),
+      accept('Necessities $4000 a month', 'monthlyEssentialsCents', '4000'),
+      accept('Other must-pay bills $500 a month', 'monthlyCommittedCents', '500'),
+      accept('Meals out $1000 a month', 'monthlyDiningEntertainmentCents', '1000'),
       accept('Emergency savings $30000', 'emergencySavingsCents', '30000'),
       accept('Investments $100000', 'eligibleInvestmentsCents', '100000'),
       accept('Debt balance $8000', 'debtCents', '8000'),
@@ -440,12 +440,12 @@ describe('founder current-finances interruption regression', () => {
     expect(r.reply).not.toContain('Let’s look at today first');
   });
   it('flags supported overspending but does not call a positive difference freely spendable', () => {
-    const travel = accept('Optional travel $0', 'monthlyDiscretionaryTravelCents', '0');
+    const travel = accept('Optional travel $0 a month', 'monthlyDiscretionaryTravelCents', '0');
     const negative = {
       ...state,
       facts: [
         ...state.facts.filter((f) => f.field !== 'monthlyIncomeCents'),
-        accept('Monthly income $5000', 'monthlyIncomeCents', '5000'),
+        accept('Monthly take-home income $5000', 'monthlyIncomeCents', '5000'),
         travel,
       ],
     };

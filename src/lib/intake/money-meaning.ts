@@ -1,0 +1,477 @@
+import type { Field, IntakeRequest, IntakeState } from './contracts';
+import { sentences, tokens } from './grounding';
+import { BUCKET_WORDS } from './bucket-words';
+
+/**
+ * What each amount in a message means. This is the one place that reads a monetary expression
+ * in its original words: its period, whether it is before or after tax, whether money moved,
+ * whether it actually happened, and which bucket its clause names. Facts from the local matcher
+ * and from Gemini, and conversational requests, are all checked here against the person's
+ * message, never against a model's (possibly shortened) quote alone.
+ *
+ * Nothing here converts or computes. An amount whose meaning cannot be established is not
+ * proposed; the person is asked instead.
+ */
+
+export interface MoneyExpression {
+  cents: number;
+  text: string;
+  start: number;
+  end: number;
+  /**
+   * 'unclear' when period words sit between this amount and the next and nothing else states
+   * this amount's period: they may describe either, so neither reading is assumed.
+   */
+  period: 'month' | 'other' | 'unclear' | null;
+  /** The period words as written ("a year"), for repeating back to the person. */
+  periodText: string | null;
+  /** 'unclear' as for period: tax words between two amounts are never discarded. */
+  basis: 'gross' | 'net' | 'unclear' | null;
+  /** The money-moving verb directly before the amount, if any. */
+  verb: string | null;
+  /** "I moved…", "we've put…": said in the first person. */
+  firstPerson: boolean;
+  /** A condition, or a question about this amount: not something that happened. */
+  hypothetical: boolean;
+  negated: boolean;
+  /** A wish or target, not what is there today. */
+  aspirational: boolean;
+  /** The time-window or destination words that make "saved" a contribution. */
+  movedInWindow: boolean;
+  /** The amount's own clause. */
+  clause: string;
+}
+
+const CLAUSE_END = /[,;:]|\s(?:and|but|while|so|because|though|although|plus)\s|\s[-–—]\s/i;
+const CLAUSE_START = /;|\s(?:and|but|while|because|though|although|plus)\s/gi;
+const NOT_AN_AMOUNT =
+  /^\s*(?:-\s*)?(?:months?|years?|yrs?|kids?|children|child|dependents?|people|%)\b/i;
+
+const PERIOD =
+  /(?<!\b(?:in|within|for|after)\s)(?:\/\s*|\b(?:a|an|per|each|every)\s+(?:single\s+)?)(month|mo|mth|mnth|year|yr|annum|week|wk|day|quarter|fortnight|pay ?check|pay period)\b(?!\s+(?:ago|from|later|earlier))|\b(monthly|annual(?:ly)?|yearly|weekly|bi-?weekly|fortnightly|daily|quarterly|semi-?monthly)\b|\b(twice a month|every (?:two|2|other) weeks?)\b/gi;
+const MONTHLY = /^(?:month|mo|mth|mnth|monthly)$/i;
+
+const GROSS = /\bgross\b|\bbefore[- ]tax(?:es)?\b|\bpre[- ]?tax\b/i;
+const NET = /\btake[- ]?home\b|\bbring[- ]?home\b|\bafter[- ]tax(?:es)?\b|\bnet\b|\bin[- ]hand\b/i;
+
+const MOVED_VERB =
+  /\b(moved|put|added|transferred|invested|contributed|deposited|saved|paid|sent|withdrew|spent|used|took out)\s+(?:in\s+)?(?:(?:another|an extra|about|around|roughly|over)\s+)*$/i;
+const FIRST_PERSON = /\b(?:we|i)(?:['’]ve| have)?\s+(?:just\s+|already\s+)?$/i;
+const MOVED_WINDOW =
+  /\b(?:this|last)\s+(?:month|year|week)\b|\btoday\b|\byesterday\b|^\s*(?:in)?to\b/i;
+const CONDITION =
+  /\b(?:if|suppose|supposing|imagine|assuming|were to|would(?!\s+like)|could|might)\b|\bnext (?:month|year|week)\b/i;
+const NEGATION = /(?:\bnot|\bnever|\bno|n['’]t|\bwithout)\s+(?:[\w'’]+\s+){0,2}$/i;
+/** A wish, or money still being moved: neither is what the balance is today. */
+const WISH =
+  /\b(?:want|wants|hope|plan|planning|aim|goal|target|need|needs|will|going to|would like|invest|investing|deposit|depositing|contribute|contributing|transfer|transferring|putting|moving|adding)\b/i;
+const MONEY_OUT = /^(?:withdrew|spent|used|took out)$/;
+const LOCAL_REPORT_VERB = /^(?:moved|put|saved|added|transferred|invested|contributed|deposited)$/;
+const INCOME =
+  /\b(?:income|salary|wages?|earn|earns|earning|make|makes|paid|take[- ]?home|bring[- ]?home)\b/i;
+
+type Bucket = 'emergency' | 'investments';
+/** Works for both field vocabularies: emergencySavings(Cents), eligibleInvestments(Cents). */
+const bucketOf = (field: string): Bucket | null =>
+  field.startsWith('emergencySavings')
+    ? 'emergency'
+    : field.startsWith('eligibleInvestments')
+      ? 'investments'
+      : null;
+
+function periodIn(text: string, nearest: 'first' | 'last') {
+  const found = [...text.matchAll(PERIOD)];
+  const m = nearest === 'first' ? found[0] : found.at(-1);
+  if (!m) return null;
+  const word = m[1] ?? m[2] ?? m[3];
+  return { kind: MONTHLY.test(word) ? ('month' as const) : ('other' as const), text: m[0] };
+}
+
+const CLAUSE_ENDS = new RegExp(CLAUSE_END.source, 'gi');
+
+/**
+ * The clauses after an amount's own clause that hold no amount of their own. Nothing else can
+ * claim their period or tax words, so they still describe this amount, however many descriptive
+ * words follow: "$9000, before taxes and deductions." and "$500, per week including groceries;".
+ * The clause that leads into the next amount is that amount's own ("…a month, before tax it's
+ * $10,000"), so it is never included.
+ */
+function trailingClauses(rest: string, stop: number, hasNext: boolean): string {
+  if (stop < 0) return '';
+  const tail = rest.slice(stop);
+  if (!hasNext) return tail;
+  const breaks = [...tail.matchAll(CLAUSE_ENDS)];
+  return breaks.length > 1 ? tail.slice(0, breaks.at(-1)!.index) : '';
+}
+
+function lastClauseStart(text: string): number {
+  let at = 0;
+  for (const m of text.matchAll(CLAUSE_START)) at = m.index! + m[0].length;
+  return at;
+}
+
+/** Every monetary expression in a message, however it is written ("$500", "500", "8.5k"). */
+export function moneyExpressions(message: string): MoneyExpression[] {
+  const parts = sentences(message);
+  return parts.flatMap((s, sentenceIndex) => {
+    const amounts = tokens(s.text).filter(
+      (t) =>
+        !t.percent &&
+        !t.bareWord &&
+        /\d/.test(s.text.slice(t.start, t.end)) &&
+        (t.money ||
+          (!NOT_AN_AMOUNT.test(s.text.slice(t.end)) &&
+            !/\b(?:age|aged)\s*$|\bretire\s+(?:at|by)\s*$/i.test(s.text.slice(0, t.start)))),
+    );
+    // A qualifier-only follow-up still describes the preceding figure. Keep it even when
+    // that figure already says "monthly" or "take-home": the contradiction needs review.
+    let followup = '';
+    for (const next of parts.slice(sentenceIndex + 1)) {
+      if (tokens(next.text).length) break;
+      const qualifier = next.text.trim().replace(/[.!?]+$/, '');
+      const refersBack = /^(?:that|this|it|those|these)(?:['’]s|\s+(?:is|are|was|were))\b/i.test(
+        qualifier,
+      );
+      const qualifierOnly =
+        periodIn(qualifier, 'first')?.text.toLowerCase() === qualifier.toLowerCase() ||
+        /^(?:before[- ]tax(?:es)?|after[- ]tax(?:es)?|pre[- ]?tax|gross|net)\b/i.test(qualifier);
+      if (!refersBack && !qualifierOnly) break;
+      followup += ` ${next.text}`;
+    }
+    const trimmed = s.text.trimEnd();
+    let consumed = 0;
+    return amounts.map((t, i): MoneyExpression => {
+      const next = amounts[i + 1]?.start ?? s.text.length;
+      const rest = s.text.slice(t.end, next);
+      const stop = rest.search(CLAUSE_END);
+      const after = stop < 0 ? rest : rest.slice(0, stop);
+      const trailing = trailingClauses(rest, stop, i + 1 < amounts.length);
+      // The words between this amount's clauses and the next amount. They lead into the next
+      // amount, but may equally describe this one ("$9000, before taxes of $2000").
+      const between = rest.slice(after.length + trailing.length);
+      const lead = s.text.slice(consumed, t.start);
+      const before = lead.slice(lastClauseStart(lead));
+      consumed = t.end + after.length + trailing.length;
+
+      // The amount's own words first; a period that only the trailing clauses state still
+      // counts, and two different periods for one amount are never read as monthly.
+      const periods = [periodIn(after, 'first') ?? periodIn(before, 'last')]
+        .concat([...`${trailing} ${followup}`.matchAll(PERIOD)].map((m) => periodIn(m[0], 'first')))
+        .filter((p) => p !== null);
+      const period: { kind: MoneyExpression['period']; text: string | null } | null =
+        amounts.length > 1 && periodIn(followup, 'first')
+          ? { kind: 'unclear', text: null }
+          : (periods.find((p) => p.kind === 'other') ??
+            periods[0] ??
+            (periodIn(between, 'first') ? { kind: 'unclear', text: null } : null));
+      const own = `${before} ${after} ${trailing} ${followup}`;
+      // Sentence-wide take-home words count only for a sentence's lone amount; with two
+      // amounts they may belong to the other one ("$9000, which is $7000 after tax").
+      // "That" cannot establish which of several preceding amounts has this basis/period.
+      const basis: MoneyExpression['basis'] =
+        amounts.length > 1 && (GROSS.test(followup) || NET.test(followup))
+          ? 'unclear'
+          : GROSS.test(own)
+            ? 'gross'
+            : NET.test(own) || (amounts.length === 1 && NET.test(s.text) && !GROSS.test(s.text))
+              ? 'net'
+              : GROSS.test(between) || NET.test(between)
+                ? 'unclear'
+                : null;
+      const verb = MOVED_VERB.exec(before);
+      const prefix = s.text.slice(0, t.start);
+      const beforeVerb = verb ? before.slice(0, verb.index) : '';
+      const endsSentence = t.end + after.length >= trimmed.length;
+      return {
+        cents: Math.round(t.value * 100),
+        text: s.text.slice(t.start, t.end),
+        start: s.start + t.start,
+        end: s.start + t.end,
+        period: period?.kind ?? null,
+        periodText: period?.text ?? null,
+        basis,
+        verb: verb ? verb[1].toLowerCase() : null,
+        firstPerson: FIRST_PERSON.test(beforeVerb),
+        hypothetical:
+          CONDITION.test(prefix) ||
+          CONDITION.test(after) ||
+          (endsSentence && trimmed.endsWith('?')),
+        negated: NEGATION.test(before),
+        aspirational: WISH.test(before),
+        movedInWindow: MOVED_WINDOW.test(after),
+        clause: `${before}${s.text.slice(t.start, t.end)}${after}`,
+      };
+    });
+  });
+}
+
+const flat = (t: string) => t.replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"');
+
+/** Expressions lying wholly inside a quote, at every place the quote occurs in the message. */
+function expressionsInQuote(message: string, quote: string): MoneyExpression[] {
+  if (!quote.trim()) return [];
+  const text = flat(message);
+  const needle = flat(quote);
+  const all = moneyExpressions(message);
+  const out: MoneyExpression[] = [];
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1))
+    for (const e of all)
+      if (e.start >= at && e.end <= at + needle.length && !out.includes(e)) out.push(e);
+  return out;
+}
+
+/** A complete dollar token as written, or null ("$5" from "$500" is not one). */
+export function numericToken(value: string): number | undefined {
+  const v = value.trim().replace(/^\$/, '').replaceAll(',', '');
+  if (!/^\d+(?:\.\d{1,2})?[kKmM]?$/.test(v)) return;
+  const scale = /k$/i.test(v) ? 1000 : /m$/i.test(v) ? 1000000 : 1;
+  const n = Number(v.replace(/[km]$/i, '')) * scale;
+  return Number.isFinite(n) && n >= 0 && n <= 100000000 ? n : undefined;
+}
+
+/** Everything that changes what an amount means. Two readings that differ here conflict. */
+const meaning = (e: MoneyExpression) =>
+  [
+    e.period,
+    e.basis,
+    isContribution(e),
+    e.hypothetical,
+    e.negated,
+    e.aspirational,
+    BUCKET_WORDS.emergency.test(e.clause),
+    BUCKET_WORDS.investments.test(e.clause),
+  ].join('|');
+
+/** One reading, or 'ambiguous' when the same amount is said with conflicting meanings. */
+function oneReading(pool: MoneyExpression[]): MoneyExpression | 'ambiguous' | null {
+  if (!pool.length) return null;
+  return pool.every((e) => meaning(e) === meaning(pool[0])) ? pool[0] : 'ambiguous';
+}
+
+/**
+ * The one occurrence a fact refers to: its amount, inside its quote, preferring the clause that
+ * names the fact's own bucket. "I invested $500. Our emergency savings are $500" has two $500s
+ * with different meanings; each fact is judged by its own, however short its quote. When the
+ * quote cannot tell which occurrence it means and they mean different things ("bills are $500 a
+ * month and groceries are $500 a week", quoted as "$500"), it is 'ambiguous': never a guess.
+ */
+export function locateFact(
+  message: string,
+  field: string,
+  cents: number,
+  evidence: string,
+): MoneyExpression | 'ambiguous' | null {
+  const candidates = expressionsInQuote(message, evidence).filter((e) => e.cents === cents);
+  const bucket = bucketOf(field);
+  if (bucket) {
+    const named = candidates.filter((e) => BUCKET_WORDS[bucket].test(e.clause));
+    if (named.length) return oneReading(named);
+  }
+  return oneReading(candidates);
+}
+
+/** The amount a request quotes: the single expression in its quote, money moved first. */
+export function requestExpression(
+  message: string,
+  evidence: string | undefined,
+): MoneyExpression | null {
+  if (!evidence) return null;
+  const inQuote = expressionsInQuote(message, evidence);
+  const distinct = new Set(inQuote.map((e) => e.cents));
+  if (distinct.size !== 1) return null;
+  const one = oneReading(inQuote);
+  if (one !== 'ambiguous') return one;
+  // A report quotes the money that moved: usable only when exactly one occurrence says so.
+  const moved = inQuote.filter((e) => e.verb && !e.hypothetical && !e.negated);
+  return moved.length === 1 ? moved[0] : null;
+}
+
+/** Money put into a bucket. "Saved" needs a window or destination: "we've saved $15k" is a total. */
+export function isContribution(e: MoneyExpression): boolean {
+  return e.verb !== null && (e.verb !== 'saved' || e.movedInWindow);
+}
+
+/** Something the person says happened, with an amount and a verb of moving money. */
+export function isReportable(e: MoneyExpression): boolean {
+  return e.verb !== null && !MONEY_OUT.test(e.verb) && !e.hypothetical && !e.negated;
+}
+
+/** The first-person report the local parser may read: money the person says they put in. */
+export function localReport(message: string): MoneyExpression | undefined {
+  return moneyExpressions(message).find(
+    (e) => e.verb !== null && e.firstPerson && LOCAL_REPORT_VERB.test(e.verb),
+  );
+}
+
+export type FactProblem =
+  | 'amount_not_found'
+  | 'not_actual'
+  | 'contribution'
+  | 'flow_as_balance'
+  | 'wrong_bucket'
+  | 'non_monthly'
+  | 'unclear_period'
+  | 'gross_income'
+  | 'unclear_basis'
+  | 'ambiguous';
+
+type Conversation = Pick<IntakeRequest, 'message' | 'history'> & { state?: IntakeState };
+
+/** Words that mark a message as correcting something already said. */
+const CORRECTING =
+  /\b(?:actually|correction|sorry|i meant|update|instead|rather|changed|went (?:up|down)|is now|now)\b/i;
+
+/**
+ * Any mention of tax or deductions. The correction rule assumes take-home pay only when the
+ * message says nothing about tax at all: whatever the tax words describe, the basis is then the
+ * person's to state ("…$9000, before taxes of $2000", "$9000. That's before tax.").
+ */
+const TAX_TALK = /\btax|\bdeduct|\bwithh[eo]ld|\bgross\b/i;
+
+/** What the question the person is answering already established. */
+function askedFor(input: Conversation) {
+  const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
+  return {
+    monthly: /\beach month\b|\bper month\b|\ba month\b|\bmonthly\b/i.test(asked),
+    // Only a lone amount can be the answer to "what do you take home?".
+    net:
+      moneyExpressions(input.message).length === 1 &&
+      !TAX_TALK.test(input.message) &&
+      NET.test(asked),
+  };
+}
+
+function periodProblem(input: Conversation, e: MoneyExpression): FactProblem | null {
+  if (e.period === 'other') return 'non_monthly';
+  if (e.period === 'unclear') return 'unclear_period';
+  if (e.period === 'month') return null;
+  // Do not supply monthly units from the question when an unassociated sentence says
+  // otherwise ("$500. Weekly."). Explicit periods on other amounts remain independent.
+  if ([...input.message.matchAll(PERIOD)].some((m) => periodIn(m[0], 'first')?.kind === 'other'))
+    return 'unclear_period';
+  const all = moneyExpressions(input.message);
+  // A message with no other period reads as monthly when it states months elsewhere, or
+  // answers a question asked about each month.
+  if (all.some((x) => x.period === 'other')) return 'unclear_period';
+  return all.some((x) => x.period === 'month') || askedFor(input).monthly ? null : 'unclear_period';
+}
+
+/**
+ * "Actually my monthly income is $9000" corrects the take-home figure already on record: it
+ * replaces that figure, so it carries its after-tax basis. Only a correction does, only of a
+ * monthly amount, and never when gross or pre-tax words appear (those are refused above).
+ */
+function correctsTakeHome(input: Conversation, e: MoneyExpression): boolean {
+  const onRecord = input.state?.facts.some(
+    (f) => f.field === 'monthlyIncomeCents' && !['discarded', 'superseded'].includes(f.status),
+  );
+  // It must restate the income itself ("my monthly income is…"); "we make $9,000 now" does not.
+  return (
+    Boolean(onRecord) &&
+    !TAX_TALK.test(input.message) &&
+    e.period === 'month' &&
+    /\bincome\b/i.test(e.clause) &&
+    CORRECTING.test(input.message)
+  );
+}
+
+function basisProblem(input: Conversation, e: MoneyExpression): FactProblem | null {
+  if (e.basis === 'gross') return 'gross_income';
+  if (e.basis === 'unclear') return 'unclear_basis';
+  return e.basis === 'net' || askedFor(input).net || correctsTakeHome(input, e)
+    ? null
+    : 'unclear_basis';
+}
+
+/** The first occurrence of an ambiguous amount, to quote back in the question. */
+const ambiguousExpression = (message: string, amount: number) =>
+  moneyExpressions(message).find((x) => x.cents === Math.round(amount * 100)) ?? null;
+
+/** Why this amount cannot be this field, or null when its words support it. */
+export function factProblem(
+  input: Conversation,
+  field: Field,
+  amount: number,
+  evidence: string,
+): { problem: FactProblem | null; expression: MoneyExpression | null } {
+  const located = locateFact(input.message, field, Math.round(amount * 100), evidence);
+  const e = located === 'ambiguous' ? ambiguousExpression(input.message, amount) : located;
+  const result = (problem: FactProblem | null) => ({ problem, expression: e });
+  if (located === 'ambiguous') return result('ambiguous');
+  if (!e) return result('amount_not_found');
+  // Retirement spending is about the future by nature; everything else must be stated as fact.
+  if (e.negated || (e.hypothetical && field !== 'monthlyRetirementSpendingCents'))
+    return result('not_actual');
+  const bucket = bucketOf(field);
+  if (bucket) {
+    if (isContribution(e)) return result('contribution');
+    if (e.aspirational) return result('not_actual');
+    // Period words that may belong to the next amount do not make a balance a flow.
+    if (e.period === 'month' || e.period === 'other') return result('flow_as_balance');
+    const other: Bucket = bucket === 'emergency' ? 'investments' : 'emergency';
+    if (BUCKET_WORDS[other].test(e.clause) && !BUCKET_WORDS[bucket].test(e.clause))
+      return result('wrong_bucket');
+    return result(null);
+  }
+  if (field.startsWith('monthly')) {
+    if (e.period !== 'month' && isContribution(e)) return result('contribution');
+    const period = periodProblem(input, e);
+    if (period) return result(period);
+    if (field === 'monthlyIncomeCents') return result(basisProblem(input, e));
+  }
+  return result(null);
+}
+
+const TAKE_HOME = 'About how much does your household take home each month, after tax?';
+
+function questionFor(field: Field | 'income', problem: FactProblem, e: MoneyExpression) {
+  // Repeats the person's words only as they wrote them: "$48,000 a year", not a rearrangement.
+  const adjacent = e.periodText && e.clause.includes(`${e.text} ${e.periodText}`);
+  const stated = adjacent ? `${e.text} ${e.periodText}` : e.text;
+  if (problem === 'ambiguous')
+    return `You mentioned ${e.text} more than once, for different things. Could you tell me each amount with what it is for and how often it comes up?`;
+  if (field === 'income' || field === 'monthlyIncomeCents') {
+    if (problem === 'unclear_basis')
+      return `I can’t tell whether ${stated} is before or after tax, and I only use take-home pay. ${TAKE_HOME}`;
+    if (problem === 'unclear_period')
+      return `I can’t tell what period ${stated} covers, and I only use monthly take-home pay. ${TAKE_HOME}`;
+    return `I only use monthly take-home pay, and I won’t convert ${stated} for you. ${TAKE_HOME}`;
+  }
+  if (problem === 'non_monthly')
+    return `I only use monthly amounts, and I won’t convert ${stated} for you. What is that amount per month?`;
+  return `Is ${stated} a monthly amount, or does it cover some other period?`;
+}
+
+const ASK_ABOUT: readonly FactProblem[] = [
+  'non_monthly',
+  'unclear_period',
+  'gross_income',
+  'unclear_basis',
+  'ambiguous',
+];
+
+/**
+ * The question to ask when an amount's period or income basis cannot be used: for anything
+ * proposed as a monthly fact, and for income the person mentioned that was not proposed at all.
+ */
+export function clarifyingQuestion(
+  input: Conversation,
+  attempts: readonly { field: Field; raw: string; evidence: string }[],
+): string | null {
+  for (const a of attempts) {
+    const n = numericToken(a.raw);
+    if (!a.field.endsWith('Cents') || n === undefined) continue;
+    const { problem, expression } = factProblem(input, a.field, n, a.evidence);
+    if (problem && expression && ASK_ABOUT.includes(problem))
+      return questionFor(a.field, problem, expression);
+  }
+  for (const e of moneyExpressions(input.message)) {
+    if (e.hypothetical || e.negated || isContribution(e)) continue;
+    if (e.basis === 'gross') return questionFor('income', 'gross_income', e);
+    if (e.basis === 'unclear' && INCOME.test(e.clause))
+      return questionFor('income', 'unclear_basis', e);
+    if (e.period === 'other' && INCOME.test(e.clause))
+      return questionFor('income', 'non_monthly', e);
+  }
+  return null;
+}
