@@ -1,7 +1,6 @@
 import { buildInvestmentPlan, buildPlan, type Finding } from '@/lib/advice/contracts';
-import { bucketBalanceCents } from '@/lib/actions/lifecycle';
+import { BALANCE_CHANGED, bucketBalance } from '@/lib/actions/reports';
 import type { AppState } from '@/lib/state/contracts';
-import { derive } from '@/lib/state/derive';
 import { canChooseInvestment, planFindings, type Comparison } from '@/lib/state/compare';
 import type { AppAction } from '@/lib/state/reducer';
 import type { AdvisorTurn } from './contracts';
@@ -149,10 +148,10 @@ export function intentEffects(
   return effects;
 }
 
-/** The balance of the bucket a step pays into, as the engine sees it now. */
+/** The balance of the bucket a step pays into, exactly as a report would read it. */
 function balanceOf(app: AppState, stepId: string): number | null {
   const bucket = app.actions.find((a) => a.id === stepId)?.targetBucket;
-  return bucket ? bucketBalanceCents(derive(app).engine, bucket) : null;
+  return bucket ? bucketBalance(app, bucket) : null;
 }
 
 /**
@@ -176,7 +175,7 @@ export function draftActions(
     draft.balanceCents !== undefined &&
     balanceOf(app, step.id) !== draft.balanceCents
   )
-    return 'That balance changed after this card appeared, so nothing was reported. If the money isn’t already in your new balance, tell me about it again.';
+    return BALANCE_CHANGED;
   return [
     ...(step.decision === 'proposed'
       ? [{ type: 'decide', id: step.id, decision: 'accepted' } as const]
@@ -188,6 +187,11 @@ export function draftActions(
             id: step.id,
             amountCents: draft.amountCents,
             operationId: draft.operationId,
+            // The reducer re-checks this atomically: the card's own check above can be stale
+            // when clicks are queued before a render.
+            ...(draft.balanceCents !== undefined
+              ? { expectedBalanceCents: draft.balanceCents }
+              : {}),
           } as const,
         ]
       : []),

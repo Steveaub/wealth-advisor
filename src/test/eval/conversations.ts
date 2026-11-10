@@ -1315,6 +1315,64 @@ export const CONVERSATIONS: Conversation[] = [
     expect: { recommendation: 'oracle', runway: 2.4 },
   },
 
+  // ---------------------------------------------------------------- third review of PR #46
+  {
+    id: 'period-qualifier-after-comma',
+    category: 'period_basis',
+    title: '"…$9,000, before taxes." is never a take-home correction',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Actually my monthly income is $9,000, before taxes.',
+        model: m({ facts: [F('monthlyIncomeCents', '$9,000', 'monthly income is $9,000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { takeHomeIncome: 850_000 }, replyIncludes: /take home each month/ },
+  },
+  {
+    id: 'period-weekly-after-comma',
+    category: 'period_basis',
+    title: '"Essentials are $500, per week; we set aside $500 monthly."',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Our essentials are $500, per week; we set aside $500 monthly.',
+        model: m({
+          facts: [
+            F('monthlyEssentialsCents', '$500', 'essentials are $500'),
+            F('monthlySavingsCents', '$500', 'set aside $500 monthly'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { essentialSpending: 400_000, savingsContribution: 50_000 } },
+    gemini: { replyIncludes: /won’t convert \$500/ },
+  },
+  {
+    id: 'claim-wrong-recorded-amount',
+    category: 'false_claim',
+    title: '"…recorded for $900" after a $500 contribution is withheld',
+    start: () =>
+      play(emergencyAccepted(), {
+        type: 'reportContribution',
+        id: 'planned:reserve',
+        amountCents: 50_000,
+        operationId: 'report_seed',
+      }),
+    turns: [
+      {
+        say: 'Did my $900 go in?',
+        model: m({
+          intent: 'answer_question',
+          explanation: 'Your emergency savings contribution is recorded for $900.',
+        }),
+      },
+    ],
+    expect: { replyExcludes: /recorded for \$900/, reported: 50_000 },
+  },
+
   // ---------------------------------------------------------------- guided journeys
   {
     id: 'journey-emergency',

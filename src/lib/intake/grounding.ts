@@ -436,7 +436,9 @@ export function claimsAction(sentence: string, state: ActionState = NO_ACTIONS):
     if (/^(?:accepted|approved|added)/.test(word) && steps.length && steps.every((s) => s.accepted))
       continue;
     if (/^(?:recorded|reported|logged)/.test(word) && steps.length) {
-      const amounts = tokens(subject)
+      // Every amount in the claim, before or after "recorded" ("…recorded for $900"), must be
+      // a contribution recorded on those steps; the person naming it proves nothing.
+      const amounts = tokens(sentence)
         .filter((t) => t.money)
         .map((t) => Math.round(t.value * 100));
       if (

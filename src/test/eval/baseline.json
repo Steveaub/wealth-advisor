@@ -263,6 +263,18 @@
     "local": "pass",
     "gemini": "pass"
   },
+  "period-qualifier-after-comma": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-weekly-after-comma": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-wrong-recorded-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
   "journey-emergency": {
     "local": "pass",
     "gemini": "pass"

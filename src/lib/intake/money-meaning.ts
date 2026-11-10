@@ -85,6 +85,21 @@ function periodIn(text: string, nearest: 'first' | 'last') {
   return { kind: MONTHLY.test(word) ? ('month' as const) : ('other' as const), text: m[0] };
 }
 
+/** One period or tax-basis qualifier, possibly after punctuation. */
+const QUALIFIER =
+  /^[\s,:()–—-]*(?:(?:a|an|per|each|every)\s+(?:single\s+)?(?:month|mo|mth|mnth|year|yr|annum|week|wk|day|quarter|fortnight|pay ?check|pay period)|\/\s*(?:month|mo|mth|year|yr|week|wk|day)|monthly|annual(?:ly)?|yearly|weekly|bi-?weekly|fortnightly|daily|quarterly|semi-?monthly|twice a month|every (?:two|2|other) weeks?|gross|net|pre[- ]?tax|before[- ]tax(?:es)?|after[- ]tax(?:es)?|take[- ]?home(?: pay)?)\b/i;
+
+/**
+ * The qualifiers that open `text` (the words after an amount's clause break), or '' when they
+ * lead into words of their own: "…a month, before tax it's $10,000" leaves "before tax" to the
+ * next amount, while "…$9000, before taxes." keeps it.
+ */
+function trailingQualifiers(text: string): string {
+  let at = 0;
+  for (let m = QUALIFIER.exec(text); m; m = QUALIFIER.exec(text.slice(at))) at += m[0].length;
+  return at && /^\s*(?:[.;!?,)]|$)/.test(text.slice(at)) ? text.slice(0, at) : '';
+}
+
 function lastClauseStart(text: string): number {
   let at = 0;
   for (const m of text.matchAll(CLAUSE_START)) at = m.index! + m[0].length;
@@ -109,7 +124,9 @@ export function moneyExpressions(message: string): MoneyExpression[] {
       const next = amounts[i + 1]?.start ?? s.text.length;
       const rest = s.text.slice(t.end, next);
       const stop = rest.search(CLAUSE_END);
-      const after = stop < 0 ? rest : rest.slice(0, stop);
+      // "$9000, before taxes." and "$500, per week;": qualifiers set off by punctuation still
+      // belong to the amount, when nothing but the qualifiers follows before the clause ends.
+      const after = stop < 0 ? rest : rest.slice(0, stop) + trailingQualifiers(rest.slice(stop));
       const lead = s.text.slice(consumed, t.start);
       const before = lead.slice(lastClauseStart(lead));
       consumed = t.end + after.length;

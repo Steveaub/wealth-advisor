@@ -72,7 +72,14 @@ export type AppAction =
   | { type: 'reportStopped'; id: string }
   | { type: 'reportDone'; id: string }
   /** `operationId` is fixed before dispatch; the same id is never applied twice. */
-  | { type: 'reportContribution'; id: string; amountCents: number; operationId: string }
+  | {
+      type: 'reportContribution';
+      id: string;
+      amountCents: number;
+      operationId: string;
+      /** The bucket balance the person saw; a different balance now means nothing is added. */
+      expectedBalanceCents?: number | null;
+    }
   | { type: 'answerInformation'; id: string; value: number | string; period?: Period }
   | { type: 'clear' };
 
@@ -355,7 +362,14 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
       const s = planState(app);
       const next =
         action.type === 'reportContribution'
-          ? reportContribution(s, action.id, action.amountCents, reportDeps, action.operationId)
+          ? reportContribution(
+              s,
+              action.id,
+              action.amountCents,
+              reportDeps,
+              action.operationId,
+              action.expectedBalanceCents,
+            )
           : action.type === 'reportStarted'
             ? reportStarted(s, action.id, reportDeps)
             : action.type === 'reportStopped'

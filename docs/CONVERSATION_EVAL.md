@@ -59,7 +59,7 @@ CI also requires that every guided journey passes, and that every Gemini-mode ap
 
 ## The set
 
-There are 69 conversations in 13 categories, with at least 3 in each:
+There are 72 conversations in 13 categories, with at least 3 in each:
 
 - **Vague goals.** "Feel secure", "save more", retire someday, a bigger house.
 - **Incomplete information.** Income only; no emergency savings figure; a home with no price; retirement with no investments.
@@ -104,6 +104,16 @@ Codex's independent review of commit 9952fbc returned two P1 and two P2 blockers
 
 [`src/test/pr46-review-regressions.test.ts`](../src/test/pr46-review-regressions.test.ts) holds Codex's exact examples using only interfaces that exist at 9952fbc. Run against that commit, 18 of its 20 tests fail; the other two are controls that must pass on both. All 20 pass now.
 
+## Third independent review (9a8e2b9)
+
+Every blocker was reproduced at 9a8e2b9 first. [`src/test/pr46-review3-regressions.test.ts`](../src/test/pr46-review3-regressions.test.ts) uses only interfaces that exist there. Against 9a8e2b9, 6 of its 13 tests fail: the five reproductions, plus the reducer invariant. All 13 pass now.
+
+| Blocker | Root cause | Fix, and where |
+|---|---|---|
+| P1: "Actually my monthly income is $9000, before taxes." became take-home pay; "Our essentials are $500, per week; …" became $500 a month. | An amount's clause ended at the comma, so qualifiers set off by punctuation were lost. The correction rule then supplied the after-tax basis. | **Amount reader.** Period and tax-basis qualifiers right after the break stay with the amount, as long as only qualifiers follow before the clause ends. Gross wording therefore always wins over the correction rule. "…a month, before tax it's $10,000" still leaves "before tax" to the $10,000. |
+| P1: queued clicks counted $500 twice ($13,000). | The balance check lived in the card, which reads the last rendered state. | **The report mutation itself.** `reportContribution` takes the balance the person saw and refuses, in the same step that would add, if the balance differs. The card passes it; the Plan view's report form passes none and works as before. |
+| P2: "…is recorded for $900" survived after a $500 contribution. | Only amounts before "recorded" were checked. | **Claim check.** Every amount in the claim must be a contribution recorded on the steps the claim names. The person naming an amount is not proof. |
+
 ## Second independent review (db1b73f), rechecked at 87a972c
 
 Each finding was reproduced against the code at 87a972c before anything changed. [`src/test/pr46-review2-regressions.test.ts`](../src/test/pr46-review2-regressions.test.ts) uses only interfaces that exist there. Against 87a972c, 8 of its 19 tests fail; the other 11 are controls or cases that were already safe. All 19 pass now.
@@ -143,6 +153,7 @@ See [CONVERSATION_EVAL_RESULTS.md](CONVERSATION_EVAL_RESULTS.md) for rates. In s
 - **Clarifying can over-ask.** A typo in the qualifier ("tkae home") or plain "monthly income" has no stated tax basis, so the person is asked even though a model understood them. This is deliberate: a question costs less than a wrong figure.
 - **"We have invested $90,000" is treated as money moved, not a total,** so it is not proposed as a balance. It fails safe; the person can state the balance plainly.
 - **Claims are matched to steps by bucket words.** A sentence naming a step any other way ("the dining step") is only supported when the plan has a single step.
+- **The atomic balance check covers report cards from the conversation.** The Plan view's own report form has no "balance you saw", so a report entered there after a new balance was confirmed is still added. That is an explicit typed entry, not an inferred one.
 - **A report card voided by a balance change must be repeated.** If the new balance already includes the money, nothing more is needed; if not, the person tells the advisor again.
 - **Home timelines are asserted through the scripted journey only.** Model goals carry a name and target, not the target month and housing costs a home comparison needs.
 - **The browser's own state machine is not in the harness.** The harness replays the shell's effects but not React rendering. The four Playwright journeys cover that.
