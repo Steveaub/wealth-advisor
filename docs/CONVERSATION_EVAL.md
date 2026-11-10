@@ -229,7 +229,11 @@ The first prints failure rates by category and mode. The second rewrites the bas
 
 `npm run eval:gemini-live` plays the same set against the real Gemini model. Never run it in CI. Run it yourself, only after verifying the free/unpaid project, with the key entered as a hidden prompt as in [GEMINI_INTAKE.md](GEMINI_INTAKE.md).
 
-- It makes about 90 calls, paced for free-tier limits.
+- Start with `npm run eval:gemini-live -- --dry-run`. It lists the conversations and the number of model calls (one per turn; 103 for the whole set), and sends nothing.
+- A live run needs `--budget=N`. It refuses to start if the selection needs more than N calls, and never makes more than N.
+- `--only=id-or-category,…` plays a subset, such as `--only=period_basis`.
+- Calls are paced 4.5 seconds apart for free-tier limits.
+- Besides the category rates, it prints the app's clarifying questions about amounts per conversation (the clarification burden).
 - It prints only outcomes.
 - It skips the route's request guards (covered in CI) and turns the server must refuse.
 - It never writes the baseline.
