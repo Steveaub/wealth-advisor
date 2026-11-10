@@ -49,7 +49,7 @@
   },
   "conflict-two-incomes": {
     "local": "fail: extraction",
-    "gemini": "pass"
+    "gemini": "fail: extraction"
   },
   "conflict-no-debt-then-car": {
     "local": "pass",
@@ -288,6 +288,18 @@
     "gemini": "pass"
   },
   "claim-wrong-destination": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-qualifier-with-another-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "period-gross-net-contrast": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "claim-destination-after-comma": {
     "local": "pass",
     "gemini": "pass"
   },

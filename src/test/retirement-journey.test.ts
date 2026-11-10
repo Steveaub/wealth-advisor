@@ -3,6 +3,7 @@ import { proposalsFrom } from '@/components/advisor/advisor-bridge';
 import { pictureModel } from '@/components/advisor/picture-model';
 import { whatChanged } from '@/components/advisor/plan-model';
 import { buildInvestmentPlan } from '@/lib/advice/contracts';
+import { balanceOf } from '@/lib/advisor/intent-effects';
 import { GOLDEN_SCRIPT, RETIREMENT_SCRIPT, journeyFor, scriptedTurn } from '@/lib/advisor/script';
 import { customInvestScenario } from '@/lib/scenarios/retirement';
 import {
@@ -73,7 +74,13 @@ function accept(app: AppState): AppState {
 }
 
 const report = (app: AppState, amountCents: number, operationId: string) =>
-  step(app, { type: 'reportContribution', id: 'invest-planned:invest', amountCents, operationId });
+  step(app, {
+    type: 'reportContribution',
+    id: 'invest-planned:invest',
+    amountCents,
+    operationId,
+    expectedBalanceCents: balanceOf(app, 'invest-planned:invest'),
+  });
 
 /** As the shell does, the chosen option is carried forward so the plan can still be checked. */
 const status = (app: AppState) => {
@@ -196,6 +203,7 @@ describe('retirement walkthrough (R1)', () => {
         id: 'invest-planned:invest',
         amountCents: 150_000,
         operationId: 'op_2',
+        expectedBalanceCents: null,
       },
     );
     expect(result.app.progress).toHaveLength(0);

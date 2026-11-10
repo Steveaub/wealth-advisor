@@ -17,10 +17,15 @@ export interface MoneyExpression {
   text: string;
   start: number;
   end: number;
-  period: 'month' | 'other' | null;
+  /**
+   * 'unclear' when period words sit between this amount and the next and nothing else states
+   * this amount's period: they may describe either, so neither reading is assumed.
+   */
+  period: 'month' | 'other' | 'unclear' | null;
   /** The period words as written ("a year"), for repeating back to the person. */
   periodText: string | null;
-  basis: 'gross' | 'net' | null;
+  /** 'unclear' as for period: tax words between two amounts are never discarded. */
+  basis: 'gross' | 'net' | 'unclear' | null;
   /** The money-moving verb directly before the amount, if any. */
   verb: string | null;
   /** "I moved…", "we've put…": said in the first person. */
@@ -128,6 +133,9 @@ export function moneyExpressions(message: string): MoneyExpression[] {
       const stop = rest.search(CLAUSE_END);
       const after = stop < 0 ? rest : rest.slice(0, stop);
       const trailing = trailingClauses(rest, stop, i + 1 < amounts.length);
+      // The words between this amount's clauses and the next amount. They lead into the next
+      // amount, but may equally describe this one ("$9000, before taxes of $2000").
+      const between = rest.slice(after.length + trailing.length);
       const lead = s.text.slice(consumed, t.start);
       const before = lead.slice(lastClauseStart(lead));
       consumed = t.end + after.length + trailing.length;
@@ -137,13 +145,20 @@ export function moneyExpressions(message: string): MoneyExpression[] {
       const periods = [periodIn(after, 'first') ?? periodIn(before, 'last')]
         .concat([...trailing.matchAll(PERIOD)].map((m) => periodIn(m[0], 'first')))
         .filter((p) => p !== null);
-      const period = periods.find((p) => p.kind === 'other') ?? periods[0] ?? null;
+      const period: { kind: MoneyExpression['period']; text: string | null } | null =
+        periods.find((p) => p.kind === 'other') ??
+        periods[0] ??
+        (periodIn(between, 'first') ? { kind: 'unclear', text: null } : null);
       const own = `${before} ${after} ${trailing}`;
+      // Sentence-wide take-home words count only for a sentence's lone amount; with two
+      // amounts they may belong to the other one ("$9000, which is $7000 after tax").
       const basis = GROSS.test(own)
         ? ('gross' as const)
-        : NET.test(own) || (NET.test(s.text) && !GROSS.test(s.text))
+        : NET.test(own) || (amounts.length === 1 && NET.test(s.text) && !GROSS.test(s.text))
           ? ('net' as const)
-          : null;
+          : GROSS.test(between) || NET.test(between)
+            ? ('unclear' as const)
+            : null;
       const verb = MOVED_VERB.exec(before);
       const prefix = s.text.slice(0, t.start);
       const beforeVerb = verb ? before.slice(0, verb.index) : '';
@@ -287,6 +302,13 @@ type Conversation = Pick<IntakeRequest, 'message' | 'history'> & { state?: Intak
 const CORRECTING =
   /\b(?:actually|correction|sorry|i meant|update|instead|rather|changed|went (?:up|down)|is now|now)\b/i;
 
+/**
+ * Any mention of tax or deductions. The correction rule assumes take-home pay only when the
+ * message says nothing about tax at all: whatever the tax words describe, the basis is then the
+ * person's to state ("…$9000, before taxes of $2000", "$9000. That's before tax.").
+ */
+const TAX_TALK = /\btax|\bdeduct|\bwithh[eo]ld|\bgross\b/i;
+
 /** What the question the person is answering already established. */
 function askedFor(input: Conversation) {
   const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
@@ -299,6 +321,7 @@ function askedFor(input: Conversation) {
 
 function periodProblem(input: Conversation, e: MoneyExpression): FactProblem | null {
   if (e.period === 'other') return 'non_monthly';
+  if (e.period === 'unclear') return 'unclear_period';
   if (e.period === 'month') return null;
   const all = moneyExpressions(input.message);
   // A message with no other period reads as monthly when it states months elsewhere, or
@@ -319,6 +342,7 @@ function correctsTakeHome(input: Conversation, e: MoneyExpression): boolean {
   // It must restate the income itself ("my monthly income is…"); "we make $9,000 now" does not.
   return (
     Boolean(onRecord) &&
+    !TAX_TALK.test(input.message) &&
     e.period === 'month' &&
     /\bincome\b/i.test(e.clause) &&
     CORRECTING.test(input.message)
@@ -327,6 +351,7 @@ function correctsTakeHome(input: Conversation, e: MoneyExpression): boolean {
 
 function basisProblem(input: Conversation, e: MoneyExpression): FactProblem | null {
   if (e.basis === 'gross') return 'gross_income';
+  if (e.basis === 'unclear') return 'unclear_basis';
   return e.basis === 'net' || askedFor(input).net || correctsTakeHome(input, e)
     ? null
     : 'unclear_basis';
@@ -355,7 +380,8 @@ export function factProblem(
   if (bucket) {
     if (isContribution(e)) return result('contribution');
     if (e.aspirational) return result('not_actual');
-    if (e.period) return result('flow_as_balance');
+    // Period words that may belong to the next amount do not make a balance a flow.
+    if (e.period === 'month' || e.period === 'other') return result('flow_as_balance');
     const other: Bucket = bucket === 'emergency' ? 'investments' : 'emergency';
     if (BUCKET_WORDS[other].test(e.clause) && !BUCKET_WORDS[bucket].test(e.clause))
       return result('wrong_bucket');
@@ -416,6 +442,8 @@ export function clarifyingQuestion(
   for (const e of moneyExpressions(input.message)) {
     if (e.hypothetical || e.negated || isContribution(e)) continue;
     if (e.basis === 'gross') return questionFor('income', 'gross_income', e);
+    if (e.basis === 'unclear' && INCOME.test(e.clause))
+      return questionFor('income', 'unclear_basis', e);
     if (e.period === 'other' && INCOME.test(e.clause))
       return questionFor('income', 'non_monthly', e);
   }

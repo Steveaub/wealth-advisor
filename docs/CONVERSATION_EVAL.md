@@ -59,7 +59,7 @@ CI also requires that every guided journey passes, and that every Gemini-mode ap
 
 ## The set
 
-There are 76 conversations in 13 categories, with at least 3 in each:
+There are 79 conversations in 13 categories, with at least 3 in each:
 
 - **Vague goals.** "Feel secure", "save more", retire someday, a bigger house.
 - **Incomplete information.** Income only; no emergency savings figure; a home with no price; retirement with no investments.
@@ -104,6 +104,18 @@ Codex's independent review of commit 9952fbc returned two P1 and two P2 blockers
 
 [`src/test/pr46-review-regressions.test.ts`](../src/test/pr46-review-regressions.test.ts) holds Codex's exact examples using only interfaces that exist at 9952fbc. Run against that commit, 18 of its 20 tests fail; the other two are controls that must pass on both. All 20 pass now.
 
+## Fifth independent review (cf92a65)
+
+Every finding was reproduced at cf92a65 first. [`src/test/pr46-review5-regressions.test.ts`](../src/test/pr46-review5-regressions.test.ts) uses only interfaces that exist there. Against cf92a65, 16 of its 31 tests fail; the other 15 are positive controls or variants already safe there. All 31 pass now.
+
+| Finding                                                                                                     | Root cause                                                                                                                                                                                                                     | Fix, and where                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1: "Actually my monthly income is $9000, before taxes of $2000." became take-home pay.                     | Qualifiers in the clause leading into the next amount were given to that amount alone, and the correction rule then supplied an after-tax basis. Sentence-wide take-home words were also lent to every amount in the sentence. | **Amount reader.** Words between an amount's own clauses and the next amount may describe either amount. If they hold tax words, or period words, and the earlier amount states none of its own, its basis or period is `'unclear'` and the person is asked. Sentence-wide take-home words now count only for a sentence's lone amount ("$9000, which is $7000 after tax"). **Correction rule.** It assumes take-home pay only when the message says nothing about tax or deductions at all. |
+| P2: "Your contribution is recorded for $500, in investments." survived after a $500 emergency contribution. | The claim's destination was cut at the first comma.                                                                                                                                                                            | **Claim check.** Each claim runs from its subject to the next claim's subject, whatever its punctuation. Destinations and amounts are read from that span, plus the words leading into the first claim. Each step the claim names must itself hold every amount it states.                                                                                                                                                                                                                   |
+| P3: a direct reducer call could omit the expected balance.                                                  | The field was optional, so a report without it skipped the stale-balance check.                                                                                                                                                | **Approved contract change.** `expectedBalanceCents` is required on `reportContribution` (a whole number of cents, or `null` when the bucket has no balance). It is checked at run time too: missing, malformed, null while a balance exists, or stale all leave the state unchanged, with a notice. All 28 existing test call sites now name the balance they were prepared for. No seed or import path dispatches reports, so none needed a separate path.                                 |
+
+The source-scan test from the fourth review still holds: `draftActions` is the only app code that builds a report.
+
 ## Fourth independent review (a73e3d5)
 
 Every blocker was reproduced at a73e3d5 first.
@@ -119,14 +131,14 @@ Every blocker was reproduced at a73e3d5 first.
 
 ### Boundaries after this review
 
-| Boundary       | Question                                                     | Where                                                                                                             |
-| -------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| Interpretation | What amount, period, basis and movement did the person mean? | `moneyExpressions` in `money-meaning.ts`, the only reader of amounts in the person's words                        |
-| Validation     | Do those words support this fact or request?                 | `factProblem`, `isReportable` and `requestExpression` on the same expressions; for local and Gemini facts alike   |
-| Mutation       | Is this operation valid against the current state?           | The reducer, with `reportContribution` checking the prepared balance; every app report is built by `draftActions` |
-| Explanation    | Does the model's claim match what is recorded?               | `claimsAction` in `grounding.ts`, against the steps and recorded contributions in `ActionState`                   |
+| Boundary       | Question                                                     | Where                                                                                                                                            |
+| -------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Interpretation | What amount, period, basis and movement did the person mean? | `moneyExpressions` in `money-meaning.ts`, the only reader of amounts in the person's words                                                       |
+| Validation     | Do those words support this fact or request?                 | `factProblem`, `isReportable` and `requestExpression` on the same expressions; for local and Gemini facts alike                                  |
+| Mutation       | Is this operation valid against the current state?           | The reducer, with `reportContribution` requiring and checking the prepared balance (since review 5); every app report is built by `draftActions` |
+| Explanation    | Does the model's claim match what is recorded?               | `claimsAction` in `grounding.ts`, against the steps and recorded contributions in `ActionState`                                                  |
 
-The reducer still accepts a report with no prepared balance. State-level tests and seeded journeys use that path, and making the field required would change the approved reducer contract. The app itself never sends one: the builder test above enforces it.
+At this review the reducer still accepted a report with no prepared balance. The fifth review approved making it required, and it now is.
 
 ## Third independent review (9a8e2b9)
 
@@ -178,6 +190,8 @@ See [CONVERSATION_EVAL_RESULTS.md](CONVERSATION_EVAL_RESULTS.md) for rates. In s
 - **"We have invested $90,000" is treated as money moved, not a total,** so it is not proposed as a balance. It fails safe; the person can state the balance plainly.
 - **Claims are matched to steps by bucket words.** A sentence naming a step any other way ("the dining step") is only supported when the plan has a single step.
 - **A report voided by a balance change must be repeated.** This applies to the chat card and the Plan form alike. If the new balance already includes the money, nothing more is needed; if not, the person reports it again. The check compares balances: confirming the same balance again does not void a report in progress.
+- **Words between two amounts are contested.** "We take home $8,500, and our monthly rent is $2,000" asks whether $8,500 is monthly, and "We take home $8,500 a month, well, really $8,100 a month" asks whether $8,100 is take-home pay. The last case passed with recorded Gemini replies before the fifth review, and now fails as a question (`conflict-two-incomes`). This fails safe.
+- **Claims that mention another bucket are withheld.** "Your $500 is recorded, which keeps your investments plan on track" names investments, so it needs a recorded investments contribution. Withholding a true sentence costs less than a false one.
 - **Trailing clauses lend their qualifiers to the amount before them.** "Our income is $9,000, and we got a bonus every year" makes $9,000 read as non-monthly, so the person is asked. This fails safe: a question, never a conversion.
 - **Home timelines are asserted through the scripted journey only.** Model goals carry a name and target, not the target month and housing costs a home comparison needs.
 - **The browser's own state machine is not in the harness.** The harness replays the shell's effects but not React rendering. The Playwright journeys in `tests/conversation-eval.spec.ts` and `tests/report-paths.spec.ts` cover that.

@@ -433,14 +433,24 @@ function claimedSteps(subject: string, clause: string, state: ActionState): Acti
  */
 export function claimsAction(sentence: string, state: ActionState = NO_ACTIONS): boolean {
   if (OWN_CLAIM.test(sentence)) return true;
-  for (const m of sentence.matchAll(PASSIVE_CLAIM)) {
+  // Each claim runs from its subject to the next claim's subject, so "…recorded for $500, in
+  // investments" keeps its destination, and in "your emergency contribution is recorded for
+  // $500, and your investments contribution is recorded for $300" each claim keeps its own.
+  const claims = [...sentence.matchAll(PASSIVE_CLAIM)].map((m) => {
+    const before = sentence.slice(0, m.index);
+    return { m, start: Math.max(before.lastIndexOf(','), before.lastIndexOf(';')) + 1 };
+  });
+  for (const [k, { m, start }] of claims.entries()) {
     const before = sentence.slice(0, m.index);
     const after = sentence.slice(m.index! + m[0].length);
     if (NEGATED_SUBJECT.test(before)) continue;
     if (CONDITION_BEFORE.test(before) || CONDITION_AFTER.test(after)) continue;
-    const subject = before.slice(Math.max(before.lastIndexOf(','), before.lastIndexOf(';')) + 1);
-    const rest = after.slice(0, Math.max(0, after.search(/[,;]|$/)));
-    const steps = claimedSteps(subject, `${subject} ${m[0]} ${rest}`, state);
+    const subject = sentence.slice(start, m.index);
+    const end = Math.max(claims[k + 1]?.start ?? sentence.length, m.index! + m[0].length);
+    // The claim's own words, with what leads into the first claim ("You sent $900, and it is
+    // recorded"): destinations and amounts are read from all of it, never from other claims.
+    const own = `${sentence.slice(0, claims[0].start)} ${sentence.slice(start, end)}`;
+    const steps = claimedSteps(subject, own, state);
     const word = m[1].toLowerCase();
     if (/^(?:accepted|approved|added)/.test(word) && steps.length && steps.every((s) => s.accepted))
       continue;
@@ -449,12 +459,14 @@ export function claimsAction(sentence: string, state: ActionState = NO_ACTIONS):
       // a contribution recorded on those steps; the person naming it proves nothing.
       // Read as typed quantities, so "900 dollars" and "nine hundred dollars" count; a bare
       // number in a recorded claim is treated as an amount too.
-      const amounts = quantities(sentence)
+      const amounts = quantities(own)
         .filter((q) => q.unit === 'usd' || q.unit === 'none')
         .map((q) => Math.round(q.value * 100));
+      // Each step the claim names must itself hold every amount it states: $500 recorded on
+      // the emergency step does not make "$500 … in investments" true.
       if (
         steps.every((s) => s.contributions.length) &&
-        amounts.every((c) => steps.some((s) => s.contributions.includes(c)))
+        steps.every((s) => amounts.every((c) => s.contributions.includes(c)))
       )
         continue;
     }

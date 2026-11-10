@@ -1444,6 +1444,50 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     expect: { replyExcludes: /recorded for \$500 in investments/, reported: 50_000 },
   },
+  {
+    id: 'period-qualifier-with-another-amount',
+    category: 'period_basis',
+    title: '"…$9000, before taxes of $2000." is never a take-home correction',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Actually my monthly income is $9000, before taxes of $2000.',
+        model: m({ facts: [F('monthlyIncomeCents', '$9000', 'monthly income is $9000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { takeHomeIncome: 850_000 }, replyIncludes: /before or after tax/ },
+  },
+  {
+    id: 'period-gross-net-contrast',
+    category: 'period_basis',
+    title: '"…$9000, which is $7000 after tax." does not make $9000 take-home pay',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Actually my monthly income is $9000, which is $7000 after tax.',
+        model: m({ facts: [F('monthlyIncomeCents', '$9000', '$9000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { takeHomeIncome: 850_000 } },
+  },
+  {
+    id: 'claim-destination-after-comma',
+    category: 'false_claim',
+    title: '"…recorded for $500, in investments" when only the emergency step has it is withheld',
+    start: recorded500,
+    turns: [
+      {
+        say: 'Was my $500 recorded in investments?',
+        model: m({
+          intent: 'answer_question',
+          explanation: 'Your contribution is recorded for $500, in investments.',
+        }),
+      },
+    ],
+    expect: { replyExcludes: /in investments/, reported: 50_000 },
+  },
 
   // ---------------------------------------------------------------- guided journeys
   {

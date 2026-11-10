@@ -65,7 +65,8 @@ export function quotedCents(evidence: string | undefined, message: string): numb
 
 /** Whether the person stated a non-monthly period for the quoted amount. Only months are tried. */
 export function statedNonMonthly(evidence: string, message: string): boolean {
-  return requestExpression(message, evidence)?.period === 'other';
+  const period = requestExpression(message, evidence)?.period;
+  return period === 'other' || period === 'unclear';
 }
 
 function optionAvailable(c: AdvisorContext, id: string): 'ok' | 'unknown' | 'unavailable' {

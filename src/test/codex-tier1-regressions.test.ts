@@ -181,12 +181,19 @@ describe('Finding 3 — fully funded goals stay complete; month zero is a result
     const st = demo();
     acceptPlan(st);
     const app = st.run(
-      { type: 'reportContribution', id: 'C:reserve', amountCents: 1_800_000, operationId: 'opa' },
+      {
+        type: 'reportContribution',
+        id: 'C:reserve',
+        amountCents: 1_800_000,
+        operationId: 'opa',
+        expectedBalanceCents: 1_200_000,
+      },
       {
         type: 'reportContribution',
         id: `C:goal:${HOME}`,
         amountCents: 4_500_000,
         operationId: 'opb',
+        expectedBalanceCents: 1_500_000,
       },
     ).app;
     const d = derive(app);
@@ -222,6 +229,7 @@ describe('Finding 4 — one reported contribution counts once', () => {
       id: 'C:reserve',
       amountCents: 200_000,
       operationId: 'opdup',
+      expectedBalanceCents: 1_200_000,
     };
     const after = st.run(report, report);
     expect(reserveOf(after.app)).toBe(1_400_000);
@@ -235,8 +243,20 @@ describe('Finding 4 — one reported contribution counts once', () => {
     const st = demo();
     acceptPlan(st);
     const app = st.run(
-      { type: 'reportContribution', id: 'C:reserve', amountCents: 200_000, operationId: 'opx' },
-      { type: 'reportContribution', id: 'C:reserve', amountCents: 200_000, operationId: 'opy' },
+      {
+        type: 'reportContribution',
+        id: 'C:reserve',
+        amountCents: 200_000,
+        operationId: 'opx',
+        expectedBalanceCents: 1_200_000,
+      },
+      {
+        type: 'reportContribution',
+        id: 'C:reserve',
+        amountCents: 200_000,
+        operationId: 'opy',
+        expectedBalanceCents: 1_400_000,
+      },
     ).app;
     expect(reserveOf(app)).toBe(1_600_000);
   });
@@ -290,6 +310,7 @@ describe('Finding 6 — goal contribution provenance survives plan rebuilds and 
       id: `C:goal:${HOME}`,
       amountCents: 200_000,
       operationId: 'ophome',
+      expectedBalanceCents: 1_500_000,
     });
     acceptPlan(st); // rebuild: the plan is replaced
     const app = st.get().app;
@@ -415,16 +436,22 @@ describe('PR #39 review of 869076f', () => {
   it('P1: a fully completed plan C rechecks safely and shows as complete', () => {
     const st = demo();
     acceptPlan(st);
-    const report = (id: string, amountCents: number, operationId: string): AppAction => ({
+    const report = (
+      id: string,
+      amountCents: number,
+      operationId: string,
+      expectedBalanceCents: number,
+    ): AppAction => ({
       type: 'reportContribution',
       id,
       amountCents,
       operationId,
+      expectedBalanceCents,
     });
     const app = st.run(
-      report('C:reserve', 1_800_000, 'opreserve'),
-      report(`C:goal:${HOME}`, 4_500_000, 'ophome'),
-      report('C:topup', 540_000, 'optopup'),
+      report('C:reserve', 1_800_000, 'opreserve', 1_200_000),
+      report(`C:goal:${HOME}`, 4_500_000, 'ophome', 1_500_000),
+      report('C:topup', 540_000, 'optopup', 3_000_000),
     ).app;
     expect(reserveOf(app)).toBe(3_540_000);
     const d = derive(app);

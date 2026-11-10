@@ -345,12 +345,14 @@ describe('the advisor turn: validated requests only; nothing changes without a c
       id: 'planned:reserve',
       amountCents: 50_000,
       operationId: op,
+      expectedBalanceCents: 1_200_000,
     });
     const twice = run(once, {
       type: 'reportContribution',
       id: 'planned:reserve',
       amountCents: 50_000,
       operationId: op,
+      expectedBalanceCents: 1_200_000,
     });
     expect(twice.app.progress).toHaveLength(1);
     expect(twice.notices.join(' ')).toContain('already recorded');

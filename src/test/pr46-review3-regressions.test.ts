@@ -166,12 +166,13 @@ describe('the report mutation itself refuses a stale balance', () => {
     expect(s.status === 'ready' && s.emergencySavingsCents).toBe(1_250_000);
   });
 
-  it('a reducer report that names no expected balance (state-level tests, demo seeds) still works', () => {
+  it('a report naming the balance it was prepared for is recorded (now required, review 5)', () => {
     const after = play(emergencyAccepted(), {
       type: 'reportContribution',
       id: 'planned:reserve',
       amountCents: 50_000,
       operationId: 'report_form',
+      expectedBalanceCents: 1_200_000,
     });
     expect(after.progress.map((p) => p.amountCents)).toEqual([50_000]);
   });
@@ -212,6 +213,7 @@ describe('P2: a recorded-contribution claim must match the recorded amount and a
       id: 'planned:reserve',
       amountCents: 50_000,
       operationId: 'report_seed',
+      expectedBalanceCents: 1_200_000,
     });
 
   it('“…is recorded for $900” after a $500 contribution is withheld', async () => {

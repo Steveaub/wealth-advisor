@@ -188,6 +188,10 @@ export function bucketBalance(
 export const BALANCE_CHANGED =
   'That balance changed after this report was started, so nothing was added. If the money isn’t already in your new balance, report it again.';
 
+/** A report that does not name the balance it was prepared for is never applied. */
+export const NO_EXPECTED_BALANCE =
+  'That report didn’t say which balance it was made for, so nothing was added. Please report it again.';
+
 export function reportContribution(
   s: PlanState,
   id: string,
@@ -200,8 +204,14 @@ export function reportContribution(
    * so nothing is added. Checked here, in the same step that adds, so no queued click can
    * slip between the check and the change.
    */
-  expectedBalanceCents?: number | null,
+  expectedBalanceCents: number | null,
 ): PlanState {
+  // Checked at run time too: an action from persisted or untyped code may omit it.
+  if (
+    expectedBalanceCents !== null &&
+    (typeof expectedBalanceCents !== 'number' || !Number.isSafeInteger(expectedBalanceCents))
+  )
+    throw new ReportRejected(NO_EXPECTED_BALANCE);
   if (s.progress.some((p) => p.id === operationId)) throw new ReportRejected(DUPLICATE_REPORT);
   const a = find(s, id);
   requireAccepted(a);
@@ -209,10 +219,7 @@ export function reportContribution(
     throw new ReportRejected('Only contribution steps take an amount.');
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0)
     throw new ReportRejected('Enter an amount above $0.');
-  if (
-    expectedBalanceCents !== undefined &&
-    bucketBalance(s, a.targetBucket) !== expectedBalanceCents
-  )
+  if (bucketBalance(s, a.targetBucket) !== expectedBalanceCents)
     throw new ReportRejected(BALANCE_CHANGED);
   const ahead = isAheadOfPlan(s, a, deps);
   let { ledger, goals, goalChanges } = s;

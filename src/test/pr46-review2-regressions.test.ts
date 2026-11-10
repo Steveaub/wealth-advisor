@@ -127,6 +127,7 @@ describe('P2: a completion claim must be true of the specific steps and records'
       id: 'planned:reserve',
       amountCents: 50_000,
       operationId: 'report_seed',
+      expectedBalanceCents: 1_200_000,
     });
     expect(app.progress.map((p) => [p.kind, p.amountCents])).toEqual([['contribution', 50_000]]);
     // The person names $900, so the figure itself is grounded; only the records can refute it.

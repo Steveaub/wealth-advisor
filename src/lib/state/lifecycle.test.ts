@@ -35,11 +35,13 @@ function reserve(s: StoreState) {
   return resolveFacts(s.app.ledger).fields.emergencySavings?.value;
 }
 
-const contribute = (id: string, dollars: number): AppAction => ({
+/** `balance`: the bucket's balance in dollars when the report was prepared. */
+const contribute = (id: string, dollars: number, balance: number): AppAction => ({
   type: 'reportContribution',
   id,
   amountCents: dollars * 100,
   operationId: letterId('report'),
+  expectedBalanceCents: balance * 100,
 });
 
 describe('action lifecycle (a) in sequence', () => {
@@ -71,7 +73,7 @@ describe('action lifecycle (a) in sequence', () => {
     ['not_started', []],
     ['active_reported', [{ type: 'reportStarted', id: 'c_travel' }]],
   ] as const)('accepts $2,000 on the reserve while the cut is %s, not ahead of plan', (_p, pre) => {
-    const s = run([...pre, contribute('c_reserve', 2_000)], acceptedPlan());
+    const s = run([...pre, contribute('c_reserve', 2_000, 12_000)], acceptedPlan());
     const entry = s.app.progress.at(-1)!;
     expect(entry).toMatchObject({ kind: 'contribution', amountCents: 200_000, aheadOfPlan: false });
     expect(reserve(s)).toBe(1_400_000);
@@ -82,12 +84,12 @@ describe('action lifecycle (a) in sequence', () => {
   });
 
   it('home funding waits until reported contributions bring emergency cash to $30,000', () => {
-    let s = run([contribute('c_reserve', 2_000)], acceptedPlan());
+    let s = run([contribute('c_reserve', 2_000, 12_000)], acceptedPlan());
     for (let i = 0; i < 7; i++) {
-      s = run([contribute('c_reserve', 2_000)], s);
+      s = run([contribute('c_reserve', 2_000, 14_000 + 2_000 * i)], s);
       expect(views(s).byId.c_home.readiness).toBe('waiting');
     }
-    s = run([contribute('c_reserve', 2_000)], s);
+    s = run([contribute('c_reserve', 2_000, 28_000)], s);
     expect(reserve(s)).toBe(3_000_000);
     const { byId } = views(s);
     expect(byId.c_reserve).toMatchObject({ progress: 'target_reached_reported', group: 'done' });
@@ -98,7 +100,10 @@ describe('action lifecycle (a) in sequence', () => {
 
 /** Emergency cash $14,000 after one reported contribution, home fund reported to $60,000. */
 function outOfSequence() {
-  return run([contribute('c_reserve', 2_000), contribute('c_home', 45_000)], acceptedPlan());
+  return run(
+    [contribute('c_reserve', 2_000, 12_000), contribute('c_home', 45_000, 15_000)],
+    acceptedPlan(),
+  );
 }
 
 describe('action lifecycle (b) out of sequence', () => {
@@ -130,7 +135,7 @@ describe('action lifecycle (b) out of sequence', () => {
 
 describe('action lifecycle (c) downstream readiness', () => {
   it('bringing emergency cash to $30,000 readies home and top-up in one recompute', () => {
-    const s = run([contribute('c_reserve', 16_000)], outOfSequence());
+    const s = run([contribute('c_reserve', 16_000, 14_000)], outOfSequence());
     expect(reserve(s)).toBe(3_000_000);
     const { byId } = views(s);
     expect(byId.c_reserve.group).toBe('done');
@@ -140,7 +145,7 @@ describe('action lifecycle (c) downstream readiness', () => {
 });
 
 describe('action lifecycle (d) corrected balances', () => {
-  const caseC = () => run([contribute('c_reserve', 16_000)], outOfSequence());
+  const caseC = () => run([contribute('c_reserve', 16_000, 14_000)], outOfSequence());
   const correct = (field: 'emergencySavings', value: number): AppAction => ({
     type: 'recordManual',
     entries: [{ field, value }],
@@ -235,7 +240,7 @@ describe('action lifecycle (e) dismissed prerequisites, cycles, rejected reports
     if (d === 'dismissed') pre.push({ type: 'decide', id: 'c_reserve', decision: 'dismissed' });
     const before = run(pre);
     for (const r of [
-      contribute('c_reserve', 2_000),
+      contribute('c_reserve', 2_000, 12_000),
       { type: 'reportStarted', id: 'c_reserve' } as const,
       { type: 'reportStopped', id: 'c_reserve' } as const,
     ]) {
@@ -255,6 +260,7 @@ describe('action lifecycle (e) dismissed prerequisites, cycles, rejected reports
             id: 'c_reserve',
             amountCents,
             operationId: letterId('report'),
+            expectedBalanceCents: 1_200_000,
           },
         ],
         before,
@@ -268,8 +274,8 @@ describe('action lifecycle (e) dismissed prerequisites, cycles, rejected reports
     const s = run(
       [
         { type: 'reportStarted', id: 'c_travel' },
-        contribute('c_reserve', 2_000),
-        contribute('c_home', 1_000),
+        contribute('c_reserve', 2_000, 12_000),
+        contribute('c_home', 1_000, 15_000),
       ],
       acceptedPlan(),
     );

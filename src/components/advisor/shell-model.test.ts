@@ -125,6 +125,7 @@ describe('Quick numbers path', () => {
         id: 'c_reserve',
         amountCents: 200_000,
         operationId: letterId('report'),
+        expectedBalanceCents: 1_200_000,
       },
     ]);
     expect(m.safety).toMatchObject({ status: 'ready', runway: '2.8', reported: true });

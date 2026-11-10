@@ -77,8 +77,11 @@ export type AppAction =
       id: string;
       amountCents: number;
       operationId: string;
-      /** The bucket balance the person saw; a different balance now means nothing is added. */
-      expectedBalanceCents?: number | null;
+      /**
+       * Required: the bucket balance the person saw when the report was prepared (null only
+       * when the bucket had none). Missing, malformed or different now means nothing is added.
+       */
+      expectedBalanceCents: number | null;
     }
   | { type: 'answerInformation'; id: string; value: number | string; period?: Period }
   | { type: 'clear' };
