@@ -45,6 +45,35 @@ export function selectConversations(
   return playable.filter((c) => only.includes(c.id) || only.includes(c.category));
 }
 
+/**
+ * Time between live model calls: 6.5 seconds, about 9 a minute, well under the free tier's
+ * 15 requests a minute for gemini-3.5-flash-lite (AI Studio, checked 2026-11-12).
+ */
+export const LIVE_PACE_MS = 6_500;
+
+/**
+ * The live run's hard limits. `take` sends nothing past the budget, and the first call that
+ * did not come back from Gemini (quota, billing, credential, timeout or unusable output) stops
+ * the run, so a failing project is never called again.
+ */
+export function callGuard(budget: number) {
+  let made = 0;
+  let stopped: string | null = null;
+  return {
+    made: () => made,
+    stopped: () => stopped,
+    /** Whether one more call may be sent; if so, it is counted. */
+    take(): boolean {
+      if (stopped !== null || made >= budget) return false;
+      made += 1;
+      return true;
+    },
+    record(result: { mode: string; fallbackReason?: string }) {
+      if (result.mode !== 'gemini') stopped = result.fallbackReason ?? 'unknown';
+    },
+  };
+}
+
 /** One model call per turn. The live driver also enforces this as a hard cap. */
 export const plannedCalls = (conversations: readonly Conversation[]) =>
   conversations.reduce((n, c) => n + c.turns.length, 0);
