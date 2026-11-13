@@ -122,7 +122,26 @@ describe('the Gemini response schema uses only the documented forms', () => {
     ]);
     expect(S.properties.facts.maxItems).toBe(15);
     expect(S.properties.goals.maxItems).toBe(8);
-    expect(S.properties.requests.maxItems).toBe(3);
+    // Fix R1: no maxItems on requests in the sent schema; the app still enforces 3 (below).
+    expect(S.properties.requests).not.toHaveProperty('maxItems');
+    expect(S.properties.requests.type).toBe('array');
+    expect(S.properties.requests.items!.required).toEqual(['type']);
+    expect(S.properties.requests.items!.additionalProperties).toBe(false);
+    expect(Object.keys(S.properties.requests.items!.properties)).toEqual([
+      'type',
+      'view',
+      'optionId',
+      'stepId',
+      'evidence',
+    ]);
+    expect(S.properties.requests.items!.properties.type.enum).toEqual([
+      'show',
+      'compare',
+      'try_amount',
+      'choose_option',
+      'draft_accept',
+      'draft_report',
+    ]);
     expect(S.properties.facts.items!.properties.field.enum).toHaveLength(18);
     expect(S.properties.facts.items!.required).toEqual(['field', 'raw', 'evidence', 'estimated']);
     expect(S.properties.facts.items!.additionalProperties).toBe(false);
@@ -177,11 +196,22 @@ describe('the generation request', () => {
       { facts: Array.from({ length: 16 }, () => fact) },
       { questionField: 'notAField' },
       { extra: 'not in the schema' },
+      // Fix R1: the sent schema has no limit on requests, but the app still allows only 3.
+      { requests: Array.from({ length: 4 }, () => ({ type: 'compare' })) },
+      { requests: [{ type: 'compare', notAField: 'x' }] },
+      { requests: [{ type: 'transfer_money' }] },
     ]) {
       stubGemini(reply(overrides));
       const result = await converseIntake(request);
       expect(result.mode).toBe('local');
       expect(result.fallbackReason).toBe('schema_mismatch');
     }
+  });
+
+  it('a reply with one valid request is still accepted and carries it', async () => {
+    stubGemini(reply({ requests: [{ type: 'show', view: 'safety' }] }));
+    const result = await converseIntake(request);
+    expect(result.mode).toBe('gemini');
+    expect(result.requests).toEqual([{ type: 'show', view: 'safety' }]);
   });
 });
