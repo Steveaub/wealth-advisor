@@ -41,6 +41,36 @@ const STEPS: { name: string; schema: Schema | null }[] = [
   { name: '3 October-era + requests', schema: only([...OCTOBER, 'requests']) },
 ];
 
+/**
+ * --rename-type (approved follow-up, exactly 1 call): step 3's schema with the request item's
+ * property "type" renamed "requestType", to tell a name clash from optional properties.
+ */
+const RENAME = process.argv.includes('--rename-type');
+function renamedType(): Schema {
+  const s = only([...OCTOBER, 'requests']);
+  const requests = s.properties.requests as Record<string, unknown> & {
+    items: Record<string, unknown> & { properties: Record<string, unknown>; required: string[] };
+  };
+  const { type, ...rest } = requests.items.properties;
+  return {
+    ...s,
+    properties: {
+      ...s.properties,
+      requests: {
+        ...requests,
+        items: {
+          ...requests.items,
+          properties: { requestType: type, ...rest },
+          required: requests.items.required.map((k) => (k === 'type' ? 'requestType' : k)),
+        },
+      },
+    },
+  };
+}
+const PLAN = RENAME
+  ? [{ name: '4 requests with "type" renamed "requestType"', schema: renamedType() }]
+  : STEPS;
+
 let variant: Schema | null = null;
 let last = '';
 const realFetch = globalThis.fetch;
@@ -65,8 +95,8 @@ if (
   process.exitCode = 2;
 } else {
   console.warn = () => {}; // the app's own fallback line repeats what is printed below
-  console.log(`Probe of ${GEMINI_MODEL}: at most ${MAX_CALLS} fictional calls.`);
-  for (const [i, step] of STEPS.entries()) {
+  console.log(`Probe of ${GEMINI_MODEL}: at most ${PLAN.length} fictional call(s).`);
+  for (const [i, step] of PLAN.slice(0, MAX_CALLS).entries()) {
     if (i) await new Promise((r) => setTimeout(r, PACE_MS));
     variant = step.schema;
     last = '';
@@ -86,8 +116,11 @@ if (
       process.exitCode = 1;
       break;
     }
-    const verdict =
-      i === 0 && !ok
+    const verdict = RENAME
+      ? ok
+        ? 'Cause is the request item property named "type".'
+        : 'Not the name: the optional properties in requests are the next suspect.'
+      : i === 0 && !ok
         ? 'Cause is outside the response schema (instruction, contents or settings).'
         : i === 1 && !ok
           ? 'Cause is in the October-era schema: the facts/goals arrays (fix B territory).'
