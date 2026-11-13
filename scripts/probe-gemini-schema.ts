@@ -67,9 +67,38 @@ function renamedType(): Schema {
     },
   };
 }
+/**
+ * --type-only (approved follow-up, exactly 1 call): step 3's schema (maxItems 3 restored, as
+ * step 3 sent it) with request items reduced to the required "type", so no item has optional
+ * properties. Accepted means the optional item properties are the cause.
+ */
+const TYPE_ONLY = process.argv.includes('--type-only');
+function typeOnly(): Schema {
+  const s = only([...OCTOBER, 'requests']);
+  const requests = s.properties.requests as Record<string, unknown> & {
+    items: Record<string, unknown> & { properties: Record<string, unknown> };
+  };
+  return {
+    ...s,
+    properties: {
+      ...s.properties,
+      requests: {
+        ...requests,
+        maxItems: 3,
+        items: {
+          ...requests.items,
+          properties: { type: requests.items.properties.type },
+          required: ['type'],
+        },
+      },
+    },
+  };
+}
 const PLAN = RENAME
   ? [{ name: '4 requests with "type" renamed "requestType"', schema: renamedType() }]
-  : STEPS;
+  : TYPE_ONLY
+    ? [{ name: '5 request items with only the required "type"', schema: typeOnly() }]
+    : STEPS;
 
 let variant: Schema | null = null;
 let last = '';
@@ -120,15 +149,19 @@ if (
       ? ok
         ? 'Cause is the request item property named "type".'
         : 'Not the name: the optional properties in requests are the next suspect.'
-      : i === 0 && !ok
-        ? 'Cause is outside the response schema (instruction, contents or settings).'
-        : i === 1 && !ok
-          ? 'Cause is in the October-era schema: the facts/goals arrays (fix B territory).'
-          : i === 2
-            ? ok
-              ? 'Cause is intent, intentEvidence, explanation or questionField.'
-              : 'Cause is the requests array.'
-            : null;
+      : TYPE_ONLY
+        ? ok
+          ? 'Cause is the optional properties in the request items.'
+          : 'Not the item properties: the optional requests field itself, or the array, remains.'
+        : i === 0 && !ok
+          ? 'Cause is outside the response schema (instruction, contents or settings).'
+          : i === 1 && !ok
+            ? 'Cause is in the October-era schema: the facts/goals arrays (fix B territory).'
+            : i === 2
+              ? ok
+                ? 'Cause is intent, intentEvidence, explanation or questionField.'
+                : 'Cause is the requests array.'
+              : null;
     if (verdict) {
       console.log(`Result: ${verdict} Calls made: ${i + 1}.`);
       break;
