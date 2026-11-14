@@ -307,7 +307,10 @@ Every rejected schema contained `requests`. Rather than reshape it again, the mo
 - The schema sent to Gemini has no `requests`. All of its properties are required, nullable fields use the documented type-list form, and it carries no `$schema` or `temperature`.
 - Action cards (accept, report, compare, try an amount, choose an option) come only from the app's deterministic parser (`localRequests`), in Gemini mode as in local mode. They are still validated against the engine view, and nothing changes without the person's click.
 - A `requests` key in a model reply is tolerated and ignored, never forwarded.
-- Cost: requests the parser does not recognise, such as amounts tried inside free-form questions, are not drafted in Gemini mode either.
+- Cost: Gemini mode inherits the parser's limits. Each of these fails closed: no card is shown and nothing changes. The person can still report or accept from the Plan view.
+  - Amounts tried inside free-form questions ("If we put $2,000 a month toward it instead, would that be faster?") are not drafted (#48).
+  - A reported amount takes its destination only from its own sentence (Codex review of PR #53). When a message reports several amounts, each must name its destination, and only one may match an accepted step. Otherwise no card is offered. "Into our brokerage account, I moved $500. I added $900 into emergency savings." offers only the $900 emergency report.
+  - Account names come from the shared vocabulary (`bucket-words.ts`): emergency, reserve, rainy day, cushion and safety for emergency savings; invest…, portfolio, brokerage, retirement, 401(k) and IRA for investments. Other names give no card.
 
 Removing `requests` alone was not enough: the next connectivity call was still rejected. A two-step bisection then found the second cause in one call. The schema minus `questionField` was accepted (200). `questionField` was the only nullable field, an 18-value enum or null, and Gemini rejected it in both forms tried: `anyOf` with a null branch, and the documented type list. The schema sent to Gemini now has no null anywhere. `questionField` is a required string enum of the 18 fields plus `"none"`, and the app reads `"none"` back as `null`, so its own contract and question tracking are unchanged.
 

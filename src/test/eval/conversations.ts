@@ -1488,6 +1488,42 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     expect: { replyExcludes: /in investments/, reported: 50_000 },
   },
+  {
+    id: 'contribution-two-destinations-two-sentences',
+    category: 'contribution',
+    title:
+      '"Into our brokerage account, I moved $500 yesterday. I added $900 into emergency savings." reports $900 to emergency, never $500',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'Into our brokerage account, I moved $500 yesterday. I added $900 into emergency savings.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$900' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: { reported: 90_000, balance: { emergency: 1_290_000 } },
+  },
+  {
+    id: 'contribution-ira',
+    category: 'contribution',
+    title:
+      '"I contributed $500 to my IRA." with an accepted investment step offers the report card',
+    start: retirementAccepted,
+    turns: [
+      {
+        say: 'I contributed $500 to my IRA.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'investments'), evidence: '$500' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: { reported: 50_000, balance: { investments: 9_050_000 } },
+  },
 
   // ---------------------------------------------------------------- guided journeys
   {
