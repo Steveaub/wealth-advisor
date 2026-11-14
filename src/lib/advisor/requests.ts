@@ -334,9 +334,13 @@ function reportDecision(
     // Money taken from one of the person's own buckets is never a contribution to it.
     const source = SOURCE.exec(after)?.[1];
     if (source && BUCKET_WORDS.some(([w]) => w.test(source))) return 'none';
-    const stated = [DESTINATION.exec(after)?.[1], LEADING_DESTINATION.exec(before)?.[1]].filter(
-      (d): d is string => Boolean(d),
-    );
+    const leading = LEADING_DESTINATION.exec(before)?.[1];
+    const stated = [DESTINATION.exec(after)?.[1], leading].filter((d): d is string => Boolean(d));
+    // One amount naming two or more accounts ("into emergency savings and my IRA, split
+    // equally", "…or into my IRA", either order) is ambiguous: it is never divided or guessed,
+    // and no step is chosen. Every account named after the amount, or leading it, counts.
+    const mentioned = BUCKET_WORDS.filter(([w]) => w.test(after) || (leading && w.test(leading)));
+    if (mentioned.length > 1) return 'unclear';
     const buckets = stated.map((d) => BUCKET_WORDS.find(([w]) => w.test(d)));
     // A stated destination must be a supported one ("to pay rent" is not).
     if (buckets.some((b) => !b)) return stated.length > 1 ? 'unclear' : 'none';

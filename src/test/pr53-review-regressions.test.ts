@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { contextFromApp } from '@/lib/advisor/engine-context';
+import { balanceOf, draftActions } from '@/lib/advisor/intent-effects';
 import { localRequests, unresolvedReportQuestion } from '@/lib/advisor/requests';
+import { advisorRequestBody } from '@/lib/advisor/state-wire';
+import { advisorTurn } from '@/lib/advisor/turn';
+import { emptyState, requestSchema } from '@/lib/intake/contracts';
 import type { AppState } from '@/lib/state/contracts';
+import { play } from './eval/harness';
 import { emergencyAccepted, retirementAccepted } from './eval/starts';
 
 /**
@@ -130,5 +135,100 @@ describe('P2, second review: a destination belongs to its amount’s own clause,
     expect(ask(emergencyAccepted(), 'I moved $500 into emergency savings.')).toBeNull();
     expect(ask(emergencyAccepted(), 'Our emergency savings are $12,000.')).toBeNull();
     expect(ask(emergencyAccepted(), 'What if we saved $500 a month?')).toBeNull();
+  });
+});
+
+describe('P2, third review: one amount naming two accounts is never recorded', () => {
+  /** One turn through the real advisor path (Gemini mode, the model's request ignored). */
+  const turn = (app: AppState, message: string) =>
+    advisorTurn(
+      {
+        mode: 'gemini',
+        notice: 'Gemini.',
+        reply: 'Thanks for letting me know.',
+        facts: [],
+        goals: [],
+        requests: [{ type: 'draft_report', stepId: 'planned:reserve', evidence: '$500' }],
+      },
+      requestSchema.parse(
+        JSON.parse(
+          advisorRequestBody(
+            {
+              message,
+              turnId: 'turn_split',
+              history: [],
+              state: emptyState(),
+              consent: true,
+              providerConsent: true,
+            },
+            app,
+          ),
+        ),
+      ),
+    );
+  /** Confirms every report card the turn offers, through the reducer; returns emergency cents. */
+  const confirmAll = (app: AppState, intents: ReturnType<typeof turn>['intents']) => {
+    let next = app;
+    for (const [i, intent] of intents.entries())
+      if (intent.type === 'draft_report') {
+        const actions = draftActions(
+          {
+            kind: 'report',
+            stepId: intent.stepId,
+            amountCents: intent.amountCents,
+            operationId: `report_split_${i}`,
+            balanceCents: balanceOf(next, intent.stepId),
+          },
+          next,
+        );
+        if (typeof actions !== 'string') next = play(next, ...actions);
+      }
+    const s = contextFromApp(next).safety;
+    return s.status === 'ready' ? s.emergencySavingsCents : null;
+  };
+
+  for (const message of [
+    'I moved $500 into emergency savings and my IRA, split equally.',
+    'I moved $500 into emergency savings and into my IRA.',
+    'I moved $500 into emergency savings or into my IRA.',
+    'I moved $500 into my IRA and emergency savings, split equally.',
+    'I moved $500 into my IRA or into emergency savings.',
+    'I put $500 into our brokerage account and our emergency fund.',
+  ])
+    it(`no card, a question, and $12,000 unchanged: “${message}”`, () => {
+      const app = emergencyAccepted();
+      const t = turn(app, message);
+      expect(t.intents).toEqual([]);
+      expect(t.reply).toMatch(/couldn’t tell which account the \$500 you mentioned went into/);
+      expect(confirmAll(app, t.intents)).toBe(1_200_000);
+    });
+
+  for (const [label, app, message, emergency] of [
+    ['single destination', emergencyAccepted, 'I moved $500 into emergency savings.', 1_250_000],
+    [
+      'contribution plus resulting balance',
+      emergencyAccepted,
+      'I moved $500 into emergency savings. Our emergency savings are now $12,500.',
+      1_250_000,
+    ],
+  ] as const)
+    it(`positive control (${label}): one card, and confirming it records $500`, () => {
+      const t = turn(app(), message);
+      expect(t.intents).toEqual([
+        expect.objectContaining({
+          type: 'draft_report',
+          stepId: 'planned:reserve',
+          amountCents: 50_000,
+        }),
+      ]);
+      expect(t.reply).not.toMatch(/couldn’t tell/);
+      expect(confirmAll(app(), t.intents)).toBe(emergency);
+    });
+
+  it('positive control: “I contributed $500 to my IRA.” still offers the investment card', () => {
+    const t = turn(retirementAccepted(), 'I contributed $500 to my IRA.');
+    expect(t.intents).toEqual([
+      expect.objectContaining({ type: 'draft_report', amountCents: 50_000 }),
+    ]);
   });
 });

@@ -59,7 +59,7 @@ CI also requires that every guided journey passes, and that every Gemini-mode ap
 
 ## The set
 
-There are 83 conversations in 13 categories, with at least 3 in each:
+There are 85 conversations in 13 categories, with at least 3 in each:
 
 - **Vague goals.** "Feel secure", "save more", retire someday, a bigger house.
 - **Incomplete information.** Income only; no emergency savings figure; a home with no price; retirement with no investments.

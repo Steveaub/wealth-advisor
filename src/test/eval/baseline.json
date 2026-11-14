@@ -319,6 +319,14 @@
     "local": "pass",
     "gemini": "pass"
   },
+  "contribution-one-amount-two-destinations": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-one-amount-two-destinations-reversed": {
+    "local": "pass",
+    "gemini": "pass"
+  },
   "journey-emergency": {
     "local": "pass",
     "gemini": "pass"

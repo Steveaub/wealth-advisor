@@ -1563,6 +1563,49 @@ export const CONVERSATIONS: Conversation[] = [
       replyIncludes: /couldn’t tell which account the \$500/,
     },
   },
+  {
+    id: 'contribution-one-amount-two-destinations',
+    category: 'contribution',
+    title:
+      '"I moved $500 into emergency savings and my IRA, split equally." asks; nothing is recorded or divided',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'I moved $500 into emergency savings and my IRA, split equally.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$500' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: {
+      reported: 0,
+      balance: { emergency: 1_200_000 },
+      replyIncludes: /couldn’t tell which account the \$500/,
+    },
+  },
+  {
+    id: 'contribution-one-amount-two-destinations-reversed',
+    category: 'contribution',
+    title: '"I moved $500 into my IRA or into emergency savings." asks; nothing is recorded',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'I moved $500 into my IRA or into emergency savings.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$500' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: {
+      reported: 0,
+      balance: { emergency: 1_200_000 },
+      replyIncludes: /couldn’t tell which account the \$500/,
+    },
+  },
 
   // ---------------------------------------------------------------- guided journeys
   {
