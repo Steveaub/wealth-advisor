@@ -1,5 +1,10 @@
 import { BUCKET_WORDS as SHARED_BUCKET_WORDS } from '@/lib/intake/bucket-words';
-import { isReportable, localReports, requestExpression } from '@/lib/intake/money-meaning';
+import {
+  isReportable,
+  localReports,
+  moneyExpressions,
+  requestExpression,
+} from '@/lib/intake/money-meaning';
 import { z } from 'zod';
 import type { AdvisorContext } from './engine-context';
 import type { AdvisorTurn } from './contracts';
@@ -276,6 +281,116 @@ export function affirmativeChoice(message: string): boolean {
   );
 }
 
+/** Clause breaks that end an amount's own words (a semicolon, a colon or a dash). */
+const CLAUSE_BREAK = /[;:]|\s[-–—]\s/g;
+
+type Report = ReturnType<typeof localReports>[number];
+type ReportDecision = { request?: ModelRequest; unclear?: Report };
+
+/**
+ * What to do with the first-person reports in a message (Codex PR #53). Each amount's
+ * destination is read only from its own words: the stretch of its sentence between the previous
+ * amount or clause break and the next one. A destination may follow the amount ("…$900 into
+ * emergency savings") or open that stretch ("Into our brokerage account, I moved $500"); if both
+ * are stated and differ, it is unclear. A card is offered only when exactly one amount resolves
+ * to exactly one accepted step and every other amount resolves somewhere else. An amount whose
+ * destination cannot be bound is `unclear`, and the person is asked, never guessed for.
+ */
+function reportDecision(
+  message: string,
+  c: AdvisorContext | null,
+  reports: readonly Report[],
+): ReportDecision {
+  // A condition, a question or a correction anywhere ("…if the transfer went through", "…? No,
+  // I did not.") means no contribution is a settled fact, so nothing is drafted (Codex PR #45).
+  if (NEGATED.test(message) || HYPOTHETICAL.test(message) || message.includes('?')) return {};
+  const accepted = (c?.plan?.steps ?? []).filter(
+    (s) => s.kind === 'contribution' && s.decision === 'accepted',
+  );
+  const goalKind = (id: string) => c?.goals.find((g) => g.id === id)?.kind;
+  const amounts = moneyExpressions(message);
+
+  /** The amount's own words: from the previous amount or clause break to the next one. */
+  const ownWords = (r: Report) => {
+    const { text, start } = r.sentence;
+    const end = start + text.length;
+    const breaks = [...text.matchAll(CLAUSE_BREAK)].map((m) => start + m.index!);
+    const from = Math.max(
+      start,
+      ...amounts.filter((e) => e.end <= r.start && e.start >= start).map((e) => e.end),
+      ...breaks.filter((b) => b < r.start).map((b) => b + 1),
+    );
+    const to = Math.min(
+      end,
+      ...amounts.filter((e) => e.start >= r.end && e.start < end).map((e) => e.start),
+      ...breaks.filter((b) => b >= r.end),
+    );
+    return { before: message.slice(from, r.start), after: message.slice(r.end, to) };
+  };
+
+  /** A step id; 'none' (it went somewhere with no single accepted step); or unbound. */
+  const target = (r: Report): string => {
+    const { before, after } = ownWords(r);
+    // Money taken from one of the person's own buckets is never a contribution to it.
+    const source = SOURCE.exec(after)?.[1];
+    if (source && BUCKET_WORDS.some(([w]) => w.test(source))) return 'none';
+    const stated = [DESTINATION.exec(after)?.[1], LEADING_DESTINATION.exec(before)?.[1]].filter(
+      (d): d is string => Boolean(d),
+    );
+    const buckets = stated.map((d) => BUCKET_WORDS.find(([w]) => w.test(d)));
+    // A stated destination must be a supported one ("to pay rent" is not).
+    if (buckets.some((b) => !b)) return stated.length > 1 ? 'unclear' : 'none';
+    // The verb can name the destination too: "invested" means investments (Codex PR #45).
+    if (r.verb === 'invested') buckets.push(BUCKET_WORDS[1]);
+    if (new Set(buckets).size > 1) return 'unclear';
+    const named = buckets[0];
+    if (!named) return 'unnamed';
+    // More than one matching step (say, the reserve and its top-up) is ambiguous: no card.
+    const matching = accepted.filter(
+      (s) => s.targetBucket !== null && named[1](s.targetBucket, goalKind),
+    );
+    return matching.length === 1 ? matching[0].id : 'none';
+  };
+  const targets = reports.map(target);
+  const draft = (i: number): ReportDecision => ({
+    request: { type: 'draft_report', stepId: targets[i], evidence: reports[i].text },
+  });
+
+  if (reports.length === 1) {
+    if (targets[0] === 'unnamed') {
+      // With no destination named, the only accepted step stands in only if nothing in the
+      // message points somewhere else; any other mention of a bucket makes it unclear.
+      if (BUCKET_WORDS.some(([w]) => w.test(message)) || accepted.length !== 1)
+        return { unclear: reports[0] };
+      return {
+        request: { type: 'draft_report', stepId: accepted[0].id, evidence: reports[0].text },
+      };
+    }
+    if (targets[0] === 'unclear') return { unclear: reports[0] };
+    return targets[0] === 'none' ? {} : draft(0);
+  }
+  // Several amounts: every one must be bound, and exactly one may match an accepted step.
+  const unbound = targets.findIndex((t) => t === 'unnamed' || t === 'unclear');
+  if (unbound >= 0) return { unclear: reports[unbound] };
+  const found = targets.flatMap((t, i) => (t === 'none' ? [] : [i]));
+  if (found.length > 1) return { unclear: reports[found[0]] };
+  return found.length === 1 ? draft(found[0]) : {};
+}
+
+/**
+ * The question to ask when the person reported money but which account it went into cannot be
+ * told from their words, or null. No card is offered then; it repeats the amount as written.
+ */
+export function unresolvedReportQuestion(message: string, c: AdvisorContext | null): string | null {
+  if (TRY.test(message)) return null;
+  const reports = localReports(message);
+  if (!reports.length) return null;
+  const { unclear } = reportDecision(message, c, reports);
+  return unclear
+    ? `I couldn’t tell which account the ${unclear.text} you mentioned went into, so I haven’t offered to record it. Could you tell me that amount and its account on its own?`
+    : null;
+}
+
 /**
  * Requests for the most common ways people ask to see options, try an amount, pick an option,
  * accept a step or report progress. Anything unclear yields nothing (the person can use the
@@ -294,60 +409,8 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
 
   const reports = localReports(message);
   if (reports.length) {
-    // The whole message, not just the words up to the amount: a condition, a question or a
-    // correction anywhere ("…if the transfer went through", "…? No, I did not.") means the
-    // contribution is not a settled fact, so nothing is drafted (Codex PR #45).
-    if (NEGATED.test(message) || HYPOTHETICAL.test(message) || message.includes('?')) return out;
-    const accepted = steps.filter((s) => s.kind === 'contribution' && s.decision === 'accepted');
-    const goalKind = (id: string) => c?.goals.find((g) => g.id === id)?.kind;
-
-    /**
-     * Where one reported amount went, read only from its own sentence (Codex PR #53): a
-     * destination in the next sentence never belongs to it. 'unnamed' when its sentence names
-     * none; 'none' when it names one that has no single accepted step, or is a source.
-     */
-    const target = (report: (typeof reports)[number]): string | 'none' | 'unnamed' => {
-      const own = report.sentence.text;
-      const after = own.slice(report.end - report.sentence.start);
-      const before = own.slice(0, report.start - report.sentence.start);
-      // Money taken from one of the person's own buckets is never a contribution to it, and a
-      // stated destination must be a supported one ("to pay rent" is not).
-      const source = SOURCE.exec(after)?.[1];
-      if (source && BUCKET_WORDS.some(([w]) => w.test(source))) return 'none';
-      // After the amount ("…$900 into emergency savings"), or leading the sentence ("Into our
-      // brokerage account, I moved $500").
-      const destination =
-        DESTINATION.exec(after)?.[1] ?? LEADING_DESTINATION.exec(before)?.[1] ?? undefined;
-      const byPhrase = destination ? BUCKET_WORDS.find(([w]) => w.test(destination)) : undefined;
-      if (destination && !byPhrase) return 'none';
-      // The verb can name the destination too: "invested" means investments (Codex PR #45).
-      const byVerb = report.verb === 'invested' ? BUCKET_WORDS[1] : undefined;
-      if (byPhrase && byVerb && byPhrase !== byVerb) return 'none';
-      const named = byPhrase ?? byVerb;
-      if (!named) return 'unnamed';
-      // More than one matching step (say, the reserve and its top-up) is ambiguous: no card.
-      const matching = accepted.filter(
-        (s) => s.targetBucket !== null && named[1](s.targetBucket, goalKind),
-      );
-      return matching.length === 1 ? matching[0].id : 'none';
-    };
-    const targets = reports.map(target);
-
-    if (reports.length === 1 && targets[0] === 'unnamed') {
-      // With no destination named, the only accepted step stands in only if nothing in the
-      // message points somewhere else; any other mention of a bucket makes it ambiguous.
-      if (!BUCKET_WORDS.some(([w]) => w.test(message)) && accepted.length === 1)
-        out.push({ type: 'draft_report', stepId: accepted[0].id, evidence: reports[0].text });
-      return out;
-    }
-    // Several amounts: each must have its own named destination, and exactly one of them may
-    // match an accepted step. Anything unresolved, or two matches, offers no card at all.
-    if (targets.includes('unnamed')) return out;
-    const found = targets.flatMap((t, i) =>
-      t === 'none' ? [] : [{ stepId: t, report: reports[i] }],
-    );
-    if (found.length === 1)
-      out.push({ type: 'draft_report', stepId: found[0].stepId, evidence: found[0].report.text });
+    const decided = reportDecision(message, c, reports);
+    if (decided.request) out.push(decided.request);
     return out;
   }
 

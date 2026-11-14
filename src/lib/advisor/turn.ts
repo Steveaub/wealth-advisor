@@ -3,7 +3,13 @@ import { fromIntakeFacts } from '@/lib/profile/intake-adapter';
 import { MAX_EVIDENCE_CHARS, redactSensitive } from '@/lib/profile/facts';
 import { advisorTurnSchema, type AdvisorTurn } from './contracts';
 import { contextForRequest } from './engine-context';
-import { localRequests, requestLine, validateRequests, type ModelRequest } from './requests';
+import {
+  localRequests,
+  requestLine,
+  unresolvedReportQuestion,
+  validateRequests,
+  type ModelRequest,
+} from './requests';
 import { scriptedTurn } from './script';
 import { locateFact, requestExpression } from '@/lib/intake/money-meaning';
 
@@ -105,6 +111,22 @@ function withRequests(
 }
 
 /**
+ * The turn with the requests the app's own parser reads from the message. When the person
+ * reported money but which account it went into cannot be bound to the amount, no card is
+ * offered and the reply asks (Codex PR #53): a guessed destination would record money in the
+ * wrong account once the card is confirmed.
+ */
+function parsedRequests(turn: AdvisorTurn, request: TurnRequest): AdvisorTurn {
+  const context = contextForRequest(request);
+  const next = withRequests(turn, localRequests(request.message, context), request);
+  if (next.intents.some((i) => i.type === 'draft_report')) return next;
+  const ask = unresolvedReportQuestion(request.message, context);
+  if (!ask) return next;
+  const reply = [next.reply, ask].filter(Boolean).join(' ').slice(0, 1800);
+  return advisorTurnSchema.parse({ ...next, reply });
+}
+
+/**
  * Chooses what answers a turn after the intake route has applied every guard: Gemini when it
  * actually answered; otherwise the scripted advisor for scripted messages; otherwise the local
  * fallback. Action requests (accept, report, compare, try an amount, choose an option) come only
@@ -117,17 +139,12 @@ export function advisorTurn(
   request: TurnRequest,
   now = new Date(),
 ): AdvisorTurn {
-  if (intake.mode === 'gemini')
-    return withRequests(
-      fromIntake(intake, now),
-      localRequests(request.message, contextForRequest(request)),
-      request,
-    );
+  if (intake.mode === 'gemini') return parsedRequests(fromIntake(intake, now), request);
   const reason = request.providerConsent ? intake.fallbackReason : undefined;
   const scripted = scriptedTurn(request.message, request.turnId);
   if (!scripted) {
     const local = fromIntake(reason ? intake : { ...intake, fallbackReason: undefined }, now);
-    return withRequests(local, localRequests(request.message, contextForRequest(request)), request);
+    return parsedRequests(local, request);
   }
   if (!reason) return scripted;
   return {

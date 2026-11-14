@@ -311,6 +311,14 @@
     "local": "pass",
     "gemini": "pass"
   },
+  "contribution-destination-in-another-clause": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-destination-unbound": {
+    "local": "pass",
+    "gemini": "pass"
+  },
   "journey-emergency": {
     "local": "pass",
     "gemini": "pass"

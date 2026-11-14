@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { contextFromApp } from '@/lib/advisor/engine-context';
-import { localRequests } from '@/lib/advisor/requests';
+import { localRequests, unresolvedReportQuestion } from '@/lib/advisor/requests';
 import type { AppState } from '@/lib/state/contracts';
 import { emergencyAccepted, retirementAccepted } from './eval/starts';
 
@@ -80,5 +80,55 @@ describe('P3: retirement account names reach the investment step', () => {
 
   it('an IRA contribution is never filed under emergency savings', () => {
     expect(reports(emergencyAccepted(), 'I contributed $500 to my IRA.')).toEqual([]);
+  });
+});
+
+describe('P2, second review: a destination belongs to its amount’s own clause, not its sentence', () => {
+  const ask = (app: AppState, message: string) =>
+    unresolvedReportQuestion(message, contextFromApp(app));
+
+  it('Codex reproduction: “…I moved $500; there is $12,000 in emergency savings.” offers nothing', () => {
+    const message =
+      'Into our brokerage account, I moved $500; there is $12,000 in emergency savings.';
+    expect(reports(emergencyAccepted(), message)).toEqual([]);
+    // The $500 is bound to the brokerage account, so there is nothing to ask either.
+    expect(ask(emergencyAccepted(), message)).toBeNull();
+  });
+
+  for (const message of [
+    'I moved $500 and there is $12,000 in emergency savings.',
+    'I moved $500, there is $12,000 in emergency savings.',
+    'I moved $500 yesterday: emergency savings are $12,000.',
+    'Into our brokerage account, I moved $500 into emergency savings.',
+  ])
+    it(`unbound or conflicting destination: no card, and the person is asked: “${message}”`, () => {
+      expect(reports(emergencyAccepted(), message)).toEqual([]);
+      expect(ask(emergencyAccepted(), message)).toMatch(
+        /couldn’t tell which account the \$500 you mentioned went into/,
+      );
+    });
+
+  it('two clauses, two destinations: only the emergency amount gets its card', () => {
+    expect(
+      reports(
+        emergencyAccepted(),
+        'I moved $500 to our brokerage account; I added $900 into emergency savings.',
+      ),
+    ).toEqual([{ type: 'draft_report', stepId: 'planned:reserve', evidence: '$900' }]);
+  });
+
+  it('positive control: “…$500 into emergency savings and $300 into investments” reports the $500', () => {
+    expect(
+      reports(
+        emergencyAccepted(),
+        'I moved $500 into emergency savings and $300 into our investments.',
+      ),
+    ).toEqual([{ type: 'draft_report', stepId: 'planned:reserve', evidence: '$500' }]);
+  });
+
+  it('no question when the card is offered, or when nothing was reported', () => {
+    expect(ask(emergencyAccepted(), 'I moved $500 into emergency savings.')).toBeNull();
+    expect(ask(emergencyAccepted(), 'Our emergency savings are $12,000.')).toBeNull();
+    expect(ask(emergencyAccepted(), 'What if we saved $500 a month?')).toBeNull();
   });
 });
