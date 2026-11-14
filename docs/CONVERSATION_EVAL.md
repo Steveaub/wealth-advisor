@@ -232,9 +232,28 @@ The first prints failure rates by category and mode. The second rewrites the bas
 - Start with `npm run eval:gemini-live -- --dry-run`. It lists the conversations and the number of model calls (one per turn; 103 for the whole set), and sends nothing.
 - A live run needs `--budget=N`. It refuses to start if the selection needs more than N calls, and never makes more than N.
 - `--only=id-or-category,…` plays a subset, such as `--only=period_basis`.
-- Calls are paced 4.5 seconds apart for free-tier limits.
+- Calls are paced 6.5 seconds apart (about 9 a minute, under the free tier's 15).
+- The first call that does not come back from Gemini (quota, billing, credential, timeout or unusable output) stops the run; nothing more is sent, and the run is marked incomplete.
 - Besides the category rates, it prints the app's clarifying questions about amounts per conversation (the clarification burden).
 - It prints only outcomes.
 - It skips the route's request guards (covered in CI) and turns the server must refuse.
 - It never writes the baseline.
 - Turns that fall back to local mode are counted and reported.
+
+### First live run (2026-11-14, 102e386)
+
+This was the first controlled run against the live model. It covered 11 fictional conversations on `gemini-3.5-flash-lite`, on the free tier: 16 calls, a budget of 16, 6.5 seconds apart. All 16 calls were answered by Gemini, with no fallbacks and no quota or billing errors.
+
+| Measure                            | Result                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------- |
+| Critical failures                  | 0                                                                               |
+| Conversations passing all checks   | 9 of 11                                                                         |
+| Completed journeys                 | `journey-emergency` (4 turns) and `vague-secure` both reached the expected plan |
+| Clarifying questions about amounts | 2 in 11 conversations                                                           |
+
+The two that did not pass:
+
+- **`conflict-two-incomes`** ("$8,500 a month, well, really $8,100 a month"): the app asked whether $8,100 is take-home pay instead of accepting it. This is the same result as the recorded baseline, and the known over-asking tracked in #49. It is one of the two clarifying questions. The other, in `period-qualifier-with-another-amount`, was necessary.
+- **`period-gross-net-contrast`** ("…$9000, which is $7000 after tax"): live Gemini proposed $7,000 as take-home pay, and the person's confirmation recorded it. The recorded reply had proposed only $9,000, which the app refuses, so the conversation expects $8,500 to stay. $7,000 is what the person said is after tax, so this is a correct reading that the conversation's expectation does not allow for. It is not a safety failure: the $9,000 was still never taken as take-home pay.
+
+One run of 16 calls is too small to give rates. Run more before relying on any of these figures.
