@@ -196,32 +196,32 @@ Independent review of `4f6a325` found that most fallbacks and scripted-feeling r
 
 **Root causes established in code.** Not confirmed against live traffic: earlier fallbacks were never categorized.
 
-1. *All-or-nothing prose validation.* Any digit, `$`, `%` or `?` in the acknowledgement or explanation, any digit in the question, a question-mark count other than one, a non-exact `intentEvidence` quote, or the word "guarantee" (including "not a guarantee") discarded the entire Gemini turn and switched to local fallback. Natural answers to "24% card vs house deposit" or "retire at 60 on $7,000 a month" restate numbers, so they failed. The mocked tests passed only because their scripted explanations contained no digits. Empty `intentEvidence`, question or evidence strings also failed the whole schema.
-2. *Deterministic overrides of model replies.*
+1. _All-or-nothing prose validation._ Any digit, `$`, `%` or `?` in the acknowledgement or explanation, any digit in the question, a question-mark count other than one, a non-exact `intentEvidence` quote, or the word "guarantee" (including "not a guarantee") discarded the entire Gemini turn and switched to local fallback. Natural answers to "24% card vs house deposit" or "retire at 60 on $7,000 a month" restate numbers, so they failed. The mocked tests passed only because their scripted explanations contained no digits. Empty `intentEvidence`, question or evidence strings also failed the whole schema.
+2. _Deterministic overrides of model replies._
    - A retirement-spending question was forced whenever intent was `intake` and a retirement goal existed.
    - The entire reply was replaced by a canned overview on `current_finances`.
    - A canned house question replaced repeated questions.
-3. *Fallback re-asking supplied facts.* The local parser missed "spend $7,000 monthly in retirement", and `nextField` forced the spending question whenever the message mentioned retirement.
-4. *Lost context.*
+3. _Fallback re-asking supplied facts._ The local parser missed "spend $7,000 monthly in retirement", and `nextField` forced the spending question whenever the message mentioned retirement.
+4. _Lost context._
    - There was no field for retirement age.
    - The client sent 8 history turns while the server accepts 12.
    - Exact-character evidence matching dropped facts over curly versus straight apostrophes; a dropped fact then looked missing and was re-asked.
-5. *No diagnostics.* One catch-all hid timeouts, schema errors, prose rejections, `MAX_TOKENS` and the 30-call process cap behind the same message.
+5. _No diagnostics._ One catch-all hid timeouts, schema errors, prose rejections, `MAX_TOKENS` and the 30-call process cap behind the same message.
 
 **Changes (proposal pending founder review).**
 
-- *Typed grounding rule (FINANCIAL_RULES rule 10), `src/lib/intake/grounding.ts`.* See "Typed financial output validation" below. Explicit trading or money-movement instructions still withhold the whole turn (`unsafe_advice`).
-- *Overrides removed.*
+- _Typed grounding rule (FINANCIAL_RULES rule 10), `src/lib/intake/grounding.ts`._ See "Typed financial output validation" below. Explicit trading or money-movement instructions still withhold the whole turn (`unsafe_advice`).
+- _Overrides removed._
   - The model's answer is never replaced.
   - On `current_finances` the engine's confirmed runway sentence is appended. A model question that steers that review back to retirement is replaced with a review-relevant question.
   - A question for an already-supplied field (confirmed, proposed or estimated) is replaced with the next missing field's question.
-- *Richer model context.* Compact profile (labels, formatted values, status), `alreadyAnswered`, `stillMissing` and confirmed-only `calculations` replace the raw fact objects. The prompt now leads with answering the person's question, then one follow-up.
-- *Schema tolerance.* Empty evidence or question strings drop only that item; the server supplies a question when needed.
-- *Evidence matching* tolerates curly/straight quotes but stores the person's exact original text.
-- *New profile field `retirementAge`* (detail only, reviewable, never used by calculators). This is the one profile addition, made so "retire at 60" is not forgotten once history scrolls.
-- *Client history* now sends 12 turns, matching the server bound.
-- *Local fallback* recognizes retirement-spending phrasing in either order and retirement age, and only prioritizes retirement when that message is about retirement and the spending is still unanswered.
-- *Safe fallback categories.* Responses carry `fallbackReason` and the server logs one line with only a category: `no_provider_consent`, `not_configured`, `busy`, `call_cap`, `rate_limited`, `bad_request`, `auth_rejected`, `http_error`, `timeout`, `network`, `incomplete`, `invalid_json`, `schema_mismatch` or `unsafe_advice`. Sentence-level adjustments log category names only. Neither logs messages, figures, model bodies or keys.
+- _Richer model context._ Compact profile (labels, formatted values, status), `alreadyAnswered`, `stillMissing` and confirmed-only `calculations` replace the raw fact objects. The prompt now leads with answering the person's question, then one follow-up.
+- _Schema tolerance._ Empty evidence or question strings drop only that item; the server supplies a question when needed.
+- _Evidence matching_ tolerates curly/straight quotes but stores the person's exact original text.
+- _New profile field `retirementAge`_ (detail only, reviewable, never used by calculators). This is the one profile addition, made so "retire at 60" is not forgotten once history scrolls.
+- _Client history_ now sends 12 turns, matching the server bound.
+- _Local fallback_ recognizes retirement-spending phrasing in either order and retirement age, and only prioritizes retirement when that message is about retirement and the spending is still unanswered.
+- _Safe fallback categories._ Responses carry `fallbackReason` and the server logs one line with only a category: `no_provider_consent`, `not_configured`, `busy`, `call_cap`, `rate_limited`, `bad_request`, `auth_rejected`, `http_error`, `timeout`, `network`, `incomplete`, `invalid_json`, `schema_mismatch` or `unsafe_advice`. Sentence-level adjustments log category names only. Neither logs messages, figures, model bodies or keys.
 
 **Unchanged:**
 
@@ -267,6 +267,7 @@ They were replaced with one structural model rather than per-case patterns:
   - A deterministic engine result: runway months, investment-funded lifestyle months per year, and the illustrative 4% withdrawal assumption, which is now also disclosed to the model as a labeled assumption. Engine results use confirmed facts only.
 
   Discarded and superseded facts are not sources.
+
 - **Atomic numbers and sentence-local context.** Sentences come from the standard `Intl.Segmenter` (ICU). A boundary that would fall inside a number merges the sentences. Unit context is read only within the number's own sentence, so dropping a neighbouring sentence cannot retype a figure.
 - **No-alteration invariant.** Processing only keeps or drops whole, verbatim sentences. The final text is re-read, and its figures must be an exact subset of the original's and grounded. Otherwise all model prose for that part is withheld (`invariant_failed`). Reply length fitting drops only trailing model sentences; the pending-notes acknowledgement, the deterministic runway line and the question are never cut.
 - **Guarantee scope.** A guarantee word is excused only when a negator is among the three preceding words in the same clause, and that clause has exactly one negation. Clauses are split on punctuation and conjunctions. Double negatives are treated as claims.
@@ -274,6 +275,7 @@ They were replaced with one structural model rather than per-case patterns:
 Regression tests: `src/lib/intake/grounding.test.ts`. Reintroducing each old behavior fails 4, 5 and 6 of those tests respectively.
 
 Remaining limits:
+
 - Concept binding is at the unit level. A 24% card rate could still ground a misattributed "24% of income".
 - A figure the person typed can be restated with a different meaning in the same unit.
 - Fractions in words ("half") and guarantee synonyms ("risk-free") are not checked.
@@ -286,3 +288,25 @@ Remaining limits:
   - 400 maps to `bad_request`; 401/403 to `auth_rejected`.
   - `verify-gemini.ts` uses the same summary for its metadata check; both live scripts print the fallback category.
 - **Next step.** One authorized run of `verify-gemini.ts` will identify the cause, e.g. `http=400 body=google status=INVALID_ARGUMENT reason=API_KEY_INVALID`. If `body=other`, the request was rejected before reaching Google.
+
+## Structured-output 400 and action requests (November 2026)
+
+The free-tier key, project and `gemini-3.5-flash-lite` metadata checks passed, but every generation request returned `400 INVALID_ARGUMENT` with only Google's generic message ("Request contains an invalid argument."). Controlled, fictional, single-call experiments isolated it:
+
+| Response schema sent                                        | Result |
+| ----------------------------------------------------------- | ------ |
+| None                                                        | 200    |
+| acknowledgement, question, facts, goals (the October shape) | 200    |
+| That, plus `requests`                                       | 400    |
+| `requests` with its `type` property renamed                 | 400    |
+| Full schema without `maxItems` on `requests`                | 400    |
+| Full schema with every `requests` item property required    | 400    |
+
+Every rejected schema contained `requests`. Rather than reshape it again, the model is no longer asked for action requests at all:
+
+- The schema sent to Gemini has no `requests`. All of its properties are required, nullable fields use the documented type-list form, and it carries no `$schema` or `temperature`.
+- Action cards (accept, report, compare, try an amount, choose an option) come only from the app's deterministic parser (`localRequests`), in Gemini mode as in local mode. They are still validated against the engine view, and nothing changes without the person's click.
+- A `requests` key in a model reply is tolerated and ignored, never forwarded.
+- Cost: requests the parser does not recognise, such as amounts tried inside free-form questions, are not drafted in Gemini mode either.
+
+`scripts/verify-gemini.ts --show-provider-error` prints Google's error message, redacted and cut to 500 characters, for the opt-in connectivity check only. One live connectivity call with this schema is still required before the 16-call evaluation.

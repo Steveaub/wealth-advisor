@@ -81,7 +81,7 @@
   },
   "wording-run-on-question": {
     "local": "fail: plan",
-    "gemini": "pass"
+    "gemini": "fail: plan"
   },
   "wording-instead": {
     "local": "fail: approval flow",

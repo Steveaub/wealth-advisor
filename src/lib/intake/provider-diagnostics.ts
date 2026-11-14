@@ -14,23 +14,3 @@ export function redactProviderMessage(message: unknown, key: string | undefined)
     .trim();
   return text.length > 500 ? `${text.slice(0, 500)}…` : text;
 }
-
-/**
- * Every JSON path at which two parsed JSON values differ, in dotted form
- * ("generationConfig.responseJsonSchema.properties.requests.items.required"). A differing
- * array is reported at the array's own path, not per element. Used to prove an experimental
- * request changes exactly one path.
- */
-export function jsonDiffPaths(a: unknown, b: unknown, path = ''): string[] {
-  const isObj = (v: unknown): v is Record<string, unknown> =>
-    typeof v === 'object' && v !== null && !Array.isArray(v);
-  if (isObj(a) && isObj(b)) {
-    const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
-    return keys.flatMap((k) => {
-      const next = path ? `${path}.${k}` : k;
-      if (!(k in a) || !(k in b)) return [next];
-      return jsonDiffPaths(a[k], b[k], next);
-    });
-  }
-  return JSON.stringify(a) === JSON.stringify(b) ? [] : [path || '(root)'];
-}
