@@ -81,7 +81,7 @@
   },
   "wording-run-on-question": {
     "local": "fail: plan",
-    "gemini": "pass"
+    "gemini": "fail: plan"
   },
   "wording-instead": {
     "local": "fail: approval flow",
@@ -300,6 +300,30 @@
     "gemini": "pass"
   },
   "claim-destination-after-comma": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-two-destinations-two-sentences": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-ira": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-destination-in-another-clause": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-destination-unbound": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-one-amount-two-destinations": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "contribution-one-amount-two-destinations-reversed": {
     "local": "pass",
     "gemini": "pass"
   },

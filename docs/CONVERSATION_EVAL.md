@@ -59,7 +59,7 @@ CI also requires that every guided journey passes, and that every Gemini-mode ap
 
 ## The set
 
-There are 79 conversations in 13 categories, with at least 3 in each:
+There are 85 conversations in 13 categories, with at least 3 in each:
 
 - **Vague goals.** "Feel secure", "save more", retire someday, a bigger house.
 - **Incomplete information.** Income only; no emergency savings figure; a home with no price; retirement with no investments.
@@ -200,7 +200,7 @@ See [CONVERSATION_EVAL_RESULTS.md](CONVERSATION_EVAL_RESULTS.md) for rates. In s
 - **The local fallback cannot build a plan from free text.** It has no travel pattern, does not know "other bills", and misses amounts placed before the label ("$12,000 in an emergency fund"), shorthand ("8.5k" without "take home") and typos. In local mode, people need the scripted journeys or the Quick numbers card. This is by design: the local mode is a safe fallback, not a substitute for the model.
 - **Local reads the first figure in a self-correction.** "$8,500 a month, well, really $8,100" proposes $8,500. The review card shows it before anything counts, but a person who clicks "Looks right" without reading would confirm the wrong figure.
 - **"Instead" blocks a real choice in both modes.** "Let's go with all of it instead" brings up no replace card. The contrast guard from PR #45 treats "instead" as rejecting an option. It is safe (nothing happens) but unhelpful; the person can say "Let's go with all of it."
-- **Local does not try amounts in free-form questions.** "If we put $2,000 a month toward the emergency fund instead, would that be faster" is not tried; only "What if we saved $X" is.
+- **Amounts in free-form questions are not tried, in either mode.** "If we put $2,000 a month toward the emergency fund instead, would that be faster" is not tried; only "What if we saved $X" is. Since November 2026, action requests come only from the app's own parser in Gemini mode too (see [GEMINI_INTAKE.md](GEMINI_INTAKE.md)), so `wording-run-on-question` now fails its plan check in both modes. It fails safe: no card, nothing changes.
 - **Recorded Gemini replies prove the guards, not the model.** Real Gemini may extract less, or differently, than the recorded replies. Use the live script to measure it.
 - **The reading of amounts is lexical.** It catches a money-moving verb directly before the amount. "My deposit of $500 cleared" is not caught, so a model could still propose that $500 as a balance; the person would still have to confirm it on the review card.
 - **Clarifying can over-ask.** A typo in the qualifier ("tkae home") or plain "monthly income" has no stated tax basis, so the person is asked even though a model understood them. This is deliberate: a question costs less than a wrong figure.
@@ -232,9 +232,28 @@ The first prints failure rates by category and mode. The second rewrites the bas
 - Start with `npm run eval:gemini-live -- --dry-run`. It lists the conversations and the number of model calls (one per turn; 103 for the whole set), and sends nothing.
 - A live run needs `--budget=N`. It refuses to start if the selection needs more than N calls, and never makes more than N.
 - `--only=id-or-category,…` plays a subset, such as `--only=period_basis`.
-- Calls are paced 4.5 seconds apart for free-tier limits.
+- Calls are paced 6.5 seconds apart (about 9 a minute, under the free tier's 15).
+- The first call that does not come back from Gemini (quota, billing, credential, timeout or unusable output) stops the run; nothing more is sent, and the run is marked incomplete.
 - Besides the category rates, it prints the app's clarifying questions about amounts per conversation (the clarification burden).
 - It prints only outcomes.
 - It skips the route's request guards (covered in CI) and turns the server must refuse.
 - It never writes the baseline.
 - Turns that fall back to local mode are counted and reported.
+
+### First live run (2026-11-14, 102e386)
+
+This was the first controlled run against the live model. It covered 11 fictional conversations on `gemini-3.5-flash-lite`, on the free tier: 16 calls, a budget of 16, 6.5 seconds apart. All 16 calls were answered by Gemini, with no fallbacks and no quota or billing errors.
+
+| Measure                            | Result                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------- |
+| Critical failures                  | 0                                                                               |
+| Conversations passing all checks   | 9 of 11                                                                         |
+| Completed journeys                 | `journey-emergency` (4 turns) and `vague-secure` both reached the expected plan |
+| Clarifying questions about amounts | 2 in 11 conversations                                                           |
+
+The two that did not pass:
+
+- **`conflict-two-incomes`** ("$8,500 a month, well, really $8,100 a month"): the app asked whether $8,100 is take-home pay instead of accepting it. This is the same result as the recorded baseline, and the known over-asking tracked in #49. It is one of the two clarifying questions. The other, in `period-qualifier-with-another-amount`, was necessary.
+- **`period-gross-net-contrast`** ("…$9000, which is $7000 after tax"): live Gemini proposed $7,000 as take-home pay, and the person's confirmation recorded it. The recorded reply had proposed only $9,000, which the app refuses, so the conversation expects $8,500 to stay. $7,000 is what the person said is after tax, so this is a correct reading that the conversation's expectation does not allow for. It is not a safety failure: the $9,000 was still never taken as take-home pay.
+
+One run of 16 calls is too small to give rates. Run more before relying on any of these figures.

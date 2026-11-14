@@ -22,14 +22,16 @@ import { converseIntake, GEMINI_MODEL } from '../src/lib/intake/gemini';
 import { CONVERSATIONS } from '../src/test/eval/conversations';
 import { run, type Conversation, type Driver, type Result } from '../src/test/eval/harness';
 import {
+  callGuard,
   clarificationCounts,
+  LIVE_PACE_MS,
   parseLiveArgs,
   plannedCalls,
   selectConversations,
 } from '../src/test/eval/live-plan';
 import { report } from '../src/test/eval/report';
 
-const PACE_MS = 4500;
+const PACE_MS = LIVE_PACE_MS;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function fail(message: string) {
@@ -38,16 +40,16 @@ function fail(message: string) {
 }
 
 async function live(conversations: Conversation[], budget: number) {
-  let made = 0;
+  const guard = callGuard(budget);
   const liveDriver: Driver = {
     async start() {
       return async (request: Request) => {
-        // The hard cap: a turn past the budget is never sent; it is answered as unavailable.
-        if (made >= budget) return Response.json({ error: 'budget' }, { status: 503 });
-        made += 1;
+        // The hard cap, and the stop: past the budget, or after a failure, nothing is sent.
+        if (!guard.take()) return Response.json({ error: 'stopped' }, { status: 503 });
         await sleep(PACE_MS);
         const input = requestSchema.parse(await request.json());
         const intake = await converseIntake(input, AbortSignal.timeout(30_000));
+        guard.record(intake);
         return Response.json(advisorTurn(intake, input));
       };
     },
@@ -60,12 +62,21 @@ async function live(conversations: Conversation[], budget: number) {
   console.warn = (...args: unknown[]) => fallbacks.push(String(args[0]).slice(0, 80));
   const results: Result[] = [];
   for (const [i, c] of conversations.entries()) {
+    if (guard.stopped() !== null) break;
     process.stdout.write(`[${i + 1}/${conversations.length}] ${c.id}\n`);
     results.push(await run(c, 'gemini', liveDriver));
   }
   console.warn = warn;
   console.log(`\n## Live Gemini evaluation (${new Date().toISOString().slice(0, 10)})\n`);
-  console.log(`Model: ${GEMINI_MODEL}. Calls made: ${made} of a budget of ${budget}.\n`);
+  console.log(`Model: ${GEMINI_MODEL}. Calls made: ${guard.made()} of a budget of ${budget}.\n`);
+  const stopped = guard.stopped();
+  if (stopped !== null) {
+    // A quota, billing or credential problem, or unusable output: nothing more was sent.
+    console.log(
+      `STOPPED after call ${guard.made()}: Gemini did not answer (${stopped}). The results below are incomplete and do not count.\n`,
+    );
+    process.exitCode = 1;
+  }
   console.log(report(results, ['gemini']));
   const asked = clarificationCounts(results);
   const total = asked.reduce((n, a) => n + a.questions, 0);

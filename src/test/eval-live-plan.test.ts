@@ -2,11 +2,39 @@ import { describe, expect, it } from 'vitest';
 import { CONVERSATIONS } from './eval/conversations';
 import type { Result } from './eval/harness';
 import {
+  callGuard,
   clarificationCounts,
+  LIVE_PACE_MS,
   parseLiveArgs,
   plannedCalls,
   selectConversations,
 } from './eval/live-plan';
+
+describe('live Gemini evaluation limits (no model calls)', () => {
+  it('paces at least six seconds apart, under 15 requests a minute', () => {
+    expect(LIVE_PACE_MS).toBeGreaterThanOrEqual(6_000);
+    expect(60_000 / LIVE_PACE_MS).toBeLessThan(15);
+  });
+
+  it('never allows a call past the budget', () => {
+    const guard = callGuard(3);
+    const allowed = Array.from({ length: 10 }, () => guard.take()).filter(Boolean).length;
+    expect(allowed).toBe(3);
+    expect(guard.made()).toBe(3);
+  });
+
+  for (const reason of ['rate_limited', 'auth_rejected', 'http_error', 'timeout', 'invalid_json'])
+    it(`stops after the first call that falls back (${reason}): nothing more is sent`, () => {
+      const guard = callGuard(16);
+      expect(guard.take()).toBe(true);
+      guard.record({ mode: 'gemini' });
+      expect(guard.take()).toBe(true);
+      guard.record({ mode: 'local', fallbackReason: reason });
+      expect(guard.stopped()).toBe(reason);
+      expect(guard.take()).toBe(false);
+      expect(guard.made()).toBe(2);
+    });
+});
 
 describe('live Gemini evaluation planning (no model calls)', () => {
   it('parses a dry run, a budget and a selection; rejects anything else', () => {

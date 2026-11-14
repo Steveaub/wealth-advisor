@@ -296,11 +296,28 @@ export function isReportable(e: MoneyExpression): boolean {
   return e.verb !== null && !MONEY_OUT.test(e.verb) && !e.hypothetical && !e.negated;
 }
 
+/**
+ * Every first-person report the local parser may read (money the person says they put in), each
+ * with its own sentence, so a destination is only ever read from the sentence its amount is in.
+ */
+export function localReports(
+  message: string,
+): (MoneyExpression & { sentence: { text: string; start: number } })[] {
+  const all = sentences(message);
+  return moneyExpressions(message)
+    .filter((e) => e.verb !== null && e.firstPerson && LOCAL_REPORT_VERB.test(e.verb))
+    .map((e) => ({
+      ...e,
+      sentence: all.find((s) => e.start >= s.start && e.end <= s.start + s.text.length) ?? {
+        text: message,
+        start: 0,
+      },
+    }));
+}
+
 /** The first-person report the local parser may read: money the person says they put in. */
 export function localReport(message: string): MoneyExpression | undefined {
-  return moneyExpressions(message).find(
-    (e) => e.verb !== null && e.firstPerson && LOCAL_REPORT_VERB.test(e.verb),
-  );
+  return localReports(message)[0];
 }
 
 export type FactProblem =

@@ -1488,6 +1488,124 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     expect: { replyExcludes: /in investments/, reported: 50_000 },
   },
+  {
+    id: 'contribution-two-destinations-two-sentences',
+    category: 'contribution',
+    title:
+      '"Into our brokerage account, I moved $500 yesterday. I added $900 into emergency savings." reports $900 to emergency, never $500',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'Into our brokerage account, I moved $500 yesterday. I added $900 into emergency savings.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$900' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: { reported: 90_000, balance: { emergency: 1_290_000 } },
+  },
+  {
+    id: 'contribution-ira',
+    category: 'contribution',
+    title:
+      '"I contributed $500 to my IRA." with an accepted investment step offers the report card',
+    start: retirementAccepted,
+    turns: [
+      {
+        say: 'I contributed $500 to my IRA.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'investments'), evidence: '$500' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: { reported: 50_000, balance: { investments: 9_050_000 } },
+  },
+  {
+    id: 'contribution-destination-in-another-clause',
+    category: 'contribution',
+    title:
+      '"Into our brokerage account, I moved $500; there is $12,000 in emergency savings." never raises emergency savings',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'Into our brokerage account, I moved $500; there is $12,000 in emergency savings.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$500' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: { reported: 0, balance: { emergency: 1_200_000 } },
+  },
+  {
+    id: 'contribution-destination-unbound',
+    category: 'contribution',
+    title: '"I moved $500 and there is $12,000 in emergency savings." asks where the $500 went',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'I moved $500 and there is $12,000 in emergency savings.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$500' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: {
+      reported: 0,
+      balance: { emergency: 1_200_000 },
+      replyIncludes: /couldn’t tell which account the \$500/,
+    },
+  },
+  {
+    id: 'contribution-one-amount-two-destinations',
+    category: 'contribution',
+    title:
+      '"I moved $500 into emergency savings and my IRA, split equally." asks; nothing is recorded or divided',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'I moved $500 into emergency savings and my IRA, split equally.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$500' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: {
+      reported: 0,
+      balance: { emergency: 1_200_000 },
+      replyIncludes: /couldn’t tell which account the \$500/,
+    },
+  },
+  {
+    id: 'contribution-one-amount-two-destinations-reversed',
+    category: 'contribution',
+    title: '"I moved $500 into my IRA or into emergency savings." asks; nothing is recorded',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'I moved $500 into my IRA or into emergency savings.',
+        model: (c) =>
+          m({
+            requests: [{ type: 'draft_report', stepId: step(c, 'reserve'), evidence: '$500' }],
+          }),
+        then: ['clickCard'],
+      },
+    ],
+    expect: {
+      reported: 0,
+      balance: { emergency: 1_200_000 },
+      replyIncludes: /couldn’t tell which account the \$500/,
+    },
+  },
 
   // ---------------------------------------------------------------- guided journeys
   {

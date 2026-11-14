@@ -1,4 +1,10 @@
-import { isReportable, localReport, requestExpression } from '@/lib/intake/money-meaning';
+import { BUCKET_WORDS as SHARED_BUCKET_WORDS } from '@/lib/intake/bucket-words';
+import {
+  isReportable,
+  localReports,
+  moneyExpressions,
+  requestExpression,
+} from '@/lib/intake/money-meaning';
 import { z } from 'zod';
 import type { AdvisorContext } from './engine-context';
 import type { AdvisorTurn } from './contracts';
@@ -216,8 +222,9 @@ const BUCKET_WORDS: [
   RegExp,
   (bucket: string, goalKind: (id: string) => string | undefined) => boolean,
 ][] = [
-  [/\b(?:emergency|reserve|cushion|safety)\b/i, (b) => b === 'reserve'],
-  [/\b(?:invest|investments?|retirement|portfolio)\b/i, (b) => b === 'investments'],
+  // The shared account vocabulary, as the intake checks use it ("IRA", "401(k)", "brokerage").
+  [SHARED_BUCKET_WORDS.emergency, (b) => b === 'reserve'],
+  [SHARED_BUCKET_WORDS.investments, (b) => b === 'investments'],
   [/\b(?:home|house|down payment|deposit)\b/i, (b, kind) => kind(b) === 'home'],
 ];
 
@@ -225,7 +232,11 @@ const BUCKET_WORDS: [
  * Where the money went ("to emergency savings", "into our investments", "in my emergency fund",
  * "for the house"), after the amount.
  */
-const DESTINATION = /\b(?:into|in|to|towards?|for)\s+(?:my |our |the )?([a-z' ]{1,40})/i;
+const DESTINATION =
+  /\b(?:into|in|to|towards?|for)\s+(?:my |our |the )?(401\(?k\)?[a-z' ]{0,30}|[a-z' ]{1,40})/i;
+/** A destination that opens the sentence, before its amount ("Into our brokerage account, …"). */
+const LEADING_DESTINATION =
+  /^\s*(?:into|to|towards?|for)\s+(?:my |our |the )?(401\(?k\)?[a-z' ]{0,30}|[a-z' ]{1,40})/i;
 /** Where it came from ("from emergency savings"), after the amount. */
 const SOURCE =
   /\b(?:from|out of)\s+(?:my |our |the )?([a-z']+(?: [a-z']+){0,3}?)(?=\s+(?:into|to|towards?)\b|[.,;!?]|$)/i;
@@ -270,6 +281,120 @@ export function affirmativeChoice(message: string): boolean {
   );
 }
 
+/** Clause breaks that end an amount's own words (a semicolon, a colon or a dash). */
+const CLAUSE_BREAK = /[;:]|\s[-–—]\s/g;
+
+type Report = ReturnType<typeof localReports>[number];
+type ReportDecision = { request?: ModelRequest; unclear?: Report };
+
+/**
+ * What to do with the first-person reports in a message (Codex PR #53). Each amount's
+ * destination is read only from its own words: the stretch of its sentence between the previous
+ * amount or clause break and the next one. A destination may follow the amount ("…$900 into
+ * emergency savings") or open that stretch ("Into our brokerage account, I moved $500"); if both
+ * are stated and differ, it is unclear. A card is offered only when exactly one amount resolves
+ * to exactly one accepted step and every other amount resolves somewhere else. An amount whose
+ * destination cannot be bound is `unclear`, and the person is asked, never guessed for.
+ */
+function reportDecision(
+  message: string,
+  c: AdvisorContext | null,
+  reports: readonly Report[],
+): ReportDecision {
+  // A condition, a question or a correction anywhere ("…if the transfer went through", "…? No,
+  // I did not.") means no contribution is a settled fact, so nothing is drafted (Codex PR #45).
+  if (NEGATED.test(message) || HYPOTHETICAL.test(message) || message.includes('?')) return {};
+  const accepted = (c?.plan?.steps ?? []).filter(
+    (s) => s.kind === 'contribution' && s.decision === 'accepted',
+  );
+  const goalKind = (id: string) => c?.goals.find((g) => g.id === id)?.kind;
+  const amounts = moneyExpressions(message);
+
+  /** The amount's own words: from the previous amount or clause break to the next one. */
+  const ownWords = (r: Report) => {
+    const { text, start } = r.sentence;
+    const end = start + text.length;
+    const breaks = [...text.matchAll(CLAUSE_BREAK)].map((m) => start + m.index!);
+    const from = Math.max(
+      start,
+      ...amounts.filter((e) => e.end <= r.start && e.start >= start).map((e) => e.end),
+      ...breaks.filter((b) => b < r.start).map((b) => b + 1),
+    );
+    const to = Math.min(
+      end,
+      ...amounts.filter((e) => e.start >= r.end && e.start < end).map((e) => e.start),
+      ...breaks.filter((b) => b >= r.end),
+    );
+    return { before: message.slice(from, r.start), after: message.slice(r.end, to) };
+  };
+
+  /** A step id; 'none' (it went somewhere with no single accepted step); or unbound. */
+  const target = (r: Report): string => {
+    const { before, after } = ownWords(r);
+    // Money taken from one of the person's own buckets is never a contribution to it.
+    const source = SOURCE.exec(after)?.[1];
+    if (source && BUCKET_WORDS.some(([w]) => w.test(source))) return 'none';
+    const leading = LEADING_DESTINATION.exec(before)?.[1];
+    const stated = [DESTINATION.exec(after)?.[1], leading].filter((d): d is string => Boolean(d));
+    // One amount naming two or more accounts ("into emergency savings and my IRA, split
+    // equally", "…or into my IRA", either order) is ambiguous: it is never divided or guessed,
+    // and no step is chosen. Every account named after the amount, or leading it, counts.
+    const mentioned = BUCKET_WORDS.filter(([w]) => w.test(after) || (leading && w.test(leading)));
+    if (mentioned.length > 1) return 'unclear';
+    const buckets = stated.map((d) => BUCKET_WORDS.find(([w]) => w.test(d)));
+    // A stated destination must be a supported one ("to pay rent" is not).
+    if (buckets.some((b) => !b)) return stated.length > 1 ? 'unclear' : 'none';
+    // The verb can name the destination too: "invested" means investments (Codex PR #45).
+    if (r.verb === 'invested') buckets.push(BUCKET_WORDS[1]);
+    if (new Set(buckets).size > 1) return 'unclear';
+    const named = buckets[0];
+    if (!named) return 'unnamed';
+    // More than one matching step (say, the reserve and its top-up) is ambiguous: no card.
+    const matching = accepted.filter(
+      (s) => s.targetBucket !== null && named[1](s.targetBucket, goalKind),
+    );
+    return matching.length === 1 ? matching[0].id : 'none';
+  };
+  const targets = reports.map(target);
+  const draft = (i: number): ReportDecision => ({
+    request: { type: 'draft_report', stepId: targets[i], evidence: reports[i].text },
+  });
+
+  if (reports.length === 1) {
+    if (targets[0] === 'unnamed') {
+      // With no destination named, the only accepted step stands in only if nothing in the
+      // message points somewhere else; any other mention of a bucket makes it unclear.
+      if (BUCKET_WORDS.some(([w]) => w.test(message)) || accepted.length !== 1)
+        return { unclear: reports[0] };
+      return {
+        request: { type: 'draft_report', stepId: accepted[0].id, evidence: reports[0].text },
+      };
+    }
+    if (targets[0] === 'unclear') return { unclear: reports[0] };
+    return targets[0] === 'none' ? {} : draft(0);
+  }
+  // Several amounts: every one must be bound, and exactly one may match an accepted step.
+  const unbound = targets.findIndex((t) => t === 'unnamed' || t === 'unclear');
+  if (unbound >= 0) return { unclear: reports[unbound] };
+  const found = targets.flatMap((t, i) => (t === 'none' ? [] : [i]));
+  if (found.length > 1) return { unclear: reports[found[0]] };
+  return found.length === 1 ? draft(found[0]) : {};
+}
+
+/**
+ * The question to ask when the person reported money but which account it went into cannot be
+ * told from their words, or null. No card is offered then; it repeats the amount as written.
+ */
+export function unresolvedReportQuestion(message: string, c: AdvisorContext | null): string | null {
+  if (TRY.test(message)) return null;
+  const reports = localReports(message);
+  if (!reports.length) return null;
+  const { unclear } = reportDecision(message, c, reports);
+  return unclear
+    ? `I couldn’t tell which account the ${unclear.text} you mentioned went into, so I haven’t offered to record it. Could you tell me that amount and its account on its own?`
+    : null;
+}
+
 /**
  * Requests for the most common ways people ask to see options, try an amount, pick an option,
  * accept a step or report progress. Anything unclear yields nothing (the person can use the
@@ -286,35 +411,10 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
     return out;
   }
 
-  const report = localReport(message);
-  if (report) {
-    // The whole message, not just the words up to the amount: a condition, a question or a
-    // correction anywhere ("…if the transfer went through", "…? No, I did not.") means the
-    // contribution is not a settled fact, so nothing is drafted (Codex PR #45).
-    if (NEGATED.test(message) || HYPOTHETICAL.test(message) || message.includes('?')) return out;
-    const after = message.slice(report.end);
-    // Money taken from one of the person's own buckets is never a contribution to it, and a
-    // stated destination must be a supported one ("to pay rent" is not).
-    const source = SOURCE.exec(after)?.[1];
-    if (source && BUCKET_WORDS.some(([w]) => w.test(source))) return out;
-    const destination = DESTINATION.exec(after)?.[1];
-    const byPhrase = destination ? BUCKET_WORDS.find(([w]) => w.test(destination)) : undefined;
-    if (destination && !byPhrase) return out;
-    // The verb can name the destination too: "invested" means investments (Codex PR #45).
-    const byVerb = report.verb === 'invested' ? BUCKET_WORDS[1] : undefined;
-    if (byPhrase && byVerb && byPhrase !== byVerb) return out;
-    const named = byPhrase ?? byVerb;
-    // With no destination named, the only accepted step stands in only if nothing in the
-    // message points somewhere else; any other mention of a bucket makes it ambiguous.
-    if (!named && BUCKET_WORDS.some(([w]) => w.test(message))) return out;
-    const accepted = steps.filter((s) => s.kind === 'contribution' && s.decision === 'accepted');
-    const goalKind = (id: string) => c?.goals.find((g) => g.id === id)?.kind;
-    // More than one matching step (say, the reserve and its top-up) is ambiguous: no card.
-    const matching = named
-      ? accepted.filter((s) => s.targetBucket !== null && named[1](s.targetBucket, goalKind))
-      : accepted;
-    if (matching.length === 1)
-      out.push({ type: 'draft_report', stepId: matching[0].id, evidence: report.text });
+  const reports = localReports(message);
+  if (reports.length) {
+    const decided = reportDecision(message, c, reports);
+    if (decided.request) out.push(decided.request);
     return out;
   }
 

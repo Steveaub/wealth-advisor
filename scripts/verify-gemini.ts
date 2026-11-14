@@ -1,6 +1,31 @@
-/** Explicit opt-in connectivity check. Never prints headers, key values, prompts or provider bodies. */
+/**
+ * Explicit opt-in connectivity check. Never prints headers, key values, prompts or provider bodies.
+ * With --show-provider-error, a failed generation request also prints Google's error message,
+ * redacted and cut to 500 characters, to name the rejected field. The request is fictional.
+ */
 import { GEMINI_MODEL, converseIntake, providerErrorSummary } from '../src/lib/intake/gemini';
 import { emptyState } from '../src/lib/intake/contracts';
+import { redactProviderMessage } from '../src/lib/intake/provider-diagnostics';
+
+let providerMessage: string | null = null;
+if (process.argv.includes('--show-provider-error')) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    const response = await realFetch(...args);
+    if (!response.ok && String(args[0]).endsWith(':generateContent'))
+      try {
+        const body = await response.clone().json();
+        providerMessage = redactProviderMessage(body?.error?.message, process.env.GEMINI_API_KEY);
+      } catch {
+        providerMessage = null;
+      }
+    return response;
+  };
+}
+const showProviderMessage = () => {
+  if (providerMessage) console.error(`Google's error message (redacted): ${providerMessage}`);
+};
+
 if (
   !process.env.GEMINI_API_KEY ||
   process.env.GEMINI_INTAKE_ENABLED !== 'true' ||
@@ -53,6 +78,7 @@ if (
           console.error(
             `Live intake contract not verified (${result.mode === 'local' ? `fallback: ${result.fallbackReason ?? 'unknown'}` : 'incomplete extraction'}); no retry or paid model used.`,
           );
+          showProviderMessage();
           process.exitCode = 1;
         } else
           console.log(
