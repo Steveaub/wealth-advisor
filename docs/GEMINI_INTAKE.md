@@ -309,4 +309,6 @@ Every rejected schema contained `requests`. Rather than reshape it again, the mo
 - A `requests` key in a model reply is tolerated and ignored, never forwarded.
 - Cost: requests the parser does not recognise, such as amounts tried inside free-form questions, are not drafted in Gemini mode either.
 
+Removing `requests` alone was not enough: the next connectivity call was still rejected. A two-step bisection then found the second cause in one call. The schema minus `questionField` was accepted (200). `questionField` was the only nullable field, an 18-value enum or null, and Gemini rejected it in both forms tried: `anyOf` with a null branch, and the documented type list. The schema sent to Gemini now has no null anywhere. `questionField` is a required string enum of the 18 fields plus `"none"`, and the app reads `"none"` back as `null`, so its own contract and question tracking are unchanged.
+
 `scripts/verify-gemini.ts --show-provider-error` prints Google's error message, redacted and cut to 500 characters, for the opt-in connectivity check only. One live connectivity call with this schema is still required before the 16-call evaluation.

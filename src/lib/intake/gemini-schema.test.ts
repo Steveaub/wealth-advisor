@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyState } from './contracts';
-import { converseIntake, GEMINI_RESPONSE_SCHEMA, geminiSchema } from './gemini';
+import { proposedFact } from './discovery';
+import { converseIntake, GEMINI_RESPONSE_SCHEMA, geminiSchema, NO_QUESTION_FIELD } from './gemini';
 
 /**
  * The structured-output request for gemini-3.5-flash-lite, checked offline (no network): the
@@ -79,13 +80,23 @@ describe('the Gemini response schema uses only the documented forms', () => {
     });
   });
 
-  it('writes the nullable questionField as a type list, with null among its enum values', () => {
+  it('sends questionField as a plain string enum: the 18 fields plus "none", never null', () => {
     const q = S.properties.questionField;
-    expect(q.type).toEqual(['string', 'null']);
-    expect(q.enum).toContain(null);
+    expect(q.type).toBe('string');
+    expect(q.enum).toHaveLength(19);
     expect(q.enum).toContain('monthlyIncomeCents');
-    expect((q.enum as unknown[]).filter((v) => v !== null)).toHaveLength(18);
+    expect(q.enum).toContain(NO_QUESTION_FIELD);
+    expect(q.enum).not.toContain(null);
     expect(q).not.toHaveProperty('anyOf');
+  });
+
+  it('has no null type, nullable enum or anyOf anywhere (Gemini rejects them: 400)', () => {
+    walk(GEMINI_RESPONSE_SCHEMA, (n) => {
+      expect(n.type).not.toBe('null');
+      if (Array.isArray(n.type)) expect(n.type).not.toContain('null');
+      if (Array.isArray(n.enum)) expect(n.enum).not.toContain(null);
+      expect(n).not.toHaveProperty('anyOf');
+    });
   });
 
   it('keeps every property, required field, enum and array limit', () => {
@@ -166,6 +177,47 @@ describe('the generation request', () => {
     });
     expect(body.generationConfig.responseJsonSchema).toEqual(GEMINI_RESPONSE_SCHEMA);
     expect(body.generationConfig.responseJsonSchema).not.toHaveProperty('$schema');
+  });
+
+  it('"none" is read as an open question; a real field is kept; anything else is refused', async () => {
+    // Income is already on record, so a question that collects it again is dropped. With
+    // questionField "none" (an open question) the same question text is kept.
+    const income = proposedFact(
+      { ...request, message: 'We take home $8,500 a month' },
+      'monthlyIncomeCents',
+      '$8,500',
+      'take home $8,500 a month',
+    )!;
+    const known = {
+      ...request,
+      state: { facts: [{ ...income, status: 'confirmed' as const }], goals: [] },
+    };
+    const question = 'How do you feel about your pay each month?';
+
+    stubGemini(reply({ questionField: NO_QUESTION_FIELD, question, facts: [] }));
+    const open = await converseIntake(known);
+    expect(open.mode).toBe('gemini');
+    expect(open.reply).toContain(question);
+
+    stubGemini(reply({ questionField: 'monthlyIncomeCents', question, facts: [] }));
+    const repeated = await converseIntake(known);
+    expect(repeated.mode).toBe('gemini');
+    expect(repeated.reply).not.toContain(question);
+
+    for (const questionField of ['None', 'nothing', '']) {
+      stubGemini(reply({ questionField }));
+      const result = await converseIntake(request);
+      expect(result.fallbackReason).toBe('schema_mismatch');
+    }
+  });
+
+  it('the instruction asks for "none", not null, for an open question', async () => {
+    const fetch = stubGemini(reply());
+    await converseIntake(request);
+    const system = JSON.parse(String(fetch.mock.calls[0][1].body)).systemInstruction.parts[0]
+      .text as string;
+    expect(system).toContain('or "none" for an open question');
+    expect(system).not.toMatch(/or null for an open question/);
   });
 
   it('a reply with questionField null still passes the app’s own validation', async () => {
