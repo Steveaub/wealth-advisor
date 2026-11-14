@@ -130,8 +130,11 @@ describe('the Gemini response schema uses only the documented forms', () => {
       'answer_question',
       'resume_intake',
     ]);
-    expect(S.properties.facts.maxItems).toBe(15);
-    expect(S.properties.goals.maxItems).toBe(8);
+    // Fix B: no array bounds are sent (Google expands each bounded position; the schema hit
+    // its complexity limit). The app still enforces 15 facts and 8 goals on every reply.
+    expect(S.properties.facts.type).toBe('array');
+    expect(S.properties.goals.type).toBe('array');
+    walk(GEMINI_RESPONSE_SCHEMA, (n) => expect(n).not.toHaveProperty('maxItems'));
     expect(S.properties.facts.items!.properties.field.enum).toHaveLength(18);
     expect(S.properties.facts.items!.required).toEqual(['field', 'raw', 'evidence', 'estimated']);
     expect(S.properties.facts.items!.additionalProperties).toBe(false);
@@ -227,15 +230,24 @@ describe('the generation request', () => {
     expect(result.facts.find((f) => f.field === 'monthlyIncomeCents')?.value).toBe(850_000);
   });
 
-  it('the app’s validation is unchanged: 16 facts or an unknown field is still refused', async () => {
-    const fact = {
-      field: 'monthlyIncomeCents',
-      raw: '$8500',
-      evidence: 'take home $8500 a month',
-      estimated: false,
-    };
+  const fact = {
+    field: 'monthlyIncomeCents',
+    raw: '$8500',
+    evidence: 'take home $8500 a month',
+    estimated: false,
+  };
+  const goal = {
+    kind: 'home',
+    name: 'Buy a home',
+    target: '',
+    evidence: 'fictional',
+    estimated: false,
+  };
+
+  it('the app’s validation is unchanged: 16 facts, 9 goals or an unknown field is refused', async () => {
     for (const overrides of [
       { facts: Array.from({ length: 16 }, () => fact) },
+      { goals: Array.from({ length: 9 }, () => goal) },
       { questionField: 'notAField' },
       { extra: 'not in the schema' },
     ]) {
@@ -244,6 +256,16 @@ describe('the generation request', () => {
       expect(result.mode).toBe('local');
       expect(result.fallbackReason).toBe('schema_mismatch');
     }
+  });
+
+  it('fix B: exactly 15 facts and 8 goals are still accepted', async () => {
+    stubGemini(
+      reply({
+        facts: Array.from({ length: 15 }, () => fact),
+        goals: Array.from({ length: 8 }, () => goal),
+      }),
+    );
+    expect((await converseIntake(request)).mode).toBe('gemini');
   });
 
   it('a reply carrying requests is accepted, but its requests are dropped, never forwarded', async () => {
