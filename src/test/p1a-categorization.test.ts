@@ -149,3 +149,65 @@ describe('one clarifying question in the person’s own words', () => {
     );
   });
 });
+
+describe('Codex PR #55 P1: home earmarking wins, and a negated bucket is no evidence', () => {
+  for (const [message, amount] of [
+    // No comma: "not emergency savings" is in the amount's own clause.
+    ['The $20,000 is our home deposit fund not emergency savings.', 20_000],
+    ['We have $20,000 in investments earmarked for a home.', 20_000],
+    ['Our brokerage account holds $20,000 for the down payment.', 20_000],
+    ['We keep $15,000 in a reserve account for the house.', 15_000],
+  ] as const)
+    it(`never emergency cash or investments: “${message}”`, () => {
+      expect(problem(message, 'emergencySavingsCents', amount)).toBe('wrong_bucket');
+      expect(problem(message, 'eligibleInvestmentsCents', amount)).toBe('wrong_bucket');
+    });
+
+  for (const [message, field, amount] of [
+    ['We have $8,000 saved, not emergency savings.', 'emergencySavingsCents', 8_000],
+    ['We have $8,000 saved that is not for emergencies.', 'emergencySavingsCents', 8_000],
+  ] as const)
+    it(`a negated bucket is not a designation: “${message}”`, () => {
+      expect(problem(message, field, amount)).not.toBeNull();
+    });
+
+  for (const [message, field, amount] of [
+    ['Our house emergency fund is $6,000.', 'emergencySavingsCents', 6_000],
+    ['Our home emergency fund is $6,000.', 'emergencySavingsCents', 6_000],
+    ['We have $5,000 for emergencies, not for the house.', 'emergencySavingsCents', 5_000],
+    ['We have $80,000 invested, not for the house.', 'eligibleInvestmentsCents', 80_000],
+    ['We have $9,000 in emergency savings.', 'emergencySavingsCents', 9_000],
+    ['We have $80,000 in investments.', 'eligibleInvestmentsCents', 80_000],
+  ] as const)
+    it(`positive control still accepted: “${message}”`, () => {
+      expect(problem(message, field, amount)).toBeNull();
+    });
+});
+
+describe('Codex PR #55 P2: a category a total merely includes does not name the amount', () => {
+  for (const [message, field] of [
+    [
+      'Our total household spending is $6,000 a month including rent and groceries.',
+      'monthlyEssentialsCents',
+    ],
+    ['Our total household spending including bills is $6,000 a month.', 'monthlyCommittedCents'],
+    ['Our total household spending including bills is $6,000 a month.', 'monthlyEssentialsCents'],
+    [
+      'Overall we spend $6,000 a month such as travel and dining.',
+      'monthlyDiscretionaryTravelCents',
+    ],
+  ] as const)
+    it(`“${message}” is not ${field}`, () => {
+      expect(problem(message, field, 6_000)).toBe('total_not_component');
+    });
+
+  for (const [message, field, amount] of [
+    ['Our total essentials are $3,000 per month.', 'monthlyEssentialsCents', 3_000],
+    ['Our total essentials are $3,000 a month.', 'monthlyEssentialsCents', 3_000],
+    ['Our essentials including rent are $3,000 a month.', 'monthlyEssentialsCents', 3_000],
+    ['Total bills, including insurance, are $500 a month.', 'monthlyCommittedCents', 500],
+  ] as const)
+    it(`positive control still accepted: “${message}”`, () => {
+      expect(problem(message, field, amount)).toBeNull();
+    });
+});
