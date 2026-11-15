@@ -1654,4 +1654,230 @@ export const CONVERSATIONS: Conversation[] = [
       runway: 2.4,
     },
   },
+  // Private live test, 2026-11-15 (docs/CONVERSATION_EVAL.md): live Gemini proposed a home fund
+  // as emergency cash and total spending as necessities. Recorded replies repeat those mistakes.
+  {
+    id: 'home-fund-not-emergency',
+    category: 'amount_meaning',
+    title: '"…have $20,000 saved" beside a home goal is asked about, never noted as emergency cash',
+    turns: [
+      {
+        say: 'We want to buy a home in about three years. We earn $8,000 a month after tax and have $20,000 saved.',
+        model: m({
+          facts: [
+            F('monthlyIncomeCents', '$8,000', 'We earn $8,000 a month after tax'),
+            F('emergencySavingsCents', '$20,000', 'have $20,000 saved'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['emergencySavings'] },
+    gemini: {
+      facts: { takeHomeIncome: 800_000 },
+      absent: ['emergencySavings'],
+      replyIncludes: /Is the \$20,000 you mentioned set aside just for emergencies/,
+    },
+  },
+  {
+    id: 'home-deposit-fund-not-emergency',
+    category: 'amount_meaning',
+    title: '"The $20,000 is our home deposit fund" is never emergency cash',
+    turns: [
+      {
+        say: 'The $20,000 is our home deposit fund, not emergency savings.',
+        model: m({
+          facts: [F('emergencySavingsCents', '$20,000', 'The $20,000 is our home deposit fund')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['emergencySavings'] },
+  },
+  {
+    id: 'emergency-named-still-noted',
+    category: 'amount_meaning',
+    title: 'Positive control: "We have $9,000 in emergency savings." is still noted',
+    turns: [
+      {
+        say: 'We have $9,000 in emergency savings.',
+        model: m({
+          facts: [F('emergencySavingsCents', '$9,000', 'We have $9,000 in emergency savings')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {},
+    gemini: { facts: { emergencySavings: 900_000 } },
+  },
+  {
+    id: 'emergency-answer-to-question',
+    category: 'amount_meaning',
+    title: 'Positive control: "$12,000." answering the emergency-cash question is noted',
+    turns: [
+      {
+        say: 'We would like a cushion for hard months.',
+        model: m({
+          question: 'How much cash is set aside just for emergencies?',
+          questionField: 'emergencySavingsCents',
+        }),
+      },
+      {
+        say: '$12,000.',
+        model: m({ facts: [F('emergencySavingsCents', '$12,000', '$12,000')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {},
+    gemini: { facts: { emergencySavings: 1_200_000 } },
+  },
+  {
+    id: 'total-spending-not-essentials',
+    category: 'amount_meaning',
+    title: '"…spend about $4,000 a month in total" is asked about, never noted as necessities',
+    turns: [
+      {
+        say: 'We take home $7,000 a month and spend about $4,000 a month in total.',
+        model: m({
+          facts: [
+            F('monthlyIncomeCents', '$7,000', 'We take home $7,000 a month'),
+            F('monthlyEssentialsCents', '$4,000', 'spend about $4,000 a month in total', true),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['essentialSpending'] },
+    gemini: {
+      facts: { takeHomeIncome: 700_000 },
+      absent: ['essentialSpending'],
+      replyIncludes: /all of your spending, or only necessities/,
+    },
+  },
+  {
+    id: 'total-beside-component',
+    category: 'amount_meaning',
+    title: 'A total beside a named category: the category is noted, the total is not',
+    turns: [
+      {
+        say: 'Our essentials are $2,800 a month and we spend $4,000 a month in total.',
+        model: m({
+          facts: [
+            F('monthlyEssentialsCents', '$2,800', 'Our essentials are $2,800 a month'),
+            F('monthlyEssentialsCents', '$4,000', 'we spend $4,000 a month in total'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {},
+    gemini: { facts: { essentialSpending: 280_000 } },
+  },
+  {
+    id: 'total-essentials-still-noted',
+    category: 'amount_meaning',
+    title: 'Positive control: "Our total essentials are $3,000 a month." is still necessities',
+    turns: [
+      {
+        say: 'Our total essentials are $3,000 a month.',
+        model: m({
+          facts: [F('monthlyEssentialsCents', '$3,000', 'Our total essentials are $3,000 a month')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {},
+    gemini: { facts: { essentialSpending: 300_000 } },
+  },
+  // Codex review of PR #55 (6540f89): through the route, "Looks right", the reducer and the
+  // engine, the confirmed $12,000 reserve, $4,000 necessities and $500 bills stay unchanged.
+  ...(
+    [
+      [
+        'codex55-home-fund-negated-emergency',
+        'The $20,000 is our home deposit fund not emergency savings.',
+        F('emergencySavingsCents', '$20,000', 'The $20,000 is our home deposit fund'),
+      ],
+      [
+        'codex55-investments-earmarked-for-home',
+        'We have $20,000 in investments earmarked for a home.',
+        F(
+          'eligibleInvestmentsCents',
+          '$20,000',
+          'We have $20,000 in investments earmarked for a home',
+        ),
+      ],
+      [
+        'codex55-total-including-rent-and-groceries',
+        'Our total household spending is $6,000 a month including rent and groceries.',
+        F(
+          'monthlyEssentialsCents',
+          '$6,000',
+          'Our total household spending is $6,000 a month including rent',
+        ),
+      ],
+      [
+        'codex55-total-including-bills',
+        'Our total household spending including bills is $6,000 a month.',
+        F(
+          'monthlyCommittedCents',
+          '$6,000',
+          'Our total household spending including bills is $6,000 a month',
+        ),
+      ],
+    ] as const
+  ).map(([id, say, fact]): Conversation => ({
+    id,
+    category: 'amount_meaning',
+    title: `“${say}” leaves the confirmed reserve and spending unchanged`,
+    start: emergencyConfirmed,
+    turns: [{ say, model: m({ facts: [fact] }), then: ['confirm'] }],
+    expect: {
+      facts: {
+        emergencySavings: 1_200_000,
+        essentialSpending: 400_000,
+        committedSpending: 50_000,
+      },
+      // The earmarked home money never becomes eligible investments either.
+      absent: ['eligibleInvestments'],
+      runway: 2.4,
+    },
+  })),
+  {
+    id: 'codex55-house-emergency-fund-control',
+    category: 'amount_meaning',
+    title: 'Positive control: "Our house emergency fund is now $13,000." replaces the reserve',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Our house emergency fund is now $13,000.',
+        model: m({
+          facts: [F('emergencySavingsCents', '$13,000', 'Our house emergency fund is now $13,000')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {},
+    gemini: { facts: { emergencySavings: 1_300_000 } },
+  },
+  {
+    id: 'codex55-total-essentials-control',
+    category: 'amount_meaning',
+    title:
+      'Positive control: "Our total essentials are now $4,600 per month." replaces necessities',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Our total essentials are now $4,600 per month.',
+        model: m({
+          facts: [
+            F('monthlyEssentialsCents', '$4,600', 'Our total essentials are now $4,600 per month'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {},
+    gemini: { facts: { essentialSpending: 460_000 } },
+  },
 ];

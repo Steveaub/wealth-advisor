@@ -338,5 +338,57 @@
   "journey-home": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "home-fund-not-emergency": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "home-deposit-fund-not-emergency": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "emergency-named-still-noted": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "emergency-answer-to-question": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "total-spending-not-essentials": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "total-beside-component": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "total-essentials-still-noted": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex55-home-fund-negated-emergency": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex55-investments-earmarked-for-home": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex55-total-including-rent-and-groceries": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex55-total-including-bills": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex55-house-emergency-fund-control": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex55-total-essentials-control": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

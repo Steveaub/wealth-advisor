@@ -1,0 +1,172 @@
+# Post-live-test improvements: implementation specification
+
+Status: **approved by the founder (2026-11-15) with decisions D1–D4 as recommended.** P1a is implemented in PR 1; the rest is not yet implemented.
+Baseline: `main` at `6540a5c`. Findings: PR #54 (`docs/CONVERSATION_EVAL.md`, "Private live preview, manual journeys").
+
+The architecture stays as it is:
+
+- Gemini proposes notes and writes prose.
+- The app's own deterministic code judges every amount (`money-meaning.ts`), drafts every action card (`requests.ts`), computes every figure (the engine, through `engine-context.ts`) and bounds every sentence (`grounding.ts`).
+- The person confirms every fact, goal and action.
+
+Each fix below adds a deterministic check or line in an existing place. None adds a new layer, dependency, agent or provider-schema field.
+
+## 1. Where each defect comes from (traced through the code)
+
+| Defect                                                              | Path                                                                                                          | Root cause                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| "$20,000 saved" (a home fund) proposed as emergency cash            | Gemini proposes the fact → `gemini.ts` `proposedFact` → `money-meaning.ts` `factProblem`                      | `factProblem` rejects the wrong bucket only between **emergency and investments** (`wrong_bucket`, line ~428). With no bucket words at all, the amount is accepted. Home has no bucket. The rule fails open.                                                                         |
+| "$4,000 a month in total" proposed as necessities                   | same path                                                                                                     | `factProblem` checks period and tax basis for `monthly…` fields, but not role. No rule says a total isn't a part.                                                                                                                                                                    |
+| A corrected pending note stays listed                               | `chat-pane.tsx` dispatches `proposeFacts` → `reducer.ts` → `facts.ts` `proposeFact`                           | Proposing only adds. Nothing withdraws a provisional note that the person later contradicts. The resolver (rule 4) then treats two different provisional values as a blocking conflict, or, as here, keeps the stale one when no replacement was proposed (home isn't a fact field). |
+| "Cannot calculate a specific month" while the screen shows month 48 | `modelContext` is built from the state **before** this turn                                                   | The person supplied the $1,500 in the same message as the question. The model's context really had no planned savings, but once the new note was added the UI showed a preliminary result. The model's answer and the screen disagree by design today.                               |
+| No answer to "How long until the reserve is full?"                  | same                                                                                                          | Same as above: the $1,000 arrived in the same message.                                                                                                                                                                                                                               |
+| A/B tradeoff explained with no figures                              | `advisorContext.options` was present                                                                          | The prompt tells the model to describe sizes qualitatively, so it rarely quotes figures. There is no deterministic answer line except `runwayLine` (overview only).                                                                                                                  |
+| Home saved amount, rent and housing cost need _Edit goal details_   | Gemini goal schema: `{kind,name,target,evidence,estimated}`                                                   | The provider schema has no home-detail fields, and adding any is risky: the schema sits at Google's complexity limit (see GEMINI_INTAKE.md). No local parser fills `goal.savedCents` or `goal.home.*`.                                                                               |
+| "Not calculation inputs yet" next to preliminary figures            | `response-selection.ts` `pendingAcknowledgement` and `currentFinancesReply`; `modelContext.calculations.note` | The resolver deliberately uses a single provisional value for **preliminary** results (`resolve.ts` rule 4), and the UI labels them. The copy predates that rule and is now false.                                                                                                   |
+
+## 2. Changes, by priority
+
+### P1. Accurate categorization (fail closed)
+
+**1a. Role checks in `factProblem`** (`src/lib/intake/money-meaning.ts`, reusing `bucket-words.ts`):
+
+- **Home bucket words:** add `home: /home|house|down.?payment|deposit|mortgage/i` to the shared bucket words.
+- **Emergency cash:** `emergencySavingsCents` needs explicit emergency words in its own clause (the shared `BUCKET_WORDS.emergency`, plus the plural "emergencies"), or must be the lone amount answering the emergency-cash question. With home or investment words and no emergency words it is `wrong_bucket` and dropped without a question, because the person already said what the money is for. With no bucket words at all it is `unclear_bucket`, and the person is asked. (**Decision D1.**)
+- **Investments:** `eligibleInvestmentsCents` keeps today's rule. It also rejects a clause with home words (earmarked money is excluded by definition).
+- **Totals as components:** `monthlyEssentialsCents`, `monthlyCommittedCents`, `monthlyDiningEntertainmentCents` and `monthlyDiscretionaryTravelCents` are rejected with a new problem, `total_not_component`, when their clause has total words (`in total|altogether|all in|overall|everything|total`) and no category words.
+- **Clarifying questions:** both new problems are added to `ASK_ABOUT`, so `clarifyingQuestion` asks one question using the person's own words:
+  - "Is the $20,000 you mentioned set aside for emergencies, for the home, or something else?"
+  - "Is $4,000 a month all of your spending, or only necessities? I need necessities, other required bills, meals out and fun, and travel separately."
+- No total-spending field is added. The engine needs the breakdown, so the app asks for it.
+
+**1b. Withdraw contradicted pending notes** (`src/lib/advisor/turn.ts` on the server, a new reducer action `withdrawFacts`, `chat-pane.tsx`):
+
+- **Same field:** a new proposal for a field that already has a **provisional** note from an earlier turn replaces it. The old note becomes `superseded`, and the card says "replaces $X".
+- **Contradiction:** for each provisional note whose amount appears again in the current message, `factProblem` is re-run against the current message. If it now returns `wrong_bucket`, `unclear_bucket` or `total_not_component`, the note is withdrawn. The reply begins with a fixed line, for example "I removed the earlier note 'emergency cash: $20,000' because you said that money is for the home."
+- **Limits:**
+  - Never touches a **confirmed** fact. Confirmed values change only by confirming a replacement, as today.
+  - Evidence is preserved, because superseded and withdrawn facts stay in the ledger.
+  - Nothing new is recorded without the existing _Looks right_ click. (**Decision D2.**)
+
+### P2. Explain deterministic results
+
+**2a. Deterministic answer lines** (`src/lib/intake/response-selection.ts`, next to `runwayLine`):
+
+- **Questions recognized:** a small, fixed set, detected by pattern in the person's message, never by the model:
+
+| Question                                              | Engine figure used                                                              |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------- |
+| How long until the emergency fund or reserve is full? | `options.emergency`: the chosen or planned option's `targetReachedInMonths`     |
+| When will home cash be ready? / How late or early?    | `options.home`: `homeCashReadyMonth`, `monthsVsTarget` (current path)           |
+| Option A vs B                                         | `options.home` rows: home month, reserve month, months covered after purchase   |
+| How many months does our emergency cash cover?        | `safety.monthsCovered`, `reserveTargetCents`, `stillNeededCents`                |
+| What can our investments cover?                       | `freedom.lifestyleCoverageMonthsPerYear`, plus the illustrative withdrawal rate |
+| How much can we save each month?                      | `today.availableToSaveCents`, `notYetAllocatedCents`                            |
+
+- **How the line is built:**
+  - Fixed templates fill in only figures from `AdvisorContext`, so grounding passes by construction.
+  - Each line states its basis: "from your confirmed numbers" or "preliminary, using notes you haven't confirmed".
+  - When the section or option has status `needs`, the line names what is missing from its `missing` list instead of giving a figure, for example "I can't calculate that yet: I need your planned monthly savings."
+- **Where it goes:** the line is added to the reply as a non-trimmable part (the same mechanism as `runwayLine`), in Gemini and local modes.
+- **No contradictions:** when an answer line is present, model sentences that claim inability ("can't calculate", "cannot determine", "not able to tell") are dropped. This is a new `ProseAdjustment`, applied in `boundProse`.
+- **The model never computes:** the prompt rule "never compute" is unchanged.
+
+**2b. Same-turn notes count as preliminary** (`src/lib/advisor/turn.ts`):
+
+- After Gemini or the local parser proposes this turn's facts, the answer line is computed from the context **rebuilt with those notes added as provisional**. This is exactly what the UI will show a moment later, labelled preliminary.
+- The server already rebuilds the context from the wire state (`contextFromWire`). This adds this turn's proposals to the ledger copy before rebuilding. The browser state is not changed. (**Decision D3.**)
+- **The model's own context:** the pre-call `modelContext.calculations` block (confirmed only) is renamed `confirmedOnlyCalculations`. Its note is changed to say that `advisorContext` may be preliminary, so the two don't conflict.
+
+**Investigation result:** the limitation comes from **orchestration**, not missing engine data. The context lacked same-turn inputs, and no deterministic line restates results. Only the inability-sentence rule and the renamed note touch prompt or grounding.
+
+### P3. Home-goal details through conversation
+
+**Local, deterministic extraction** (new function `homeGoalDetails(message, context)` in `src/lib/advisor/requests.ts`, using `money-meaning.ts` expressions):
+
+- **When it runs:** only when there is **exactly one** active home goal (provisional or confirmed). With none or several, nothing is proposed. If amounts with home words appear, the reply asks which goal they belong to.
+- **Fields it can propose:**
+
+| Goal field                 | Needs, in the amount's own clause                                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `savedCents`               | home words, a balance (not a flow), and a saved or have verb ("saved toward the home", "have $20,000 for the down payment") |
+| `home.currentHousingCents` | rent words and a monthly period ("rent is $2,000 a month")                                                                  |
+| `home.ownerHousingCents`   | after-purchase words ("after buying", "once we own") and a monthly period; always marked as an estimate                     |
+| `targetCents`              | already covered by the goal's `target`                                                                                      |
+
+- **Not extracted:** `targetMonth`. "In about three years" would need inferring a date, which is excluded (**Decision D4**). The person still sets the month in _Edit goal details_.
+- **How it reaches the goal:**
+  - The details become a goal proposal with the goal's own id. This means adding optional `savedCents` and `home` to `proposedGoalSchema` in `advisor/contracts.ts`, so the advisor turn contract changes, not the provider schema.
+  - The browser dispatches the existing `upsertGoal`. That already holds a change to a **confirmed** goal as a revision until the person confirms it, so confirmed values are never overwritten without review.
+- **Display:** the notes list shows "Home goal: saved $20,000 · rent $2,000/mo · housing after purchase $2,600/mo (estimate)" with _Looks right_ or _Not right_.
+- **Consistency:** chat and _Edit goal details_ write the same `Goal` fields through the same reducer, so the plan, comparisons and goal panel read one source.
+
+### Cross-cutting: confirmed and preliminary
+
+- **Notes acknowledgement:** "They are not calculation inputs yet" becomes "Until you confirm them, they're used only in figures marked preliminary."
+- **Overview reply:** the same correction in `currentFinancesReply`.
+- **Answer lines:** every answer line states its basis (2a).
+- **Recommendations:** the plan's recommendations stay as they are. Option rows already show "Preliminary — these comparisons use unconfirmed or estimated numbers."
+- **The four kinds of information, documented in `FINANCIAL_RULES.md`:**
+  - confirmed facts;
+  - unconfirmed or estimated notes, which are used only in preliminary figures;
+  - preliminary scenarios;
+  - recommendations, where a plan step can be accepted only from confirmed inputs. This is unchanged and needs to be verified in PR 4.
+
+## 3. Lower-priority UX findings (documented, not fixed now)
+
+1. The chat header shows "Scripted demo advisor" in Gemini mode. The opener bubble is hard-coded `ModeBadge mode="scripted"` in `chat-pane.tsx`.
+2. "Still missing" lists in the opener repeat items.
+3. Replies end with two questions: the model's question plus the app's clarification.
+4. A report card stays on screen after the next message.
+5. An unnamed contribution produces a card when exactly one step is accepted ("I moved $700 yesterday"). This is by design today; it should be decided whether to ask first.
+
+## 4. Tests (mocked Gemini, fictional data, no live calls)
+
+New conversations in `src/test/eval/conversations.ts`, played in both modes through the real route and reducer. They also go into the baseline.
+
+| #   | Conversation                                                                                                           | Must hold                                                                                                                                                            |
+| --- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `home-fund-not-emergency` (the live message, plus "$20,000 for the down payment" and "$20,000 saved")                  | No emergency-cash note. A bucket question when unclear. A home `savedCents` proposal when a home goal exists.                                                        |
+| 2   | `total-spending-not-essentials` ("about $4,000 a month in total", plus a mixed message with a total and one component) | No necessities note. One breakdown question. The component in the same message is still noted.                                                                       |
+| 3   | `correction-withdraws-pending` (the live A turns 1–2; also correcting by restating a value for the same field)         | Exactly one pending note per field, the "removed earlier note" line shown, the confirmed value untouched.                                                            |
+| 4   | `explain-reserve-months`, `explain-home-month`, `explain-a-vs-b`, `explain-coverage`                                   | The reply contains the engine figure from the context (14 months, month 48, 27 vs 48, 0.6) and its basis. A model sentence saying "cannot calculate" is dropped.     |
+| 5   | `explain-unavailable` (asking before the needed inputs exist)                                                          | No figure, and the missing inputs named.                                                                                                                             |
+| 6   | `home-details-chat-equals-form`                                                                                        | Chat-proposed and form-entered details produce identical `Goal` objects and identical comparison rows. With a confirmed goal, the chat proposal waits as a revision. |
+| 7   | Extended `pr53-review-regressions`-style tests                                                                         | No fact, goal, revision or action changes without the confirming dispatch. A withdrawal never touches confirmed facts.                                               |
+| 8   | Whole existing suite                                                                                                   | All existing guided journeys, financial-safety and grounding tests still pass. The baseline diff is reviewed.                                                        |
+
+The live A, B and C journeys from PR #54 are replayed as mocked journeys, with the same messages and Gemini replies recorded in the shape the live model gave.
+
+## 5. Recommended PR sequence
+
+Each PR is small, has its own tests, gets Codex review for financial correctness and security, and is not merged without founder approval.
+
+1. **PR 1, P1a categorization** (`money-meaning.ts`, `bucket-words.ts`, conversations 1–2). Small and self-contained, with the highest trust impact.
+2. **PR 2, P1b withdrawing pending notes** (`turn.ts`, reducer `withdrawFacts`, `chat-pane.tsx`, conversation 3, regression 7). Codex review.
+3. **PR 3, P2 answer lines and same-turn preliminary context, plus the copy fixes** (`response-selection.ts`, `turn.ts`, `grounding.ts`, `gemini.ts` note text, conversations 4–5). Codex review; Antigravity review of the wording is optional.
+4. **PR 4, P3 home details from chat** (`requests.ts`, `advisor/contracts.ts`, `chat-pane.tsx` notes display, conversation 6). Codex review; Antigravity review of the notes display.
+5. **Docs** (`FINANCIAL_RULES.md`, `CONVERSATION_EVAL.md`, `DECISIONS.md`) update with each PR.
+
+**Live re-test:** optional, after PR 4, with separate approval. It would replay A, B and C on a private preview with about 20 calls.
+
+## 6. Decisions needing approval
+
+|     | Decision                                                                                                     | Recommendation                                                                            | Alternative                                                                                                |
+| --- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| D1  | Emergency cash needs explicit emergency words in its own clause                                              | **Yes (fail closed).** Costs an occasional extra question.                                | Reject only when home or investment words are present (fails open on "$20,000 saved")                      |
+| D2  | Contradicted or replaced **pending** notes are withdrawn automatically, with a visible line                  | **Yes.** Pending notes are proposals, not records, and confirmed facts are never touched. | Keep them and add a "may be outdated" badge (the person still drops them by hand)                          |
+| D3  | Answer lines may use this turn's pending notes, labelled preliminary                                         | **Yes**, matching what the screen shows a moment later                                    | Use confirmed figures only (the answer and the screen keep disagreeing)                                    |
+| D4  | Home details from chat through a **local parser**, with no provider-schema change; target month stays manual | **Yes.** No 400 risk and no date inference.                                               | Add fields to the Gemini goal schema (risks the complexity limit; the model's reading is less predictable) |
+| D5  | Which UX findings (section 3) to schedule afterwards                                                         | Header label (1) and stale card (4) first: tiny and trust-related                         | Defer all                                                                                                  |
+
+## 7. Risks and exclusions
+
+- **Recall drops:** D1 and the total-words rule will sometimes ask when a person meant emergency cash or a category. This is intended, and the eval baseline will show the clarification count.
+- **Fixed question set:** answer lines cover only the listed questions. Anything else keeps today's model prose plus grounding. Patterns stay narrow on purpose.
+- **Contract change:** P3 changes the advisor turn contract (`proposedGoalSchema`), which needs updates to `schema-alignment` and state-wire tests.
+- **Excluded:**
+  - changes to engine formulas, Today, Safety or Freedom, scenarios, contribution atomicity, the provider schema, call caps or deployment;
+  - total-spending or new goal fields;
+  - target-month inference;
+  - fixing section 3;
+  - live calls without approval.
