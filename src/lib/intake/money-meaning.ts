@@ -330,7 +330,24 @@ export type FactProblem =
   | 'unclear_period'
   | 'gross_income'
   | 'unclear_basis'
-  | 'ambiguous';
+  | 'ambiguous'
+  /** A balance proposed as emergency cash whose own words do not say it is for emergencies. */
+  | 'unclear_bucket'
+  /** A total ("$4,000 a month in total") proposed as one spending category. */
+  | 'total_not_component';
+
+/** The spending categories that are parts of a total, never the total itself. */
+const COMPONENT_FIELDS: readonly string[] = [
+  'monthlyEssentialsCents',
+  'monthlyCommittedCents',
+  'monthlyDiningEntertainmentCents',
+  'monthlyDiscretionaryTravelCents',
+];
+/** Emergency words, plus the plural ("set aside for emergencies"), for judging a balance. */
+const FOR_EMERGENCIES = new RegExp(`${BUCKET_WORDS.emergency.source}|\\bemergencies\\b`, 'i');
+const TOTAL = /\b(?:in total|total|totals|altogether|all together|all[- ]in|overall|everything)\b/i;
+const CATEGORY =
+  /\b(?:essentials?|necessit\w*|basics|needs|rent|grocer\w*|utilit\w*|bills?|must[- ]pays?|dining|eat\w* out|restaurants?|meals?|fun|entertainment|travel\w*|vacations?|holidays?|trips?)\b/i;
 
 type Conversation = Pick<IntakeRequest, 'message' | 'history'> & { state?: IntakeState };
 
@@ -350,6 +367,8 @@ function askedFor(input: Conversation) {
   const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
   return {
     monthly: /\beach month\b|\bper month\b|\ba month\b|\bmonthly\b/i.test(asked),
+    // A lone amount answering "how much cash is set aside just for emergencies?" is for them.
+    emergency: moneyExpressions(input.message).length === 1 && FOR_EMERGENCIES.test(asked),
     // Only a lone amount can be the answer to "what do you take home?".
     net:
       moneyExpressions(input.message).length === 1 &&
@@ -426,12 +445,21 @@ export function factProblem(
     // Period words that may belong to the next amount do not make a balance a flow.
     if (e.period === 'month' || e.period === 'other') return result('flow_as_balance');
     const other: Bucket = bucket === 'emergency' ? 'investments' : 'emergency';
-    if (BUCKET_WORDS[other].test(e.clause) && !BUCKET_WORDS[bucket].test(e.clause))
+    const own = (bucket === 'emergency' ? FOR_EMERGENCIES : BUCKET_WORDS[bucket]).test(e.clause);
+    // Money named for another bucket, or earmarked for a home, is not this bucket's.
+    if (!own && (BUCKET_WORDS[other].test(e.clause) || BUCKET_WORDS.home.test(e.clause)))
       return result('wrong_bucket');
+    // Emergency cash is designated money: unnamed savings ("$20,000 saved") are asked about,
+    // never assumed to be the reserve (private live test, 2026-11-15).
+    if (bucket === 'emergency' && !own && !askedFor(input).emergency)
+      return result('unclear_bucket');
     return result(null);
   }
   if (field.startsWith('monthly')) {
     if (e.period !== 'month' && isContribution(e)) return result('contribution');
+    // A total is not one of its parts; the engine needs the breakdown, so it is asked for.
+    if (COMPONENT_FIELDS.includes(field) && TOTAL.test(e.clause) && !CATEGORY.test(e.clause))
+      return result('total_not_component');
     const period = periodProblem(input, e);
     if (period) return result(period);
     if (field === 'monthlyIncomeCents') return result(basisProblem(input, e));
@@ -447,6 +475,10 @@ function questionFor(field: Field | 'income', problem: FactProblem, e: MoneyExpr
   const stated = adjacent ? `${e.text} ${e.periodText}` : e.text;
   if (problem === 'ambiguous')
     return `You mentioned ${e.text} more than once, for different things. Could you tell me each amount with what it is for and how often it comes up?`;
+  if (problem === 'unclear_bucket')
+    return `Is the ${e.text} you mentioned set aside just for emergencies, or is it for something else, like a home or investments?`;
+  if (problem === 'total_not_component')
+    return `Is ${stated} all of your spending, or only necessities? I use necessities, other required bills, meals out and fun, and travel separately.`;
   if (field === 'income' || field === 'monthlyIncomeCents') {
     if (problem === 'unclear_basis')
       return `I can’t tell whether ${stated} is before or after tax, and I only use take-home pay. ${TAKE_HOME}`;
@@ -465,6 +497,8 @@ const ASK_ABOUT: readonly FactProblem[] = [
   'gross_income',
   'unclear_basis',
   'ambiguous',
+  'unclear_bucket',
+  'total_not_component',
 ];
 
 /**

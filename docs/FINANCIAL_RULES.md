@@ -41,6 +41,11 @@ Formulas:
 
 Example: Essentials $4,000; committed $500; dining+entertainment $1,000; emergency cash $30,000; q=0.5; m=6 → monthly emergency budget $5,000; runway 6 months; target $30,000. Travel $700 is excluded only if discretionary.
 
+Reading inputs from conversation (`src/lib/intake/money-meaning.ts`, `factProblem`). These rules keep the formula inputs honest; they do not change the formulas:
+- `L` is designated money only. A balance becomes emergency cash only when its own clause names it ("emergency", "reserve", "rainy day", "cushion", "safety", "for emergencies"), or when it is the lone amount answering the emergency-cash question. Unnamed savings ("$20,000 saved") are asked about, never assumed.
+- Money earmarked for a home ("home", "house", "down payment", "mortgage") is never `L` and never `P`.
+- `E`, `C`, `D` and `T` are parts. A total ("$4,000 a month in total", "altogether", "overall", "everything") is never taken as one of them unless its clause also names that category. The person is asked for the breakdown instead.
+
 Default values for `r`, `q` and `m` live in one versioned assumption set (`src/lib/finance/assumptions.ts`); a person's confirmed choice overrides the default. See `docs/FINANCIAL_PROFILE.md` for how inputs are resolved from source-aware facts.
 
 ## C. Household and income risk

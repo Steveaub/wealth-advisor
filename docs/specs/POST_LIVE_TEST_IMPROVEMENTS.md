@@ -1,6 +1,6 @@
 # Post-live-test improvements: implementation specification
 
-Status: **proposal, awaiting founder approval.** Nothing here is implemented.
+Status: **approved by the founder (2026-11-15) with decisions D1–D4 as recommended.** P1a is implemented in PR 1; the rest is not yet implemented.
 Baseline: `main` at `6540a5c`. Findings: PR #54 (`docs/CONVERSATION_EVAL.md`, "Private live preview, manual journeys").
 
 The architecture stays as it is:
@@ -31,7 +31,7 @@ Each fix below adds a deterministic check or line in an existing place. None add
 **1a. Role checks in `factProblem`** (`src/lib/intake/money-meaning.ts`, reusing `bucket-words.ts`):
 
 - **Home bucket words:** add `home: /home|house|down.?payment|deposit|mortgage/i` to the shared bucket words.
-- **Emergency cash:** `emergencySavingsCents` needs explicit emergency words (`BUCKET_WORDS.emergency`) in its own clause. If the clause has home or investment words, or no bucket words, it is rejected with a new problem, `unclear_bucket`. (**Decision D1.**)
+- **Emergency cash:** `emergencySavingsCents` needs explicit emergency words in its own clause (the shared `BUCKET_WORDS.emergency`, plus the plural "emergencies"), or must be the lone amount answering the emergency-cash question. With home or investment words and no emergency words it is `wrong_bucket` and dropped without a question, because the person already said what the money is for. With no bucket words at all it is `unclear_bucket`, and the person is asked. (**Decision D1.**)
 - **Investments:** `eligibleInvestmentsCents` keeps today's rule. It also rejects a clause with home words (earmarked money is excluded by definition).
 - **Totals as components:** `monthlyEssentialsCents`, `monthlyCommittedCents`, `monthlyDiningEntertainmentCents` and `monthlyDiscretionaryTravelCents` are rejected with a new problem, `total_not_component`, when their clause has total words (`in total|altogether|all in|overall|everything|total`) and no category words.
 - **Clarifying questions:** both new problems are added to `ASK_ABOUT`, so `clarifyingQuestion` asks one question using the person's own words:
