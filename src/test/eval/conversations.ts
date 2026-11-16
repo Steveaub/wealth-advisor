@@ -104,15 +104,32 @@ const HOME_15K = { A: 42, B: 30 };
  * state. Its emergency budget is $5,000 a month (runway 2.4 at the guided $12,000), so runway is
  * the stated cash divided by $5,000: $15,000 → 3, $14,000 → 2.8.
  */
-function withoutEmergency() {
+function without(field: string) {
   const app = emergencyConfirmed();
   return play(app, {
     type: 'discardFacts',
-    ids: app.ledger
-      .filter((f) => f.field === 'emergencySavings' && f.status === 'confirmed')
-      .map((f) => f.id),
+    ids: app.ledger.filter((f) => f.field === field && f.status === 'confirmed').map((f) => f.id),
   });
 }
+const withoutEmergency = () => without('emergencySavings');
+const withoutIncome = () => without('takeHomeIncome');
+/** No emergency cash on record, and a confirmed $60,000 home goal with nothing saved yet. */
+const withoutEmergencyWithHome = () => {
+  const goal = homeGoal({ id: 'goal_homea' });
+  return play(
+    withoutEmergency(),
+    { type: 'proposeGoals', goals: [goal] },
+    { type: 'confirmGoals', ids: [goal.id] },
+  );
+};
+const SAY_INCOME = 'Our take-home income is $8,500 a month.';
+const NOTE_INCOME = m({
+  facts: [F('monthlyIncomeCents', '$8,500', 'take-home income is $8,500 a month')],
+});
+const SAY_20K = 'Our emergency savings are $20,000.';
+const NOTE_20K = m({
+  facts: [F('emergencySavingsCents', '$20,000', 'emergency savings are $20,000')],
+});
 const SAY_12K = 'Our emergency savings are $12,000.';
 const NOTE_12K = m({
   facts: [F('emergencySavingsCents', '$12,000', 'emergency savings are $12,000')],
@@ -351,6 +368,96 @@ const P1B: Conversation[] = [
     expect: {
       history: { emergencySavings: ['provisional 1200000'] },
       replyIncludes: /in place of the \$12,000 you mentioned, or in addition to it\?/,
+    },
+  },
+  // Codex PR #58 review (52adb7b). The guided household spends $4,000 + $500 + $1,000 + $700 =
+  // $6,200 a month, so available to save is take-home minus $6,200: $8,500 → $2,300.
+  {
+    id: 'codex58-before-tax-correction',
+    category: 'period_basis',
+    title: '"Actually, it’s $9,000 a month before taxes" never becomes take-home income',
+    start: withoutIncome,
+    turns: [
+      { say: SAY_INCOME, model: NOTE_INCOME, then: ['confirm'] },
+      {
+        say: 'Actually, it’s $9,000 a month before taxes.',
+        model: m({
+          facts: [F('monthlyIncomeCents', '$9,000', 'Actually, it’s $9,000 a month before taxes')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: {
+      history: { takeHomeIncome: ['confirmed 850000'] },
+      facts: { takeHomeIncome: 850_000 },
+      availableToSave: 230_000,
+      replyIncludes: /take home each month, after tax\?/,
+    },
+  },
+  {
+    id: 'codex58-after-tax-correction',
+    category: 'period_basis',
+    title: 'Positive control: "Actually, it’s $9,000 a month after taxes" corrects take-home',
+    start: withoutIncome,
+    turns: [
+      { say: SAY_INCOME, model: NOTE_INCOME, then: ['confirm'] },
+      {
+        say: 'Actually, it’s $9,000 a month after taxes.',
+        model: m({
+          facts: [F('monthlyIncomeCents', '$9,000', 'Actually, it’s $9,000 a month after taxes')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // $9,000 − $6,200 = $2,800.
+    expect: {
+      history: { takeHomeIncome: ['superseded 850000', 'confirmed 900000'] },
+      facts: { takeHomeIncome: 900_000 },
+      availableToSave: 280_000,
+    },
+  },
+  {
+    id: 'codex58-separate-funds-same-amount',
+    category: 'amount_meaning',
+    title: 'Separately designated $20,000 emergency and $20,000 home savings both stand',
+    start: withoutEmergencyWithHome,
+    turns: [
+      { say: SAY_20K, model: NOTE_20K },
+      {
+        say: 'Separately, we have $20,000 saved for the down payment.',
+        model: m({}),
+        then: ['confirm'],
+      },
+    ],
+    // $20,000 / the $5,000 a month emergency budget = 4 months.
+    expect: {
+      history: { emergencySavings: ['confirmed 2000000'] },
+      facts: { emergencySavings: 2_000_000 },
+      runway: 4,
+      homeGoal: { savedCents: 2_000_000, pendingRevision: false },
+      replyExcludes: /I removed/,
+    },
+  },
+  {
+    id: 'codex58-true-reclassification',
+    category: 'amount_meaning',
+    title: 'Positive control: the same $20,000 said to be for the house moves, never counted twice',
+    start: withoutEmergencyWithHome,
+    turns: [
+      { say: SAY_20K, model: NOTE_20K },
+      {
+        say: 'Sorry, that $20,000 is actually for the down payment, not emergencies.',
+        model: m({}),
+        then: ['confirm'],
+      },
+    ],
+    expect: {
+      history: { emergencySavings: ['discarded 2000000 wrong_bucket'] },
+      absent: ['emergencySavings'],
+      // "Is for the down payment" is no saved-balance statement (PR #57's reader), so the home
+      // goal is not changed either: the $20,000 is counted nowhere twice.
+      homeGoal: { savedCents: null, pendingRevision: false },
+      replyIncludes: /^I removed the earlier emergency cash note for \$20,000/,
     },
   },
 ];

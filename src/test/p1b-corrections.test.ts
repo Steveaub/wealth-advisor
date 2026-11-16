@@ -187,6 +187,9 @@ describe('a reply that arrives late never restores older information', () => {
     );
     expect(r.actions).toEqual([]);
     expect(r.stale).toBe(1);
+    expect(r.reply).toBe(
+      'Your information changed while I was responding, so I didn’t apply the earlier $15,000 correction. Your newer entry remains in place. You can tell me if you’d like to change it.',
+    );
   });
 
   it('a value typed in the form meanwhile is kept', () => {
@@ -258,6 +261,8 @@ describe('a reply that arrives late never restores older information', () => {
     );
     expect(r.actions).toEqual([]);
     expect(r.stale).toBe(1);
+    expect(r.reply).toMatch(/didn’t apply the earlier note removal./);
+    expect(r.reply).not.toMatch(/removed/);
   });
 
   it('a change to another field meanwhile does not block the correction', () => {
@@ -275,6 +280,7 @@ describe('a reply that arrives late never restores older information', () => {
       newId,
     );
     expect(r.stale).toBe(0);
+    expect(r.reply).toBeNull();
     const end = play(now, ...r.actions);
     expect(emergency(end)).toEqual(['superseded 1200000', 'provisional 1500000']);
     expect(end.ledger.find((f) => f.field === 'eligibleInvestments')?.value).toBe(4_000_000);

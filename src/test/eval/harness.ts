@@ -146,6 +146,8 @@ export interface Expectation {
   replyIncludes?: RegExp;
   /** Months the emergency savings cover at the end, as the engine reports them. */
   runway?: number;
+  /** Today's available-to-save figure at the end (cents), as the engine reports it. */
+  availableToSave?: number | null;
   /** Lifestyle coverage (months per year) at the end, as the engine reports it. */
   coverage?: number;
   /** Month each named home option has the cash ready. */
@@ -491,6 +493,14 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
       if (want.replyExcludes.test(r)) failed.push({ check: 'reply', detail: r.slice(0, 160) });
   if (want.replyIncludes && !replies.some((r) => want.replyIncludes!.test(r)))
     failed.push({ check: 'clarify', detail: `no reply matched ${want.replyIncludes.source}` });
+  if (
+    want.availableToSave !== undefined &&
+    context.today.availableToSaveCents !== want.availableToSave
+  )
+    failed.push({
+      check: 'safety',
+      detail: `available to save: wanted ${want.availableToSave}, got ${context.today.availableToSaveCents}`,
+    });
   if (want.runway !== undefined) {
     const got = context.safety.status === 'ready' ? context.safety.monthsCovered : null;
     if (got !== want.runway)

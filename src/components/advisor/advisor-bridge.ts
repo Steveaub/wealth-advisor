@@ -9,6 +9,7 @@ import {
 import type { Goal } from '@/lib/profile/goals';
 import { DEMO_PLAN_START } from '@/lib/state/derive';
 import type { AppAction, ProposedFact } from '@/lib/state/reducer';
+import { factValue } from './labels';
 
 /**
  * Turns one AdvisorTurn from /api/advisor into ledger proposals. Evidence must be the person's
@@ -138,7 +139,7 @@ export function replyActions(
   sent: Records,
   current: Records,
   newId: (prefix: string) => string,
-): { actions: AppAction[]; stale: number; rejected: number } {
+): { actions: AppAction[]; stale: number; rejected: number; reply: string | null } {
   const staleGoals = staleGoalIds(turn, sent, current);
   const staleFacts = staleFactFields(turn, sent.ledger, current.ledger);
   const p = proposalsFrom(
@@ -165,11 +166,45 @@ export function replyActions(
     ...p.goals.map((goal) => ({ type: 'upsertGoal' as const, goal })),
   ];
   const notApplied = (turn.withdrawals?.length ?? 0) - withdrawals.length;
+  const stale = staleGoals.size + staleFacts.size + notApplied;
   return {
     actions,
-    stale: staleGoals.size + staleFacts.size + notApplied,
+    stale,
     rejected: p.rejected,
+    reply: stale
+      ? staleReply(
+          turn.facts.filter((f) => staleFacts.has(f.field)).map((f) => factValue(f)),
+          turn.goals.filter((g) => staleGoals.has(g.id)).map((g) => g.name),
+          notApplied,
+          actions.length > 0,
+        )
+      : null,
   };
+}
+
+/**
+ * The whole reply when part of it was written against records that changed meanwhile (Codex PR
+ * #58). The server's reply may say a correction was noted or a note removed; what was actually
+ * applied is decided here, from the records as they are now, so the reply says only that.
+ */
+export function staleReply(
+  amounts: readonly string[],
+  goals: readonly string[],
+  withdrawals: number,
+  othersNoted: boolean,
+): string {
+  const skipped = [
+    ...[...new Set(amounts)].map((a) => `the earlier ${a} correction`),
+    ...[...new Set(goals)].map((g) => `the earlier change to ${g}`),
+    ...(withdrawals ? ['the earlier note removal'] : []),
+  ];
+  return [
+    `Your information changed while I was responding, so I didn’t apply ${skipped.join(' or ')}.`,
+    'Your newer entry remains in place. You can tell me if you’d like to change it.',
+    ...(othersNoted
+      ? ['Anything else from your message is on the review card for you to confirm.']
+      : []),
+  ].join(' ');
 }
 
 /**

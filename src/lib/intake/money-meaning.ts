@@ -609,7 +609,8 @@ export function questionFor(
   return `Is ${stated} a monthly amount, or does it cover some other period?`;
 }
 
-const ASK_ABOUT: readonly FactProblem[] = [
+/** Problems the person is asked about (the rest are dropped without a question). */
+export const ASK_ABOUT: readonly FactProblem[] = [
   'non_monthly',
   'unclear_period',
   'gross_income',

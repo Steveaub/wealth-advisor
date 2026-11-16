@@ -578,5 +578,21 @@
   "p1b-additional-not-replacement": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "codex58-before-tax-correction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex58-after-tax-correction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex58-separate-funds-same-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex58-true-reclassification": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

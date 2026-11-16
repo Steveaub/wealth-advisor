@@ -2,6 +2,7 @@ import { fieldLabel } from '@/components/advisor/labels';
 import { money } from '@/components/format';
 import type { Fact, Field, IntakeRequest } from '@/lib/intake/contracts';
 import {
+  ASK_ABOUT,
   correctionTarget,
   designates,
   factProblem,
@@ -44,9 +45,16 @@ const PENDING: readonly Fact['status'][] = ['proposed', 'estimated'];
 const WITHDRAW = ['wrong_bucket', 'unclear_bucket', 'total_not_component'] as const;
 /** "Also", "another": possibly money in addition to the earlier amount, never a replacement. */
 const ADDITIVE =
-  /\b(?:also|another|additional|in addition|as well|extra|on top|separately|second)\b/i;
-/** Unclear designation alone withdraws a note only when the person says it is a correction. */
-const CORRECTING = /\b(?:actually|correction|sorry|i meant|my mistake|oops|isn['’]t|not)\b/i;
+  /\b(?:also|another|additional|in addition|as well|extra|on top|separate(?:ly)?|different|second)\b/i;
+/** Words that say the person is correcting what they said before. */
+const CORRECTING =
+  /\b(?:actually|correction|sorry|i meant|my mistake|oops|isn['’]t|not|instead|rather)\b/i;
+/**
+ * Words that point back at money already mentioned ("that $20,000", "the same amount", "it's").
+ * An equal amount alone never shows two funds are the same money (Codex PR #58).
+ */
+const REFERS_BACK =
+  /\b(?:that|this|the|those|same)\s+\$|\b(?:that|this|the same)\s+(?:money|amount|figure|number|balance|savings)\b|\bit(?:['’]s|\s+is|\s+was)\b/i;
 
 const label = (field: Field) => {
   const profile = FROM_INTAKE[field];
@@ -107,7 +115,15 @@ export function withCorrections(turn: AdvisorTurn, request: Conversation): Advis
     const { problem, expression } = factProblem(input, f.field, f.value / 100, request.message);
     const reason = WITHDRAW.find((r) => r === problem);
     if (!reason || !expression) continue;
-    if (reason === 'unclear_bucket' && !CORRECTING.test(request.message)) continue;
+    // Only a reclassification of that same money withdraws it: the sentence must correct or point
+    // back at it, and must not present it as other money ("separately", "another").
+    const said =
+      sentences(request.message).find(
+        (x) => expression.start >= x.start && expression.start < x.start + x.text.length,
+      )?.text ?? expression.clause;
+    if (ADDITIVE.test(said)) continue;
+    if (!CORRECTING.test(said) && (reason === 'unclear_bucket' || !REFERS_BACK.test(said)))
+      continue;
     withdrawals.push({ factId: f.id, reason });
     lines.push(withdrawalLine(f, reason, expression.clause));
     if (reason !== 'wrong_bucket') questions.push(questionFor(f.field, reason, expression));
@@ -124,14 +140,22 @@ export function withCorrections(turn: AdvisorTurn, request: Conversation): Advis
     );
   if (target?.kind === 'field' && !notedHere(only.cents)) {
     const field = FROM_INTAKE[target.field];
-    if (field && only.cents !== target.previousCents)
+    // Knowing which field is corrected never skips that field's own checks: "$9,000 a month
+    // before taxes" is not take-home pay (Codex PR #58). The person is asked instead.
+    const evidence = only.clause.trim();
+    const { problem, expression } = factProblem(input, target.field, only.cents / 100, evidence);
+    if (problem && expression && ASK_ABOUT.includes(problem)) {
+      const ask = questionFor(target.field, problem, expression);
+      if (!turn.reply.includes(ask)) questions.push(ask);
+    }
+    if (field && !problem && only.cents !== target.previousCents)
       facts.push({
         id: letterId('fact'),
         field,
         value: only.cents,
         ...(target.field.startsWith('monthly') ? { period: 'monthly' as const } : {}),
         estimated: false,
-        evidence: redactSensitive(only.clause.trim()).slice(0, MAX_EVIDENCE_CHARS),
+        evidence: redactSensitive(evidence).slice(0, MAX_EVIDENCE_CHARS),
         turnId: request.turnId,
       });
   }

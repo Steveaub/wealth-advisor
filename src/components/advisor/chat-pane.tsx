@@ -126,13 +126,20 @@ export function ChatPane({
       const now = latest.current;
       const result = replyActions(turn, text, new Date(), app, now, letterId);
       for (const action of result.actions) dispatch(action);
-      dispatch({ type: 'addTurn', role: 'advisor', text: turn.reply, mode: turn.mode });
+      // When part of the reply was left out as stale, the bubble says what was actually applied
+      // (one explanation, no "I noted…" for a correction that was not applied).
+      dispatch({
+        type: 'addTurn',
+        role: 'advisor',
+        text: result.reply ?? turn.reply,
+        mode: turn.mode,
+      });
       if (turn.intents.length) onIntents(turn.intents);
       const changed = now.goals !== app.goals || now.ledger !== app.ledger;
       setError(
         [
           result.stale
-            ? 'Something you noted changed while the advisor was replying, so its notes for that were left out. Please say it again.'
+            ? ''
             : changed
               ? 'Your details changed while the advisor was replying, so figures in this reply may be out of date. Ask again for current figures.'
               : '',

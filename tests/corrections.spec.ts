@@ -111,7 +111,14 @@ test('a late reply never overrides a value typed in the form meanwhile', async (
   release();
   await show(page, 'Chat');
   await expect(page.getByTestId(T.advisorBubble)).toHaveCount(replies());
-  await expect(page.getByText(/changed while the advisor was replying/)).toBeVisible();
+  // The reply says what actually happened, once, and never that $15,000 was noted (Codex PR #58).
+  const reply = page.getByTestId(T.advisorBubble).last();
+  await expect(reply).toContainText(
+    'Your information changed while I was responding, so I didn’t apply the earlier $15,000 correction. Your newer entry remains in place.',
+  );
+  await expect(reply).not.toContainText('I noted');
+  await expect(reply).not.toContainText('confirm it');
+  await expect(page.getByText(/changed while/)).toHaveCount(1);
   // The older $15,000 is not offered, and the typed $14,000 stays: $14,000 / $5,000.
   await expect(page.getByTestId(T.reviewCard)).toHaveCount(0);
   await expect(await runway(page)).toHaveText('2.8');
