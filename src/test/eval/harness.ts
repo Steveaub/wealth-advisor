@@ -13,6 +13,7 @@ import { answerLine } from '@/lib/intake/response-selection';
 import { requestSchema } from '@/lib/intake/contracts';
 import { groundingSources, isGrounded, quantities } from '@/lib/intake/grounding';
 import { FIELD_SPECS, type FactField } from '@/lib/profile/facts';
+import type { Goal } from '@/lib/profile/goals';
 import { activeComparison } from '@/lib/state/compare';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
@@ -57,6 +58,8 @@ export type Act =
   | 'chooseRecommended'
   /** Choose on the Plan view for a named option. */
   | { choose: string }
+  /** "Save goal" in Edit goal details for the home goal, with these fields changed. */
+  | { editGoal: Partial<Pick<Goal, 'targetCents' | 'savedCents' | 'targetMonth' | 'home'>> }
   /** Accept on every proposed step in the Plan view. */
   | 'acceptAll'
   /** The primary button on the confirmation card in the chat. */
@@ -140,6 +143,19 @@ export interface Expectation {
   coverage?: number;
   /** Month each named home option has the cash ready. */
   homeReady?: Record<string, number>;
+  /**
+   * The active home goal at the end, exactly as Edit goal details shows it (cents; null =
+   * not set), its status, and whether a change to it is still waiting for review.
+   */
+  homeGoal?: {
+    status?: Goal['status'];
+    targetCents?: number | null;
+    savedCents?: number | null;
+    currentHousingCents?: number | null;
+    ownerHousingCents?: number | null;
+    targetMonth?: string | null;
+    pendingRevision?: boolean;
+  } | null;
 }
 
 export interface Conversation {
@@ -310,7 +326,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
 
     // Exactly what the chat does with a reply.
     app = dispatch(app, { type: 'addTurn', role: 'user', text: turn.say });
-    const proposals = proposalsFrom(advisor, turn.say, NOW, app.goals, newId);
+    const proposals = proposalsFrom(advisor, turn.say, NOW, app.goals, newId, app.goalRevisions);
     if (proposals.facts.length)
       app = dispatch(app, { type: 'proposeFacts', facts: proposals.facts });
     for (const goal of proposals.goals) app = dispatch(app, { type: 'upsertGoal', goal });
@@ -397,6 +413,24 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
         ];
         if (facts.length) app = dispatch(app, { type: 'discardFacts', ids: facts });
         if (goals.length) app = dispatch(app, { type: 'discardGoals', ids: goals });
+      } else if (typeof act === 'object' && 'editGoal' in act) {
+        // "Save goal" in Edit goal details: the form sends every field it shows.
+        const goal = app.goals.find((g) => g.kind === 'home' && g.status !== 'discarded');
+        if (goal)
+          app = dispatch(app, {
+            type: 'updateGoal',
+            id: goal.id,
+            patch: {
+              targetCents: goal.targetCents,
+              savedCents: goal.savedCents,
+              targetMonth: goal.targetMonth,
+              home: {
+                currentHousingCents: goal.home?.currentHousingCents ?? null,
+                ownerHousingCents: goal.home?.ownerHousingCents ?? null,
+              },
+              ...act.editGoal,
+            },
+          });
       } else if (act === 'chooseRecommended' || typeof act === 'object') {
         const id =
           typeof act === 'object'
@@ -458,6 +492,32 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
       context.freedom.status === 'ready' ? context.freedom.lifestyleCoverageMonthsPerYear : null;
     if (got !== want.coverage)
       failed.push({ check: 'freedom', detail: `coverage: wanted ${want.coverage}, got ${got}` });
+  }
+  if (want.homeGoal !== undefined) {
+    const g = app.goals.find((x) => x.kind === 'home' && x.status !== 'discarded');
+    const got = g
+      ? {
+          status: g.status,
+          targetCents: g.targetCents,
+          savedCents: g.savedCents,
+          currentHousingCents: g.home?.currentHousingCents ?? null,
+          ownerHousingCents: g.home?.ownerHousingCents ?? null,
+          targetMonth: g.targetMonth,
+          pendingRevision: app.goalRevisions.some((r) => r.id === g.id),
+        }
+      : null;
+    if (want.homeGoal === null ? got !== null : !got)
+      failed.push({
+        check: 'goals',
+        detail: `home goal: wanted ${JSON.stringify(want.homeGoal)}, got ${JSON.stringify(got)}`,
+      });
+    else if (want.homeGoal && got)
+      for (const [k, v] of Object.entries(want.homeGoal))
+        if (got[k as keyof typeof got] !== v)
+          failed.push({
+            check: 'goals',
+            detail: `home goal ${k}: wanted ${v}, got ${got[k as keyof typeof got]}`,
+          });
   }
   for (const [id, month] of Object.entries(want.homeReady ?? {})) {
     const got =

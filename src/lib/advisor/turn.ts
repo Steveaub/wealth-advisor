@@ -19,6 +19,7 @@ import { scriptedTurn } from './script';
 import { locateFact, requestExpression } from '@/lib/intake/money-meaning';
 import { CONFIRMED_BASIS, answerLine, answerTopic } from '@/lib/intake/response-selection';
 import { proposalsFrom } from '@/components/advisor/advisor-bridge';
+import { homeGoalDetails } from './home-details';
 import { createAppReducer, defaultDeps, letterId, type StoreState } from '@/lib/state/reducer';
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
   not_configured: 'Gemini is not set up on this server',
@@ -134,6 +135,38 @@ function parsedRequests(turn: AdvisorTurn, request: TurnRequest): AdvisorTurn {
 }
 
 /**
+ * Adds the home-goal details the person stated (P3) as proposals for their one home goal, in
+ * every mode. An amount used as a home detail is not also a fact ("rent is $2,000 a month" is
+ * not necessities), and an amount that cannot be used as said gets one question.
+ */
+function withHomeDetails(turn: AdvisorTurn, request: TurnRequest): AdvisorTurn {
+  const found = homeGoalDetails(
+    request.message,
+    contextForRequest(request),
+    turn.goals,
+    request.turnId,
+  );
+  if (!found.goals.length && !found.question) return turn;
+  const facts = turn.facts.filter((f) => {
+    if (typeof f.value !== 'number') return true;
+    const e = locateFact(request.message, f.field, f.value, f.evidence);
+    return !e || e === 'ambiguous' || !found.claimed.includes(e.start);
+  });
+  const goals = [...turn.goals, ...found.goals].slice(0, 4);
+  // The local fallback's generic reply would say it understood nothing; say what was noted.
+  const nothingElse =
+    turn.mode === 'local' && !turn.facts.length && !turn.goals.length && !turn.intents.length;
+  const noted = found.goals.length
+    ? 'I’ve noted the home details you gave for you to review. Nothing changes until you confirm them.'
+    : '';
+  const reply = (nothingElse ? [noted, found.question] : [turn.reply, found.question])
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, 1800);
+  return advisorTurnSchema.parse({ ...turn, facts, goals, reply });
+}
+
+/**
  * The engine view the person will see once this turn's reply arrives: the validated wire state
  * with this turn's notes added as provisional (exactly as the chat dispatches them, through the
  * same bridge and reducer) and any amount to try shown as an option. Nothing is stored: this is
@@ -148,7 +181,7 @@ export function contextAfterTurn(
   try {
     const { app, customAmountCents } = appFromWire(request.advisor);
     const reducer = createAppReducer({ ...defaultDeps, now: () => now });
-    const p = proposalsFrom(turn, request.message, now, app.goals, letterId);
+    const p = proposalsFrom(turn, request.message, now, app.goals, letterId, app.goalRevisions);
     let s: StoreState = { app, notices: [], hydrated: true };
     if (p.facts.length) s = reducer(s, { type: 'proposeFacts', facts: p.facts });
     for (const goal of p.goals) s = reducer(s, { type: 'upsertGoal', goal });
@@ -197,13 +230,17 @@ export function advisorTurn(
   now = new Date(),
 ): AdvisorTurn {
   if (intake.mode === 'gemini')
-    return withAnswer(parsedRequests(fromIntake(intake, now), request), request, now);
+    return withAnswer(
+      withHomeDetails(parsedRequests(fromIntake(intake, now), request), request),
+      request,
+      now,
+    );
   const reason = request.providerConsent ? intake.fallbackReason : undefined;
   // The scripted guided journeys (and the frozen demo) keep their fixed replies.
   const scripted = scriptedTurn(request.message, request.turnId);
   if (!scripted) {
     const local = fromIntake(reason ? intake : { ...intake, fallbackReason: undefined }, now);
-    return withAnswer(parsedRequests(local, request), request, now);
+    return withAnswer(withHomeDetails(parsedRequests(local, request), request), request, now);
   }
   if (!reason) return scripted;
   return {

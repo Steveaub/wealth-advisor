@@ -1,6 +1,6 @@
 import { goalFromProposals } from '@/lib/advisor/context';
 import type { AdvisorTurn, ProposedGoal } from '@/lib/advisor/contracts';
-import { MAX_EVIDENCE_CHARS, redactSensitive } from '@/lib/profile/facts';
+import { MAX_EVIDENCE_CHARS, isOpaqueRef, redactSensitive } from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
 import { DEMO_PLAN_START } from '@/lib/state/derive';
 import type { ProposedFact } from '@/lib/state/reducer';
@@ -16,6 +16,11 @@ export function proposalsFrom(
   now: Date,
   existingGoals: readonly Goal[],
   newId: (prefix: string) => string,
+  /**
+   * Changes to confirmed goals still waiting for review. A further detail is laid over the
+   * pending change, not the confirmed goal, so an earlier unconfirmed detail is never lost.
+   */
+  revisions: readonly Goal[] = [],
 ): { facts: ProposedFact[]; goals: Goal[]; rejected: number } {
   const quoted = <T extends { evidence: string }>(x: T) => message.includes(x.evidence);
   // Ids are re-issued locally (letters only) so nothing stored can look like an identifier.
@@ -28,14 +33,17 @@ export function proposalsFrom(
   }));
   const byId = new Map<string, ProposedGoal[]>();
   for (const g of turn.goals.filter(quoted)) byId.set(g.id, [...(byId.get(g.id) ?? []), g]);
-  const goals = [...byId.values()].map((proposals) =>
-    mergeGoal(
-      existingGoals.find((g) => g.id === proposals[0].id),
-      proposals,
-      now,
-      existingGoals.length + 1,
-    ),
-  );
+  const goals = [...byId.values()].map((proposals) => {
+    const id = proposals[0].id;
+    const existing = revisions.find((g) => g.id === id) ?? existingGoals.find((g) => g.id === id);
+    // A new goal's id is re-issued (letters only) unless it is already a safe opaque reference
+    // such as the scripted "goal:home". A server UUID can hold nine digits in a row, which the
+    // advisor state refuses as a possible account number, silently dropping the engine view
+    // from every later turn.
+    const goalId = existing || isOpaqueRef(id) ? id : newId('goal');
+    const fresh = proposals.map((p) => ({ ...p, id: goalId }));
+    return mergeGoal(existing, fresh, now, existingGoals.length + 1);
+  });
   const rejected =
     turn.facts.length +
     turn.goals.length -

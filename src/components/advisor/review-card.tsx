@@ -5,7 +5,7 @@ import type { FinancialFact } from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
-import { factValue, fieldLabel } from './labels';
+import { factValue, fieldLabel, goalDetails } from './labels';
 
 /**
  * S2/S3 batch review: one "Looks right" confirms every noted fact and goal; "Edit" lets the person
@@ -48,11 +48,15 @@ export function ReviewCard({
                 {current ? 'Change to goal' : 'Goal'}: {g.name}
               </strong>
               {g.targetCents !== null && ` · ${money(g.targetCents)}`}
+              {goalDetails(g) && (
+                <span data-testid={TEST_IDS.goalDetails}> · {goalDetails(g)}</span>
+              )}
               {current && (
                 <div className={styles.pending} data-testid={TEST_IDS.pendingChange}>
                   Pending change. Your confirmed goal
-                  {current.targetCents !== null && ` (${money(current.targetCents)})`} stays in use
-                  until you confirm.
+                  {current.targetCents !== null && ` (${money(current.targetCents)})`}
+                  {goalDetails(current) && ` (${goalDetails(current)})`} stays in use until you
+                  confirm.
                 </div>
               )}
               {g.evidence && <span className={styles.muted}> — “{g.evidence}”</span>}

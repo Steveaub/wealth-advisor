@@ -101,3 +101,15 @@ Four kinds of information, kept distinct in every answer:
 - **Recommendations:** unchanged; a plan step can be accepted only from confirmed inputs.
 
 When an input is missing, the line names it ("It still needs emergency cash, necessities…") and gives no figure. When the app gives an answer line, a model sentence that says the answer cannot be worked out, or gives its own duration, is dropped.
+
+## H. Home-goal details from conversation
+
+`homeGoalDetails` (`src/lib/advisor/home-details.ts`) reads three details for the one home goal, each from its amount's own clause. It never computes or converts:
+
+| Goal field | Read from | Never |
+| --- | --- | --- |
+| `savedCents` | home words with a balance verb ("We've saved $20,000 toward the down payment") | a contribution this month, a wish or target ("need $60,000"), a price ("costs $400,000"), emergency money ("house emergency fund") |
+| `home.currentHousingCents` | rent words with a monthly period | an amount without a monthly period (asked about) |
+| `home.ownerHousingCents` | after-purchase and housing words with a monthly period; always the person's estimate | converted from a yearly or weekly figure |
+
+Each detail is a goal proposal: a new goal is reviewed with it, and a change to a confirmed goal waits as a pending change until "Looks right". The goal's target month is never inferred from words like "in three years". Home money is never emergency cash (`L`) or eligible investments (`P`); see section B.

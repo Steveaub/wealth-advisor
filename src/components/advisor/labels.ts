@@ -1,4 +1,5 @@
 import type { FactField, FinancialFact } from '@/lib/profile/facts';
+import type { Goal } from '@/lib/profile/goals';
 import { money } from '@/components/format';
 
 /** Plain-language names for every fact field, used in "Needs: …" and review cards. */
@@ -62,3 +63,20 @@ export function factValue(f: Pick<FinancialFact, 'field' | 'value' | 'period'>):
 
 /** One decimal, as the spec displays runway and funded months. */
 export const oneDecimal = (n: number) => n.toFixed(1);
+
+/**
+ * A goal's saved amount and home costs in words, for review: "saved $20,000 · rent $2,000/mo ·
+ * housing after buying $2,600/mo (estimate)". The after-purchase cost is always the person's
+ * estimate. Empty when none is set.
+ */
+export function goalDetails(g: Pick<Goal, 'savedCents' | 'home'>): string {
+  return [
+    g.savedCents !== null ? `saved ${money(g.savedCents)}` : '',
+    g.home?.currentHousingCents != null ? `rent ${money(g.home.currentHousingCents)}/mo` : '',
+    g.home?.ownerHousingCents != null
+      ? `housing after buying ${money(g.home.ownerHousingCents)}/mo (estimate)`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}

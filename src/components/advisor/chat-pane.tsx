@@ -117,7 +117,14 @@ export function ChatPane({
       else if (lastMode && lastMode !== turn.mode)
         setModeNotice(`Switched to the ${MODE_LABELS[turn.mode]}.`);
       else setModeNotice('');
-      const proposals = proposalsFrom(turn, text, new Date(), app.goals, letterId);
+      const proposals = proposalsFrom(
+        turn,
+        text,
+        new Date(),
+        app.goals,
+        letterId,
+        app.goalRevisions,
+      );
       if (proposals.facts.length) dispatch({ type: 'proposeFacts', facts: proposals.facts });
       for (const goal of proposals.goals) dispatch({ type: 'upsertGoal', goal });
       dispatch({ type: 'addTurn', role: 'advisor', text: turn.reply, mode: turn.mode });
