@@ -52,6 +52,49 @@ export function proposalsFrom(
   return { facts, goals, rejected };
 }
 
+type GoalRecords = { goals: readonly Goal[]; goalRevisions: readonly Goal[] };
+
+/** Each detail a proposal can state, read from a stored goal. */
+const PROPOSED_FIELDS: Record<
+  'targetCents' | 'savedCents' | 'targetInMonths' | 'currentHousingCents' | 'ownerHousingCents',
+  (g: Goal) => unknown
+> = {
+  targetCents: (g) => g.targetCents,
+  savedCents: (g) => g.savedCents,
+  targetInMonths: (g) => g.targetMonth,
+  currentHousingCents: (g) => g.home?.currentHousingCents ?? null,
+  ownerHousingCents: (g) => g.home?.ownerHousingCents ?? null,
+};
+
+/**
+ * Goals this turn proposes a value for that changed, in that same value, while the reply was on
+ * its way (Codex PR #57): say the person edited the rent in Edit goal details after sending a
+ * rent correction. Which value is meant cannot be told, so the proposal is left out and the
+ * person is asked to say it again. A field the turn does not mention never counts: the proposal
+ * is merged over the current goal, so the person's newer edits to other fields are kept.
+ */
+export function staleGoalIds(
+  turn: Pick<AdvisorTurn, 'goals'>,
+  sent: GoalRecords,
+  current: GoalRecords,
+): Set<string> {
+  const view = (s: GoalRecords, id: string) =>
+    s.goalRevisions.find((g) => g.id === id) ?? s.goals.find((g) => g.id === id);
+  const stale = new Set<string>();
+  for (const p of turn.goals) {
+    const was = view(sent, p.id);
+    const is = view(current, p.id);
+    if (was === is) continue;
+    // Created or removed meanwhile: nothing safe to merge with.
+    if (!was || !is) stale.add(p.id);
+    else
+      for (const [field, read] of Object.entries(PROPOSED_FIELDS))
+        if (p[field as keyof typeof PROPOSED_FIELDS] !== undefined && read(was) !== read(is))
+          stale.add(p.id);
+  }
+  return stale;
+}
+
 /**
  * A provisional goal with the newly mentioned details laid over what the person already has.
  * Unmentioned amounts keep their earlier value (or stay null, never 0); the merged goal goes

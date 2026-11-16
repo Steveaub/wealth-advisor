@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { proposalsFrom } from '@/components/advisor/advisor-bridge';
+import { proposalsFrom, staleGoalIds } from '@/components/advisor/advisor-bridge';
 import { goalDetails } from '@/components/advisor/labels';
 import type { AdvisorContext } from '@/lib/advisor/engine-context';
 import { homeGoalDetails } from '@/lib/advisor/home-details';
@@ -69,8 +69,32 @@ describe('reading home-goal details', () => {
     'We have not saved $20,000 for the house.',
     'Our house emergency fund is $6,000.',
     'We have $12,000 in emergency savings.',
+    // Codex PR #57 (8bd6334 read each of these as money saved for the home).
+    'We have found a house priced at $400,000.',
+    'We’ve set aside $500 for the down payment this month.',
+    'We have $12,000 in emergency savings rather than a down payment.',
+    'Rather than a down payment, we have $12,000 for emergencies.',
+    'The house is listed at $350,000.',
   ])
     it(`nothing for “${message}”`, () => expect(read(message).goals).toEqual([]));
+
+  for (const [message, saved] of [
+    // Positive controls: money stated as already saved or held for the home.
+    ['We have $12,000 in emergency savings and $20,000 saved for the house.', 2_000_000],
+    ['Our down payment savings are $25,000.', 2_500_000],
+    ['For the house we have about $18,000.', 1_800_000],
+    ['The house is listed at $350,000 and we have $40,000 for the down payment.', 4_000_000],
+  ] as const)
+    it(`saved ${saved / 100} for “${message}”`, () =>
+      expect(values(message)).toEqual({ savedCents: saved }));
+
+  it('a contribution is asked about, unless the turn already offers to record it', () => {
+    const said = 'We’ve set aside $500 for the down payment this month.';
+    expect(read(said).question).toMatch(/haven’t noted the \$500 as saved for the home/);
+    expect(read('We save $500 a month for the house.').question).toMatch(/in total now\?/);
+    // A report card for that amount is the existing contribution workflow: no second question.
+    expect(homeGoalDetails(said, ctx(), [], 'turn_a', [50_000]).question).toBeNull();
+  });
 
   it('a missing or other period is asked about, never assumed or converted', () => {
     expect(read('Our rent is $2,000.').question).toBe('Is the $2,000 rent per month?');
@@ -199,6 +223,46 @@ describe('the goal reducer and bridge keep one canonical goal', () => {
       savedCents: 2_000_000,
       status: 'confirmed',
     });
+  });
+
+  it('a reply that arrives after a form edit keeps the newer target (Codex PR #57)', () => {
+    const sent = start();
+    // The target changes in Edit goal details while the rent correction is on its way.
+    const now = play(sent, {
+      type: 'updateGoal',
+      id: 'goal_home',
+      patch: { targetCents: 7_000_000 },
+    }).app;
+    const turn = {
+      goals: [
+        {
+          id: 'goal_home',
+          kind: 'home' as const,
+          name: 'Buy a home',
+          currentHousingCents: 210_000,
+          evidence: 'rent is $2,100 a month',
+          turnId: 't',
+        },
+      ],
+    };
+    expect(staleGoalIds(turn, sent, now).size).toBe(0);
+    let app = play(now, {
+      type: 'upsertGoal',
+      goal: detail(now, 'rent is $2,100 a month', turn.goals[0]),
+    }).app;
+    app = play(app, { type: 'confirmGoals', ids: ['goal_home'] }).app;
+    expect(app.goals[0]).toMatchObject({
+      targetCents: 7_000_000,
+      home: { currentHousingCents: 210_000 },
+      status: 'confirmed',
+    });
+    // The same field changed meanwhile: which value is meant cannot be told, so it fails closed.
+    const rentEdited = play(sent, {
+      type: 'updateGoal',
+      id: 'goal_home',
+      patch: { home: { currentHousingCents: 220_000, ownerHousingCents: null } },
+    }).app;
+    expect([...staleGoalIds(turn, sent, rentEdited)]).toEqual(['goal_home']);
   });
 
   it('“Not right” drops only the pending change', () => {

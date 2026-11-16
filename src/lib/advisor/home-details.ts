@@ -1,6 +1,10 @@
-import { BUCKET_WORDS } from '@/lib/intake/bucket-words';
 import { sentences } from '@/lib/intake/grounding';
-import { isContribution, moneyExpressions, type MoneyExpression } from '@/lib/intake/money-meaning';
+import {
+  designates,
+  isContribution,
+  moneyExpressions,
+  type MoneyExpression,
+} from '@/lib/intake/money-meaning';
 import type { AdvisorTurn, ProposedGoal } from './contracts';
 import type { AdvisorContext } from './engine-context';
 
@@ -23,16 +27,35 @@ import type { AdvisorContext } from './engine-context';
 
 export type HomeDetail = 'savedCents' | 'currentHousingCents' | 'ownerHousingCents';
 
-const HELD = /\b(?:saved|have|has|got|set aside|put aside|put away|sitting|holds?)\b/i;
+/*
+ * A savings balance must be stated as money already saved or held, by the amount's own words
+ * (Codex PR #57): a verb of holding right before it ("we've saved $20,000", "we have $15,000"),
+ * a saving word right after it ("$15,000 saved"), or a savings noun stated as that amount ("our
+ * down payment savings are $20,000"). "We have found a house priced at $400,000" is none of them.
+ */
+const QUALIFIER = String.raw`(?:(?:about|around|roughly|over|almost|nearly|just|already|only|close to)\s+)*`;
+const HELD_BEFORE = new RegExp(
+  String.raw`\b(?:saved(?:\s+up)?|have|has|got|holding|hold|set aside|put aside|put away|sitting on)\s+${QUALIFIER}$`,
+  'i',
+);
+const HELD_AFTER =
+  /^\s*(?:already\s+)?(?:saved|set aside|put aside|put away|in savings|sitting)\b/i;
+const SAVINGS_IS = new RegExp(
+  String.raw`\b(?:savings|saved|fund|set aside)\s+(?:(?:is|are|was|of|at|totals?|stands? at|comes? to|now)\s+)+${QUALIFIER}$`,
+  'i',
+);
+/** A price, a value, a target or a shortfall: never money already saved. */
+const NOT_A_BALANCE =
+  /\b(?:pric\w*|costs?|costing|worth|valued?|value|appraised|list(?:ed|ing)|asking|offer\w*|for sale|sells?|selling|sold|need(?:s|ed)?|requires?|required|target\w*|goal|aim|wants?|short|remaining|left to|to go|more)\b/i;
+/** Money moved in a time window or as a recurring flow: a contribution, not today's total. */
+const MOVING =
+  /\b(?:set aside|put aside|put away|put|moved|added|transferred|deposited|contributed|saved|saving|save|saves)\b/i;
+const WINDOW =
+  /\b(?:this|last|each|every)\s+(?:month|year|week|paycheck|pay ?period)\b|\btoday\b|\byesterday\b/i;
 const RENT = /\b(?:rent|rental)\b/i;
 const AFTER =
   /\b(?:after (?:we |i )?(?:buy|buying|bought|purchas\w*|the purchase|move in|moving in)|once (?:we|i) (?:buy|own|move in|purchase)|when (?:we|i) (?:buy|own)|as (?:home)?owners?|owning)\b/i;
 const HOUSING = /\b(?:housing|mortgage|payments?|costs?|cost|ownership|own)\b/i;
-/** "Our house emergency fund": emergency money (PR #55), never the home's savings. */
-const HOME_EMERGENCY = new RegExp(
-  `(?:${BUCKET_WORDS.home.source})\\s+(?:${BUCKET_WORDS.emergency.source})`,
-  'i',
-);
 
 const LABELS: Record<HomeDetail, string> = {
   savedCents: 'saved for the home',
@@ -46,10 +69,18 @@ function inQuestion(message: string, e: MoneyExpression): boolean {
   return !!s && s.text.trim().endsWith('?');
 }
 
-type Reading = { detail: HomeDetail; e: MoneyExpression } | { ask: string; e: MoneyExpression };
+type Reading =
+  | { detail: HomeDetail; e: MoneyExpression }
+  | { ask: string; e: MoneyExpression; contribution?: true };
+
+/** Where the amount stands in its own clause: the words just before it and just after it. */
+function around(e: MoneyExpression) {
+  const at = e.clause.lastIndexOf(e.text);
+  return { before: e.clause.slice(0, at), after: e.clause.slice(at + e.text.length) };
+}
 
 /** What one amount says about the home goal, if anything. */
-function read(message: string, e: MoneyExpression): Reading | null {
+function read(message: string, e: MoneyExpression, reported: readonly number[]): Reading | null {
   const c = e.clause;
   if (e.negated || inQuestion(message, e)) return null;
   const monthly = (detail: HomeDetail): Reading =>
@@ -64,17 +95,30 @@ function read(message: string, e: MoneyExpression): Reading | null {
         };
   if (AFTER.test(c) && HOUSING.test(c)) return monthly('ownerHousingCents');
   if (RENT.test(c) && !e.hypothetical) return monthly('currentHousingCents');
+
+  // Saved for the home: the clause must name the home positively, and an explicit emergency
+  // designation wins in either order ("$12,000 in emergency savings rather than a down
+  // payment", "for the house, not emergencies… $12,000 for emergencies"), Codex PR #57.
+  if (!designates(c, 'home') || designates(c, 'emergency')) return null;
+  if (e.hypothetical || e.aspirational) return null;
+  const { before, after } = around(e);
+  // Money added this month, or every month, is a contribution: it never replaces the total. The
+  // existing report card records it when the turn offers one; otherwise the person is asked.
   if (
-    BUCKET_WORDS.home.test(c) &&
-    !HOME_EMERGENCY.test(c) &&
-    HELD.test(c) &&
-    e.period === null &&
-    !isContribution(e) &&
-    !e.hypothetical &&
-    !e.aspirational
+    (isContribution(e) || e.movedInWindow || WINDOW.test(c) || e.period !== null) &&
+    MOVING.test(c)
   )
-    return { detail: 'savedCents', e };
-  return null;
+    return reported.includes(e.cents)
+      ? null
+      : {
+          ask: `I haven’t noted the ${e.text} as saved for the home: it sounds like money added, and the home goal keeps the total saved. How much is saved for the home in total now?`,
+          e,
+          contribution: true,
+        };
+  if (e.period !== null || NOT_A_BALANCE.test(c)) return null;
+  return HELD_BEFORE.test(before) || HELD_AFTER.test(after) || SAVINGS_IS.test(before)
+    ? { detail: 'savedCents', e }
+    : null;
 }
 
 export interface HomeDetails {
@@ -99,9 +143,11 @@ export function homeGoalDetails(
   context: AdvisorContext | null,
   turnGoals: AdvisorTurn['goals'],
   turnId: string,
+  /** Amounts this turn already offers to record as a contribution (a report card). */
+  reported: readonly number[] = [],
 ): HomeDetails {
   const readings = moneyExpressions(message)
-    .map((e) => read(message, e))
+    .map((e) => read(message, e, reported))
     .filter((r): r is Reading => r !== null);
   if (!readings.length) return NONE;
 

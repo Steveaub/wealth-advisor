@@ -145,6 +145,7 @@ function withHomeDetails(turn: AdvisorTurn, request: TurnRequest): AdvisorTurn {
     contextForRequest(request),
     turn.goals,
     request.turnId,
+    turn.intents.flatMap((i) => (i.type === 'draft_report' ? [i.amountCents] : [])),
   );
   if (!found.goals.length && !found.question) return turn;
   const facts = turn.facts.filter((f) => {

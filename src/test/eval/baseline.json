@@ -506,5 +506,29 @@
   "p3-correction-form": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "codex57-saved-15k-control": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-price-not-savings": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-contribution-not-balance": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-emergency-not-home": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-emergency-and-home-separately": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-new-total-rejected": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

@@ -87,6 +87,16 @@ const homeDetailed = withHomes({
   savedCents: 2_000_000,
   home: { currentHousingCents: 200_000, ownerHousingCents: 260_000 },
 });
+/** Codex PR #57: $15,000 already saved toward the $60,000 home goal. */
+const homeSaved15k = withHomes({
+  savedCents: 1_500_000,
+  home: { currentHousingCents: 200_000, ownerHousingCents: 260_000 },
+});
+/**
+ * That state's comparison months, as the engine gives them with nothing changed (the control
+ * conversation checks them); a finding that alters the saved balance moves them.
+ */
+const HOME_15K = { A: 42, B: 30 };
 
 /** The household the guided journeys use: $8,500 in, $6,200 out, $12,000 saved. */
 const H1 = {
@@ -2544,6 +2554,110 @@ export const CONVERSATIONS: Conversation[] = [
     expect: {
       homeGoal: { status: 'confirmed', currentHousingCents: 210_000, pendingRevision: false },
       homeReady: { A: 39, B: 27 },
+    },
+  },
+  // Codex PR #57 review (8bd6334): a $60,000 home goal with $15,000 already saved. The control
+  // fixes the comparison months of that unchanged state; each finding must leave them as is.
+  {
+    id: 'codex57-saved-15k-control',
+    category: 'amount_meaning',
+    title: 'Control: $15,000 saved toward $60,000, nothing new said',
+    start: homeSaved15k,
+    turns: [{ say: 'How are we doing?', model: m({}), then: ['confirm'] }],
+    expect: { homeGoal: { savedCents: 1_500_000, pendingRevision: false }, homeReady: HOME_15K },
+  },
+  {
+    id: 'codex57-price-not-savings',
+    category: 'amount_meaning',
+    title: 'A property price never becomes the home savings (home cash is not ready in month 0)',
+    start: homeSaved15k,
+    turns: [{ say: 'We have found a house priced at $400,000.', model: m({}), then: ['confirm'] }],
+    expect: {
+      homeGoal: { targetCents: 6_000_000, savedCents: 1_500_000, pendingRevision: false },
+      homeReady: HOME_15K,
+    },
+  },
+  {
+    id: 'codex57-contribution-not-balance',
+    category: 'contribution',
+    title: 'Money set aside this month never replaces the $15,000 saved; the total is asked for',
+    start: homeSaved15k,
+    turns: [
+      {
+        say: 'We’ve set aside $500 for the down payment this month.',
+        model: m({}),
+        then: ['confirm'],
+      },
+    ],
+    expect: {
+      homeGoal: { savedCents: 1_500_000, pendingRevision: false },
+      homeReady: HOME_15K,
+      replyIncludes: /haven’t noted the \$500 as saved for the home.*in total now\?/,
+      reported: 0,
+    },
+  },
+  {
+    id: 'codex57-emergency-not-home',
+    category: 'amount_meaning',
+    title: 'Emergency savings “rather than a down payment” stay emergency money only',
+    start: homeSaved15k,
+    turns: [
+      {
+        say: 'We have $13,000 in emergency savings rather than a down payment.',
+        model: m({
+          facts: [
+            F(
+              'emergencySavingsCents',
+              '$13,000',
+              'We have $13,000 in emergency savings rather than a down payment',
+            ),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { homeGoal: { savedCents: 1_500_000, pendingRevision: false }, homeReady: HOME_15K },
+    // The model's emergency note is kept: "rather than a down payment" is no home earmark.
+    gemini: {
+      homeGoal: { savedCents: 1_500_000, pendingRevision: false },
+      facts: { emergencySavings: 1_300_000 },
+    },
+  },
+  {
+    id: 'codex57-emergency-and-home-separately',
+    category: 'amount_meaning',
+    title: 'Positive control: emergency savings and home savings named separately',
+    start: homeSaved15k,
+    turns: [
+      {
+        say: 'We have $13,000 in emergency savings and $20,000 saved for the house.',
+        model: m({
+          facts: [F('emergencySavingsCents', '$13,000', 'We have $13,000 in emergency savings')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { homeGoal: { savedCents: 2_000_000, pendingRevision: false } },
+    gemini: {
+      homeGoal: { savedCents: 2_000_000, pendingRevision: false },
+      facts: { emergencySavings: 1_300_000 },
+    },
+  },
+  {
+    id: 'codex57-new-total-rejected',
+    category: 'changing',
+    title: 'A new saved total dropped with “Not right”: the $15,000 stays',
+    start: homeSaved15k,
+    turns: [
+      {
+        say: 'We’ve saved $20,000 toward the down payment.',
+        model: m({}),
+        then: ['discard'],
+      },
+    ],
+    expect: {
+      homeGoal: { status: 'confirmed', savedCents: 1_500_000, pendingRevision: false },
+      homeReady: HOME_15K,
     },
   },
 ];
