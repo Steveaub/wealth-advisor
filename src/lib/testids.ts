@@ -21,6 +21,8 @@ export const TEST_IDS = {
   confirmNo: 'confirm-no',
   reviewConfirmAll: 'review-confirm-all',
   pendingChange: 'pending-change',
+  /** A pending note that replaced an earlier unconfirmed note (P1b). */
+  replacedNote: 'replaced-note',
   goalDetails: 'goal-details',
   // Steps 3–4 · Picture
   todaySpending: 'today-spending',

@@ -58,6 +58,21 @@ export const advisorTurnSchema = z
     reply: z.string().max(1800),
     facts: z.array(proposedFactSchema).max(15),
     goals: z.array(proposedGoalSchema).max(4),
+    /**
+     * Pending notes this message contradicts (P1b): decided by the app's own checks, never by
+     * the model. The browser withdraws only notes that are still pending when the reply lands.
+     */
+    withdrawals: z
+      .array(
+        z
+          .object({
+            factId: z.string().min(1).max(120),
+            reason: z.enum(['wrong_bucket', 'unclear_bucket', 'total_not_component']),
+          })
+          .strict(),
+      )
+      .max(8)
+      .optional(),
     intents: z
       .array(
         z.discriminatedUnion('type', [

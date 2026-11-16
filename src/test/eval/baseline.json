@@ -530,5 +530,53 @@
   "codex57-new-total-rejected": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "p1b-pending-corrected": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-pending-corrected-confirmed": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-confirmed-corrected-pending": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-confirmed-corrected-approved": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-confirmed-corrected-rejected": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-rejected-then-restated": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-emergency-to-home": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-total-not-necessities": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-two-corrections": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-ambiguous-correction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-repeat-not-correction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p1b-additional-not-replacement": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

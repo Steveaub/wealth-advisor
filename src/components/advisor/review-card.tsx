@@ -71,6 +71,10 @@ export function ReviewCard({
         })}
         {facts.map((f) => {
           const current = ledger.find((x) => x.field === f.field && x.status === 'confirmed');
+          // The unconfirmed note this one replaced (P1b); it stays in the ledger, unused.
+          const replaced = ledger.find(
+            (x) => x.supersededBy === f.id && x.status === 'superseded' && !x.confirmedAt,
+          );
           return (
             <li key={f.id}>
               <strong>
@@ -82,6 +86,12 @@ export function ReviewCard({
                 <div className={styles.pending} data-testid={TEST_IDS.pendingChange}>
                   Pending change: {factValue(current)} → {factValue(f)}. Your current value stays in
                   use until you confirm.
+                </div>
+              )}
+              {!current && replaced && (
+                <div className={styles.pending} data-testid={TEST_IDS.replacedNote}>
+                  {fieldLabel(f.field)}: {factValue(replaced)} → {factValue(f)}. Replaces your
+                  earlier note; awaiting your confirmation.
                 </div>
               )}
               {editing && (

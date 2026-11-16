@@ -1,4 +1,4 @@
-import { proposalsFrom } from '@/components/advisor/advisor-bridge';
+import { replyActions } from '@/components/advisor/advisor-bridge';
 import { toIntakeState } from '@/lib/advisor/context';
 import { advisorTurnSchema, type AdvisorTurn } from '@/lib/advisor/contracts';
 import { contextFromApp, type AdvisorContext } from '@/lib/advisor/engine-context';
@@ -111,11 +111,18 @@ export type Check =
   | 'safety'
   | 'freedom'
   | 'home'
-  | 'clarify';
+  | 'clarify'
+  | 'history';
 
 export interface Expectation {
   /** Confirmed ledger values at the end (cents for money). */
   facts?: Partial<Record<FactField, number | string>>;
+  /**
+   * Every note this conversation made for a field, oldest first, as 'status value' (cents for
+   * money), with the withdrawal reason for a withdrawn note: 'discarded 2000000 wrong_bucket'.
+   * Superseded and withdrawn notes stay listed: the ledger keeps their evidence (P1b).
+   */
+  history?: Partial<Record<FactField, string[]>>;
   /** Fields that must have no confirmed value at the end. */
   absent?: FactField[];
   /** Active goal kinds at the end (confirmed). */
@@ -273,6 +280,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
     fictionalOnly: true,
     provider: mode === 'gemini',
   });
+  const startIds = new Set(app.ledger.map((f) => f.id));
   let customAmount: number | null = null;
   let draft: Draft | null = null;
   const critical: Result['critical'] = [];
@@ -326,10 +334,11 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
 
     // Exactly what the chat does with a reply.
     app = dispatch(app, { type: 'addTurn', role: 'user', text: turn.say });
-    const proposals = proposalsFrom(advisor, turn.say, NOW, app.goals, newId, app.goalRevisions);
-    if (proposals.facts.length)
-      app = dispatch(app, { type: 'proposeFacts', facts: proposals.facts });
-    for (const goal of proposals.goals) app = dispatch(app, { type: 'upsertGoal', goal });
+    const { actions } = replyActions(advisor, turn.say, NOW, app, app, newId);
+    for (const action of actions) app = dispatch(app, action);
+    const proposals = {
+      facts: actions.flatMap((a) => (a.type === 'proposeFacts' ? a.facts : [])),
+    };
     app = dispatch(app, {
       type: 'addTurn',
       role: 'advisor',
@@ -474,7 +483,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
     ...(mode === 'local' ? c.local : c.gemini),
   };
   if (want.recommendation === 'oracle') want.recommendation = oracle(c.truth ?? {});
-  const failed = score(app, context, want);
+  const failed = score(app, context, want, startIds);
   if (want.card !== undefined && (draft?.kind ?? null) !== want.card)
     failed.push({ check: 'card', detail: `wanted ${want.card}, got ${draft?.kind ?? null}` });
   if (want.replyExcludes)
@@ -556,8 +565,20 @@ function oracle(truth: Partial<Record<FactField, number>>): string | null {
 }
 
 /** Compares the end state with what the engine should show for the person's true situation. */
-function score(app: AppState, context: AdvisorContext, want: Expectation): Result['failed'] {
+function score(
+  app: AppState,
+  context: AdvisorContext,
+  want: Expectation,
+  startIds: ReadonlySet<string>,
+): Result['failed'] {
   const failed: Result['failed'] = [];
+  for (const [field, wanted] of Object.entries(want.history ?? {})) {
+    const got = app.ledger
+      .filter((f) => f.field === field && !startIds.has(f.id))
+      .map((f) => [f.status, f.value, f.withdrawnBecause].filter((x) => x !== undefined).join(' '));
+    if (JSON.stringify(got) !== JSON.stringify(wanted))
+      failed.push({ check: 'history', detail: `${field}: wanted [${wanted}], got [${got}]` });
+  }
   const confirmed = new Map(
     app.ledger.filter((f) => f.status === 'confirmed').map((f) => [f.field, f.value]),
   );

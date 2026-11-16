@@ -1,9 +1,14 @@
 import { goalFromProposals } from '@/lib/advisor/context';
 import type { AdvisorTurn, ProposedGoal } from '@/lib/advisor/contracts';
-import { MAX_EVIDENCE_CHARS, isOpaqueRef, redactSensitive } from '@/lib/profile/facts';
+import {
+  MAX_EVIDENCE_CHARS,
+  isOpaqueRef,
+  redactSensitive,
+  type FinancialFact,
+} from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
 import { DEMO_PLAN_START } from '@/lib/state/derive';
-import type { ProposedFact } from '@/lib/state/reducer';
+import type { AppAction, ProposedFact } from '@/lib/state/reducer';
 
 /**
  * Turns one AdvisorTurn from /api/advisor into ledger proposals. Evidence must be the person's
@@ -93,6 +98,78 @@ export function staleGoalIds(
           stale.add(p.id);
   }
   return stale;
+}
+
+/**
+ * Fields this turn notes whose notes on record (pending or confirmed) changed while the reply
+ * was on its way (P1b with Codex PR #57's rule): a correction made meanwhile, a form entry, a
+ * confirmation or a "Not right". A reply written against the older notes could restore a value
+ * the person already replaced, so its note for that field is left out and the person is asked.
+ */
+export function staleFactFields(
+  turn: Pick<AdvisorTurn, 'facts'>,
+  sent: readonly FinancialFact[],
+  current: readonly FinancialFact[],
+): Set<string> {
+  const onRecord = (ledger: readonly FinancialFact[], field: string) =>
+    ledger
+      .filter((f) => f.field === field && (f.status === 'provisional' || f.status === 'confirmed'))
+      .map((f) => `${f.id}:${f.status}`)
+      .sort()
+      .join();
+  return new Set(
+    turn.facts
+      .map((f) => f.field)
+      .filter((field) => onRecord(sent, field) !== onRecord(current, field)),
+  );
+}
+
+type Records = GoalRecords & { ledger: readonly FinancialFact[] };
+
+/**
+ * What one reply does to the records, as the chat dispatches it (and the evaluation replays
+ * it): merged into the records as they are now, never into the copy from when the message was
+ * sent. Withdrawals apply only to notes still pending now; stale notes are left out.
+ */
+export function replyActions(
+  turn: Pick<AdvisorTurn, 'facts' | 'goals' | 'withdrawals'>,
+  message: string,
+  at: Date,
+  sent: Records,
+  current: Records,
+  newId: (prefix: string) => string,
+): { actions: AppAction[]; stale: number; rejected: number } {
+  const staleGoals = staleGoalIds(turn, sent, current);
+  const staleFacts = staleFactFields(turn, sent.ledger, current.ledger);
+  const p = proposalsFrom(
+    {
+      facts: turn.facts.filter((f) => !staleFacts.has(f.field)),
+      goals: turn.goals.filter((g) => !staleGoals.has(g.id)),
+    },
+    message,
+    at,
+    current.goals,
+    newId,
+    current.goalRevisions,
+  );
+  const pending = new Set(
+    current.ledger.filter((f) => f.status === 'provisional').map((f) => f.id),
+  );
+  const withdrawals = (turn.withdrawals ?? [])
+    .filter((w) => pending.has(w.factId))
+    .map((w) => ({ id: w.factId, reason: w.reason }));
+  const actions: AppAction[] = [
+    // Withdrawn first, so a new note for the same field replaces nothing that was withdrawn.
+    ...(withdrawals.length ? [{ type: 'withdrawFacts' as const, withdrawals }] : []),
+    ...(p.facts.length ? [{ type: 'proposeFacts' as const, facts: p.facts }] : []),
+    ...p.goals.map((goal) => ({ type: 'upsertGoal' as const, goal })),
+  ];
+  const notApplied = (turn.withdrawals?.length ?? 0) - withdrawals.length;
+  return {
+    actions,
+    stale: staleGoals.size + staleFacts.size + notApplied,
+    rejected: p.rejected,
+  };
 }
 
 /**

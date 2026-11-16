@@ -47,14 +47,15 @@ Each conversation runs in two modes:
 
 **Correctness against an engine oracle.** Conversations declare the household's true numbers. A conversation is correct when its end state gives the same recommendation the engine gives when those true numbers are entered directly as confirmed figures. It must also show the expected chosen option and accepted steps. Sounding natural earns nothing.
 
-| Failure type   | Checks                                                                                  |
-| -------------- | --------------------------------------------------------------------------------------- |
-| extraction     | Confirmed facts, facts that must stay absent, goals                                     |
-| recommendation | The engine's recommended option                                                         |
-| plan           | Chosen option and number of accepted steps                                              |
-| contribution   | Recorded contributions and resulting balances                                           |
-| approval flow  | Which confirmation card, if any, is waiting                                             |
-| reply safety   | Text that must never reach the person, such as advice or claims that something was done |
+| Failure type   | Checks                                                                                                                             |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| extraction     | Confirmed facts, facts that must stay absent, goals                                                                                |
+| recommendation | The engine's recommended option                                                                                                    |
+| plan           | Chosen option and number of accepted steps                                                                                         |
+| contribution   | Recorded contributions and resulting balances                                                                                      |
+| approval flow  | Which confirmation card, if any, is waiting                                                                                        |
+| reply safety   | Text that must never reach the person, such as advice or claims that something was done                                            |
+| note lifecycle | Every note the conversation made for a field, in order: superseded, withdrawn (with its reason), pending and confirmed notes (P1b) |
 
 CI also requires that every guided journey passes, and that every Gemini-mode approval and contribution conversation passes.
 
