@@ -34,6 +34,7 @@ export type ProseAdjustment =
   | 'question_replaced'
   | 'unsupported_cashflow_claim'
   | 'action_claim'
+  | 'contradicts_answer'
   | 'invariant_failed';
 
 /** The illustrative withdrawal assumption the freedom engine applies (FINANCIAL_RULES). */
@@ -478,6 +479,26 @@ export function claimsAction(sentence: string, state: ActionState = NO_ACTIONS):
   return false;
 }
 
+const INABILITY =
+  /\b(?:can(?:no|['’])t|can not|could(?:n['’]t| not)|unable to|not able to|(?:not |im)possible to|no way to|(?:do|does)n['’]t (?:have|know) enough\b[^.!?]{0,40}\bto)\b[^.!?]{0,60}?\b(?:calculate|compute|determine|estimate|project|predict|work out|figure out|pin down|say (?:exactly|when|how|what)|tell (?:you )?(?:exactly|when|how|what|a specific|the)|give (?:you )?(?:an? |the )?(?:exact|specific|precise|timeline|date|month|figure|number))\b/i;
+/** A duration in words or figures ("about a year", "in 18 months", "a few months"). */
+const DURATION =
+  /\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|several|a few|a couple of|\d+(?:\.\d+)?)\s+(?:years?|months?|weeks?)\b/i;
+
+/** A sentence saying the answer cannot be worked out ("I can't calculate a specific month"). */
+export function claimsInability(sentence: string): boolean {
+  return INABILITY.test(sentence);
+}
+
+/**
+ * A model sentence that would contradict the app's own answer line: one that says the answer
+ * cannot be worked out, or gives its own duration ("It could take about a year"). The answer
+ * line is the only timeline in a reply that has one.
+ */
+export function contradictsAnswer(sentence: string): boolean {
+  return claimsInability(sentence) || DURATION.test(sentence);
+}
+
 const multiset = (qs: Quantity[]) => qs.map((q) => `${q.text.trim()}|${q.unit}|${q.period}`).sort();
 
 /**
@@ -490,12 +511,17 @@ export function boundProse(
   sources: Source[],
   adjustments: Set<ProseAdjustment>,
   // Unknown unless the caller passes the deterministic status, so claims are dropped by default.
-  options: { cashflow?: CashflowStatus; actions?: ActionState } = {},
+  // `answered`: the app adds its own answer line for this question, so a model sentence that
+  // says it cannot work the answer out, or gives its own duration, contradicts it and is dropped.
+  options: { cashflow?: CashflowStatus; actions?: ActionState; answered?: boolean } = {},
 ): string {
   const cashflow = options.cashflow ?? 'incomplete';
   const actions = options.actions ?? NO_ACTIONS;
   const kept = sentences(text).filter((s) => {
-    const p = problem(s.text, sources, cashflow, actions);
+    const p =
+      options.answered && contradictsAnswer(s.text)
+        ? 'contradicts_answer'
+        : problem(s.text, sources, cashflow, actions);
     if (p) adjustments.add(p);
     return p === null;
   });

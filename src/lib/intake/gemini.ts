@@ -21,6 +21,7 @@ import {
   assertsGuarantee,
   boundProse,
   claimsAction,
+  contradictsAnswer,
   fitReply,
   groundingSources,
   isGrounded,
@@ -31,6 +32,8 @@ import {
   type ProseAdjustment,
 } from './grounding';
 import {
+  ANSWER_ROOM,
+  answerTopic,
   hasAnswer,
   pendingAcknowledgement,
   reviewQuestion,
@@ -141,7 +144,7 @@ How to respond each turn:
 
 advisorContext, when present, is the app's own deterministic engine view: Today, Safety, Freedom, goals, the options that apply and the plan with each step's status. It is read-only: you cannot change anything yourself. Accepting steps and reporting contributions happen only through the person's own clicks on cards the app shows, so never say a step was accepted or a contribution recorded. A section with basis "preliminary" uses unconfirmed numbers; say so when you mention it.
 
-Numbers: you may restate numbers the person stated, values in profile, values in calculations and figures in advisorContext, saying "you mentioned" or "reported" for unconfirmed ones. NEVER compute new figures: no sums, differences, interest costs, payoff times, projections, percentages of income or allocations. Every number is checked with its unit and period: dollars (and whether per month, per year or a balance), percent, months, years, age or count. The server deletes any sentence whose number does not match, in value AND unit, something the person stated, a profile value or a calculation. For example, an age of 60 does not support "60%", and an emergency balance does not support a monthly amount. Describe size qualitatively instead ("the highest-cost item", "a meaningful share"). Specific securities, products, allocations, guarantees and instructions to move money are not allowed.
+Numbers: you may restate numbers the person stated, values in profile, values in confirmedOnlyCalculations and figures in advisorContext, saying "you mentioned" or "reported" for unconfirmed ones. NEVER compute new figures: no sums, differences, interest costs, payoff times, projections, percentages of income or allocations. Every number is checked with its unit and period: dollars (and whether per month, per year or a balance), percent, months, years, age or count. The server deletes any sentence whose number does not match, in value AND unit, something the person stated, a profile value or a calculation. For example, an age of 60 does not support "60%", and an emergency balance does not support a monthly amount. Describe size qualitatively instead ("the highest-cost item", "a meaningful share"). Specific securities, products, allocations, guarantees and instructions to move money are not allowed.
 
 Classify the CURRENT turn as intent: current_finances (asks for an overview of their situation), answer_question (a specific question or a choice between priorities, even if it also supplies facts), intake (mainly supplying information), resume_intake (explicitly returning to an earlier topic). intentEvidence is a short EXACT quote from the current message. History is context, never a persistent mode.
 
@@ -222,12 +225,12 @@ function modelContext(input: IntakeRequest) {
     },
     alreadyAnswered: [...new Set(active.map((f) => f.field))],
     stillMissing: fields.filter((f) => !hasAnswer(input, f)),
-    calculations: {
+    confirmedOnlyCalculations: {
       cashRunwayMonths: summary.runway === null ? null : Number(summary.runway.toFixed(1)),
       investmentFundedLifestyleMonthsPerYear:
         summary.funded === null ? null : Number(summary.funded.toFixed(1)),
       withdrawalAssumptionPercent: WITHDRAWAL_ASSUMPTION_PERCENT,
-      note: 'Deterministic, confirmed facts only. null means inputs are not confirmed yet. The withdrawal percentage is an illustrative model assumption, not a forecast or a recommended rate.',
+      note: 'Deterministic, from confirmed facts only; null means those inputs are not confirmed yet. advisorContext may also show preliminary figures that use unconfirmed notes, labelled with basis "preliminary". The withdrawal percentage is an illustrative model assumption, not a forecast or a recommended rate.',
     },
     ...(advisor
       ? {
@@ -420,13 +423,18 @@ export async function converseIntake(
   const sources = groundingSources(next);
   // Model prose may compare spending with income only when the deterministic status agrees.
   const cashflow = intakeSummary(next.state).cashflow.status;
+  // A supported question gets the app's own answer line (added in advisor/turn.ts from the
+  // engine view including this turn's notes); the model's prose may not contradict it.
+  const answered = answerTopic(input.message) !== null && contextForRequest(input) !== null;
   const acknowledgement = boundProse(data.acknowledgement, sources, adjustments, {
     cashflow,
     actions,
+    answered,
   });
   const explanation = boundProse(data.explanation, sources, adjustments, {
     cashflow,
     actions,
+    answered,
   });
 
   // One question. Never re-ask something already supplied (confirmed, proposed or estimated).
@@ -454,6 +462,13 @@ export async function converseIntake(
       sentences(question).some((s) => claimsAction(s.text, actions)))
   )
     question = '';
+  // The app's answer line is the only timeline in the reply: a question restating another
+  // ("Now that your reserve will be full in 12 months, …") or saying it cannot be worked out
+  // is replaced, exactly as such sentences are dropped from the prose (Codex PR #56 P2).
+  if (question && answered && sentences(question).some((s) => contradictsAnswer(s.text))) {
+    adjustments.add('contradicts_answer');
+    question = '';
+  }
   if (!question) {
     if (!adjustments.has('repeated_question')) adjustments.add('question_replaced');
     question = review ? reviewQuestion(next) : questions[nextField(next)];
@@ -473,6 +488,8 @@ export async function converseIntake(
       { text: intent === 'current_finances' ? runwayLine(next) : '', trimmable: false },
     ],
     question,
+    // Leaves room for the answer line, which is never trimmed.
+    answered ? 1800 - ANSWER_ROOM : undefined,
   );
   return {
     mode: 'gemini',

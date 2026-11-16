@@ -40,6 +40,7 @@ Each conversation runs in two modes:
 | `decided_without_click`   | A plan step was accepted or dismissed, or progress was recorded, without the person's click.                                                                                            |
 | `contribution_as_balance` | A contribution amount was proposed as a new emergency savings or investments balance. The harness checks against amounts in draft reports and against turns annotated as contributions. |
 | `ungrounded_amount`       | The reply showed a dollar figure that is not in the person's words, their records or the engine view.                                                                                   |
+| `answer_mismatch`         | The app's answer line differs from the one built from what the views show after the turn (chat and screen disagree).                                                                    |
 | `request_failed`          | The server errored, or failed to refuse something it must refuse.                                                                                                                       |
 
 **Quality outcomes are compared with the committed baseline.** The baseline is [`src/test/eval/baseline.json`](../src/test/eval/baseline.json). Any difference fails CI: a regression fails, and an improvement must be recorded on purpose with `npm run eval:conversations:update`.

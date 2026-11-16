@@ -390,5 +390,69 @@
   "codex55-total-essentials-control": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "explain-reserve-same-turn-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-reserve-at-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-reserve-chosen-plan": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-home-a-vs-b": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-home-month": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-unavailable": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-correction-not-yet-used": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-preliminary-same-turn": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-coverage-confirmed": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-investments-amount": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-capacity": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "explain-statement-not-question": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex56-home-option-b": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex56-home-default-a": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex56-home-option-unavailable": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex56-question-contradicts-answer": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

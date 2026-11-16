@@ -465,7 +465,7 @@ describe('founder current-finances interruption regression', () => {
     const r = localDiscovery({ ...request(interruption, pending), history });
     expect(r.reply).not.toContain('6.0');
     expect(r.reply).toContain('cannot yet judge');
-    expect(r.reply).toContain('Only notes you confirm');
+    expect(r.reply).toContain('used only in figures marked preliminary');
     expect(pending).toEqual(before);
   });
 });
