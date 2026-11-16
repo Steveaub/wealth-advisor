@@ -322,3 +322,41 @@ describe('the scripted advisor does not swallow questions', () => {
     expect(scriptedTurn('We want to buy a house in 3 years.', 'turn_a')?.goals).toHaveLength(1);
   });
 });
+
+describe('Codex PR #56 P1: a named home option is the one answered', () => {
+  // Figures written out from the golden home comparison, not read back through answerLine.
+  it('option B: month 30, six months before the target month', () => {
+    expect(answerLine('When will the home cash be ready on option B?', ctx(homeConfirmed()))).toBe(
+      `On option B (home first, reserve unchanged), the home cash is ready in month 30, 6 months before your target month. ${CONFIRMED_BASIS}`,
+    );
+  });
+
+  it('no option named: option A, as before', () => {
+    expect(answerLine('When can we buy the house?', ctx(homeConfirmed()))).toMatch(
+      /^On option A \(current path: reserve, then home\), the home cash is ready in month 42, 6 months after your target month\./,
+    );
+  });
+
+  it('a named option that is not ready is said so, never replaced', () => {
+    const c = ctx(homeConfirmed());
+    const o = c.options as Extract<AdvisorContext['options'], { kind: 'home' }>;
+    const notReady: AdvisorContext = {
+      ...c,
+      options: {
+        ...o,
+        options: o.options.map((x) =>
+          x.id === 'B' ? { ...x, status: 'invalid', homeCashReadyMonth: null, basis: null } : x,
+        ),
+      },
+    };
+    const line = answerLine('When will the home cash be ready on option B?', notReady)!;
+    expect(line).toMatch(/^Option B .*isn’t available yet/);
+    expect(line).not.toMatch(/\bmonth \d/);
+  });
+
+  it('an option that does not exist is said so', () => {
+    const line = answerLine('When will the home cash be ready on option E?', ctx(homeConfirmed()))!;
+    expect(line).toMatch(/^Option E isn’t one of your current options/);
+    expect(line).not.toMatch(/\d/);
+  });
+});

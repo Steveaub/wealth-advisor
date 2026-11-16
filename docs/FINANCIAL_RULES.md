@@ -87,7 +87,7 @@ The advisor never computes a figure. A small set of questions gets an answer lin
 | Question | Engine figures |
 | --- | --- |
 | How long until the emergency fund is full? | The option's monthly amount and months to the reserve target (a monthly amount named in the question is tried as an option first) |
-| When can we buy the home? | Option A's home-cash month and its distance from the target month |
+| When can we buy the home? | The named option's home-cash month (option A when none is named) and its distance from the target month; a named option that is missing or not ready is said so, never replaced |
 | Reserve first or home first? / Option A vs B | Each option's home-cash month, reserve-full month and months covered after the purchase |
 | How many months does our emergency cash cover? | Months covered, hard-month budget, target and amount still needed |
 | What can our investments cover? | Lifestyle months per year at the illustrative withdrawal rate, and with a monthly amount added for 12 months (no growth) |

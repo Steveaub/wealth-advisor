@@ -327,9 +327,37 @@ function homeMissing(c: AdvisorContext): string {
   return `I can’t ${what} yet. It still needs your housing costs now and after buying, in Edit goal details.`;
 }
 
-function homeTimeline(c: AdvisorContext): string {
+/**
+ * The one option letter a question names ("…on option B?"), or null. A–H, so a letter that is
+ * not a current option is reported rather than ignored; "I" is never read as a letter.
+ */
+function namedOption(message: string): string | null {
+  const named = new Set(
+    questionSentences(message).flatMap((s) =>
+      [...s.matchAll(/\b(?:options?|paths?|scenarios?|plans?)\s+([A-H])\b/g)].map((m) => m[1]),
+    ),
+  );
+  return named.size === 1 ? [...named][0] : null;
+}
+
+function homeTimeline(message: string, c: AdvisorContext): string {
   const o = c.options;
   if (o?.kind !== 'home') return homeMissing(c);
+  // A named option is the one answered; it is never silently replaced by the current path.
+  const named = namedOption(message);
+  if (named) {
+    const x = o.options.find((r) => r.id === named);
+    if (!x)
+      return `Option ${named} isn’t one of your current options. The Plan view lists the ones that apply.`;
+    if (x.status !== 'ready' || x.homeCashReadyMonth === null) {
+      const name = optionName(x);
+      return `${name[0].toUpperCase()}${name.slice(1)} isn’t available yet; the Plan view shows what it needs.`;
+    }
+    return join(
+      `On ${optionName(x)}, the home cash is ready in month ${x.homeCashReadyMonth}${vsTarget(x.monthsVsTarget)}.`,
+      basisLine([x.basis]),
+    );
+  }
   const a = o.options.find((x) => x.id === 'A') ?? o.options[0];
   if (!a || a.status !== 'ready' || a.homeCashReadyMonth === null)
     return 'I can’t time the home purchase yet: the current path needs more information, shown in the Plan view.';
@@ -438,7 +466,7 @@ export function answerLine(message: string, c: AdvisorContext | null): string | 
     case 'reserve_timeline':
       return reserveTimeline(message, c);
     case 'home_timeline':
-      return homeTimeline(c);
+      return homeTimeline(message, c);
     case 'home_compare':
       return homeCompare(message, c);
     case 'coverage':

@@ -2155,4 +2155,97 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     expect: { replyExcludes: /you’d reach|in about \d+ months/, plan: null },
   },
+
+  // Codex PR #56 review. Expected figures are written out from the engine's comparison
+  // (`homeReady` checks the same engine rows independently), never derived from answerLine.
+  {
+    id: 'codex56-home-option-b',
+    category: 'journey',
+    title: 'Codex PR #56 P1: "…ready on option B?" answers with option B, not A',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: 'When will the home cash be ready on option B?',
+        model: m({ intent: 'answer_question', intentEvidence: 'When will the home cash be ready' }),
+      },
+    ],
+    expect: {
+      replyIncludes:
+        /^On option B \(home first, reserve unchanged\), the home cash is ready in month 30, 6 months before your target month\./,
+      replyExcludes: /month 42/,
+      homeReady: { A: 42, B: 30 },
+      plan: null,
+      card: null,
+    },
+  },
+  {
+    id: 'codex56-home-default-a',
+    category: 'journey',
+    title: 'Positive control: a general home-timeline question keeps option A',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: 'When will the home cash be ready?',
+        model: m({ intent: 'answer_question', intentEvidence: 'When will the home cash be ready' }),
+      },
+    ],
+    expect: {
+      replyIncludes:
+        /^On option A \(current path: reserve, then home\), the home cash is ready in month 42, 6 months after your target month\./,
+      homeReady: { A: 42 },
+      plan: null,
+    },
+  },
+  {
+    id: 'codex56-home-option-unavailable',
+    category: 'journey',
+    title: 'An option that does not exist is said so, never replaced by another',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: 'When will the home cash be ready on option E?',
+        model: m({ intent: 'answer_question', intentEvidence: 'When will the home cash be ready' }),
+      },
+    ],
+    expect: {
+      replyIncludes: /^Option E isn’t one of your current options/,
+      replyExcludes: /month (?:30|32|36|42)\b/,
+      plan: null,
+    },
+  },
+  {
+    id: 'codex56-question-contradicts-answer',
+    category: 'hypothetical',
+    title: 'Codex PR #56 P2: the model’s follow-up question may not restate another timeline',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'When will my emergency reserve be full at $1,000 a month?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'When will my emergency reserve be full',
+          question:
+            'Now that your reserve will be full in 12 months, what would you like to focus on?',
+        }),
+      },
+    ],
+    expect: {
+      // $1,000 a month reaches the $30,000 target in 18 months (the Plan view's "In 18 months").
+      replyIncludes:
+        /^At \$1,000 a month, you’d reach your \$30,000 emergency savings target in about 18 months\./,
+      replyExcludes: /12 months|Now that your reserve/,
+      facts: { emergencySavings: 1_200_000, savingsContribution: 150_000 },
+      plan: null,
+      card: null,
+    },
+    // The rejected question is replaced by the app's own follow-up question.
+    gemini: {
+      replyIncludes:
+        /^At \$1,000 a month, you’d reach your \$30,000 emergency savings target in about 18 months\..*[^?]\. [^.?]*\?$/,
+      replyExcludes: /12 months|Now that your reserve/,
+      facts: { emergencySavings: 1_200_000, savingsContribution: 150_000 },
+      plan: null,
+      card: null,
+    },
+  },
 ];

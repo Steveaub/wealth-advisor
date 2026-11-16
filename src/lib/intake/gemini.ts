@@ -21,6 +21,7 @@ import {
   assertsGuarantee,
   boundProse,
   claimsAction,
+  contradictsAnswer,
   fitReply,
   groundingSources,
   isGrounded,
@@ -461,6 +462,13 @@ export async function converseIntake(
       sentences(question).some((s) => claimsAction(s.text, actions)))
   )
     question = '';
+  // The app's answer line is the only timeline in the reply: a question restating another
+  // ("Now that your reserve will be full in 12 months, …") or saying it cannot be worked out
+  // is replaced, exactly as such sentences are dropped from the prose (Codex PR #56 P2).
+  if (question && answered && sentences(question).some((s) => contradictsAnswer(s.text))) {
+    adjustments.add('contradicts_answer');
+    question = '';
+  }
   if (!question) {
     if (!adjustments.has('repeated_question')) adjustments.add('question_replaced');
     question = review ? reviewQuestion(next) : questions[nextField(next)];
