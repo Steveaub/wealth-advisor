@@ -8,7 +8,7 @@ import type { AppState } from '@/lib/state/contracts';
 import { letterId, type AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
-import { proposalsFrom } from './advisor-bridge';
+import { proposalsFrom, staleGoalIds } from './advisor-bridge';
 import { ModeBadge } from './mode-badge';
 import { ReviewCard } from './review-card';
 
@@ -47,6 +47,12 @@ export function ChatPane({
   const [modeNotice, setModeNotice] = useState('');
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
+  // The records as they are now: a reply is merged into these, never into the copy captured
+  // when its message was sent, so a goal edited meanwhile keeps its newer values (Codex PR #57).
+  const latest = useRef(app);
+  useEffect(() => {
+    latest.current = app;
+  }, [app]);
   const firstSent = useRef(false);
   useEffect(() => {
     if (!firstMessage || firstSent.current) return;
@@ -117,13 +123,35 @@ export function ChatPane({
       else if (lastMode && lastMode !== turn.mode)
         setModeNotice(`Switched to the ${MODE_LABELS[turn.mode]}.`);
       else setModeNotice('');
-      const proposals = proposalsFrom(turn, text, new Date(), app.goals, letterId);
+      const now = latest.current;
+      const stale = staleGoalIds(turn, app, now);
+      const proposals = proposalsFrom(
+        { ...turn, goals: turn.goals.filter((g) => !stale.has(g.id)) },
+        text,
+        new Date(),
+        now.goals,
+        letterId,
+        now.goalRevisions,
+      );
       if (proposals.facts.length) dispatch({ type: 'proposeFacts', facts: proposals.facts });
       for (const goal of proposals.goals) dispatch({ type: 'upsertGoal', goal });
       dispatch({ type: 'addTurn', role: 'advisor', text: turn.reply, mode: turn.mode });
       if (turn.intents.length) onIntents(turn.intents);
-      if (proposals.rejected)
-        setError('Some notes could not be matched to your words, so they were left out.');
+      const changed = now.goals !== app.goals || now.ledger !== app.ledger;
+      setError(
+        [
+          stale.size
+            ? 'A goal changed while the advisor was replying, so the note for it was left out. Please say it again.'
+            : changed
+              ? 'Your details changed while the advisor was replying, so figures in this reply may be out of date. Ask again for current figures.'
+              : '',
+          proposals.rejected
+            ? 'Some notes could not be matched to your words, so they were left out.'
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
     } catch (e) {
       if (abort.signal.aborted) return;
       setError(e instanceof Error ? e.message : 'The advisor is unavailable. Nothing changed.');

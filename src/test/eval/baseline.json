@@ -454,5 +454,81 @@
   "codex56-question-contradicts-answer": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "p3-home-journey": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-details-across-turns": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-details-pending-until-confirmed": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-home-and-emergency-together": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-two-home-goals": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-no-home-goal": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-rent-without-period": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-rent-yearly-not-converted": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-contribution-not-balance": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-price-not-saved": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-correction-rejected": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-correction-chat": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "p3-correction-form": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-saved-15k-control": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-price-not-savings": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-contribution-not-balance": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-emergency-not-home": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-emergency-and-home-separately": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex57-new-total-rejected": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

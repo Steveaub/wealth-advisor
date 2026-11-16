@@ -101,3 +101,17 @@ Four kinds of information, kept distinct in every answer:
 - **Recommendations:** unchanged; a plan step can be accepted only from confirmed inputs.
 
 When an input is missing, the line names it ("It still needs emergency cash, necessities…") and gives no figure. When the app gives an answer line, a model sentence that says the answer cannot be worked out, or gives its own duration, is dropped.
+
+## H. Home-goal details from conversation
+
+`homeGoalDetails` (`src/lib/advisor/home-details.ts`) reads three details for the one home goal, each from its amount's own clause. It never computes or converts:
+
+| Goal field | Read from | Never |
+| --- | --- | --- |
+| `savedCents` | home words naming the amount itself as already saved or held: a holding verb right before it ("We've saved $20,000", "we have $15,000 for the house"), a saving word right after it ("$15,000 saved"), or a savings noun stated as it ("our down payment savings are $25,000") | a price or value ("a house priced at $400,000"), a wish or target ("need $60,000"), a contribution in a window or per period ("set aside $500 … this month", "$500 a month"; asked about, or left to the existing report card when the turn offers one), money designated for emergencies in either order ("$12,000 in emergency savings rather than a down payment"); a negated home mention ("rather than", "instead of", "not") is no home earmark |
+| `home.currentHousingCents` | rent words with a monthly period | an amount without a monthly period (asked about) |
+| `home.ownerHousingCents` | after-purchase and housing words with a monthly period; always the person's estimate | converted from a yearly or weekly figure |
+
+Each detail is a goal proposal: a new goal is reviewed with it, and a change to a confirmed goal waits as a pending change until "Looks right". The goal's target month is never inferred from words like "in three years". Home money is never emergency cash (`L`) or eligible investments (`P`); see section B.
+
+A reply is merged into the goal as it is when the reply arrives, not as it was when the message was sent, and only the fields the reply proposes change: an Edit goal details change made while the reply was on its way is kept (Codex PR #57). If the person changed the very field the reply proposes in the meantime, the proposal is left out and the person is asked to say it again.

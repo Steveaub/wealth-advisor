@@ -1,6 +1,6 @@
 # Post-live-test improvements: implementation specification
 
-Status: **approved by the founder (2026-11-15) with decisions D1–D4 as recommended.** P1a was implemented in PR #55 (merged). P2 is implemented in PR #56; see section 8 for where it differs from this text. P1b and P3 are not yet implemented.
+Status: **approved by the founder (2026-11-15) with decisions D1–D4 as recommended.** P1a was implemented in PR #55 and P2 in PR #56 (both merged; see section 8). P3 is implemented in PR #57; see section 9. P1b is not yet implemented.
 Baseline: `main` at `6540a5c`. Findings: PR #54 (`docs/CONVERSATION_EVAL.md`, "Private live preview, manual journeys").
 
 The architecture stays as it is:
@@ -183,3 +183,23 @@ P2 shipped before P1b, at the founder's request. Where the code differs from sec
 - **A correction beside a confirmed value:** the confirmed figure stays in use until the note is confirmed, in the views and in the answer, and the answer adds "New notes from this message aren't included until you confirm them."
 - **Local mode:** a supported question about the home ("When can we buy the house?") is no longer read by the scripted opener as a new home goal. Exact scripted journey steps are unchanged.
 - **Consistency check:** the evaluation harness now fails a turn critically (`answer_mismatch`) if an answer line differs from the one built from what the views show after the turn.
+
+## 9. Implementation notes: P3 (PR #57)
+
+Where the code differs from the P3 text:
+
+- **No contract change was needed.** `proposedGoalSchema` already had optional `savedCents`, `currentHousingCents` and `ownerHousingCents` (the scripted home journey uses them). The provider schema is unchanged.
+- **Location:** `homeGoalDetails` is in its own module, `src/lib/advisor/home-details.ts`, rather than `requests.ts`. It runs in `advisor/turn.ts` for the local and Gemini paths; scripted journey steps are unchanged.
+- **The one home goal** may also be one proposed in the same message ("We want to buy a house. We've saved $20,000 toward the down payment."). Discarded goals don't count. With several home goals, or with home money or an owner cost but no home goal, nothing is assigned and the reply asks which goal. Rent alone, an ordinary expense, is never asked about.
+- **One amount, one meaning:** an amount used as a home detail is not also a fact. For example, "our rent is $2,000 a month" proposed by the model as necessities is dropped.
+- **Periods:** rent or an owner cost with no period, or with another period, is asked about ("Is the $2,000 rent per month?"), never converted. Two amounts for one detail: neither is used, and the person is asked.
+- **Several details over several turns on a confirmed goal** are laid over the pending change, not the confirmed goal, so an earlier unconfirmed detail is never lost. `proposalsFrom` takes the pending revisions.
+- **Stale revisions:** _Edit goal details_ is refused, with a notice, while a change from Chat is waiting for review. A confirmed revision can therefore never overwrite a newer form edit.
+- **Estimates:** a goal has no per-field estimate flag. The after-purchase cost is the person's estimate by definition, and is always shown as "(estimate)", as the form already labels it.
+- **Not extracted:** the target month (D4), and, in the local fallback, a target amount ("need $60,000 for the down payment"). Gemini's goal `target` still provides the target, and the form is unchanged.
+- **A pre-existing defect fixed because it broke this journey intermittently:** a goal proposed in conversation kept the server's random UUID as its id. A UUID with nine or more digits across its dashes is refused as a possible account number by the advisor-state check, so the browser silently stopped sending the engine view for the rest of the session (no answer lines, no request validation against the plan). `proposalsFrom` now re-issues a letters-only id for a new goal whose id is not a safe opaque reference, as it already did for facts. Fixed ids such as the scripted `goal:home` are kept.
+- **Codex review of `8bd6334` (four P2 findings, fixed on this branch):**
+  1. *Price read as savings.* Any "have" plus a home word counted, so "We have found a house priced at $400,000" became $400,000 saved (home cash ready in month 0). A balance now needs the amount's own words to say it is saved or held, and price, value and target words exclude it.
+  2. *Contribution replaced the balance.* "Set aside" was not a contribution verb, so "$500 for the down payment this month" replaced $15,000. Money moved in a window or per period is never the saved total: the person is asked for the total, unless the turn already offers the existing report card for that amount (no second contribution mechanism).
+  3. *Emergency money read as home savings.* The home check ignored negation and only caught "house emergency fund". It now reuses the intake's negation-aware designation (`designates` in `money-meaning.ts`); an emergency designation wins in either order, and "rather than" / "instead of" count as negation everywhere.
+  4. *A delayed reply overwrote a newer form edit.* The chat merged the reply into the records captured when the message was sent. It now merges into the current records (only the proposed fields change), and fails closed, asking the person to say it again, when the same field changed meanwhile (`staleGoalIds`).

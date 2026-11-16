@@ -61,7 +61,8 @@ const MOVED_WINDOW =
   /\b(?:this|last)\s+(?:month|year|week)\b|\btoday\b|\byesterday\b|^\s*(?:in)?to\b/i;
 const CONDITION =
   /\b(?:if|suppose|supposing|imagine|assuming|were to|would(?!\s+like)|could|might)\b|\bnext (?:month|year|week)\b/i;
-const NEGATION = /(?:\bnot|\bnever|\bno|n['’]t|\bwithout)\s+(?:[\w'’]+\s+){0,2}$/i;
+const NEGATION =
+  /(?:\bnot|\bnever|\bno|n['’]t|\bwithout|\brather than|\binstead of)\s+(?:[\w'’]+\s+){0,2}$/i;
 /** A wish, or money still being moved: neither is what the balance is today. */
 const WISH =
   /\b(?:want|wants|hope|plan|planning|aim|goal|target|need|needs|will|going to|would like|invest|investing|deposit|depositing|contribute|contributing|transfer|transferring|putting|moving|adding)\b/i;
@@ -373,6 +374,15 @@ const HOME_EARMARK = new RegExp(
 function names(clause: string, words: RegExp): boolean {
   const all = new RegExp(words.source, words.flags.includes('g') ? words.flags : `${words.flags}g`);
   return [...clause.matchAll(all)].some((m) => !NEGATION.test(clause.slice(0, m.index)));
+}
+
+/**
+ * Whether an amount's clause positively names it as emergency money or as money for a home.
+ * Negated mentions ("rather than a down payment", "not for emergencies") are no evidence, and
+ * "our house emergency fund" is emergency money. Shared with the home-goal reader (Codex PR #57).
+ */
+export function designates(clause: string, bucket: 'home' | 'emergency'): boolean {
+  return names(clause, bucket === 'home' ? HOME_EARMARK : FOR_EMERGENCIES);
 }
 
 type Conversation = Pick<IntakeRequest, 'message' | 'history'> & { state?: IntakeState };

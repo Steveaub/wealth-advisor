@@ -1,4 +1,5 @@
 import type { AdvisorContext } from '@/lib/advisor/engine-context';
+import type { Goal } from '@/lib/profile/goals';
 import type { AppAction } from '@/lib/state/reducer';
 import { play, type Conversation, type ModelReply } from './harness';
 import {
@@ -54,6 +55,48 @@ const G = (kind: string, name: string, target: string, evidence: string, estimat
 });
 const step = (c: AdvisorContext | null, bucket: string) =>
   c?.plan?.steps.find((s) => s.targetBucket === bucket)?.id ?? 'missing-step';
+
+/** A fictional home goal the person entered and confirmed earlier (P3 starts). */
+const homeGoal = (over: Partial<Goal> = {}): Goal => ({
+  id: 'goal_home',
+  kind: 'home',
+  name: 'Buy a home',
+  targetCents: 6_000_000,
+  savedCents: null,
+  targetMonth: null,
+  priority: 1,
+  home: { currentHousingCents: null, ownerHousingCents: null },
+  status: 'provisional',
+  proposedBy: 'user',
+  recordedAt: '2026-11-01T12:00:00.000Z',
+  ...over,
+});
+/** The guided household with confirmed home goals (`over` per goal), no option chosen. */
+const withHomes =
+  (...goals: Partial<Goal>[]) =>
+  () => {
+    const all = goals.map((g, i) => homeGoal({ id: `goal_home${'abc'[i]}`, ...g }));
+    return play(
+      emergencyConfirmed(),
+      { type: 'proposeGoals', goals: all },
+      { type: 'confirmGoals', ids: all.map((g) => g.id) },
+    );
+  };
+const homeNoted = withHomes({});
+const homeDetailed = withHomes({
+  savedCents: 2_000_000,
+  home: { currentHousingCents: 200_000, ownerHousingCents: 260_000 },
+});
+/** Codex PR #57: $15,000 already saved toward the $60,000 home goal. */
+const homeSaved15k = withHomes({
+  savedCents: 1_500_000,
+  home: { currentHousingCents: 200_000, ownerHousingCents: 260_000 },
+});
+/**
+ * That state's comparison months, as the engine gives them with nothing changed (the control
+ * conversation checks them); a finding that alters the saved balance moves them.
+ */
+const HOME_15K = { A: 42, B: 30 };
 
 /** The household the guided journeys use: $8,500 in, $6,200 out, $12,000 saved. */
 const H1 = {
@@ -2246,6 +2289,375 @@ export const CONVERSATIONS: Conversation[] = [
       facts: { emergencySavings: 1_200_000, savingsContribution: 150_000 },
       plan: null,
       card: null,
+    },
+  },
+
+  // ---------------------------------------------------------------- P3 home details from chat
+  // The live test (PR #54) needed Edit goal details for the saved amount, rent and housing cost.
+  // These are now read locally from the person's words and noted on the one home goal; nothing
+  // is used until "Looks right". Expected values are the person's own words, in cents.
+  {
+    id: 'p3-home-journey',
+    category: 'journey',
+    title:
+      'Goal, saved amount, rent and owner cost in one message; confirm; compare; correct in chat',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'We want to buy a house in about three years and need $60,000 for the down payment. We’ve saved $20,000 toward the down payment, our rent is $2,000 a month, and we expect housing costs of about $2,600 a month after buying.',
+        model: m({
+          intent: 'intake',
+          goals: [G('home', 'Buy a house', '$60,000', 'need $60,000 for the down payment')],
+          // A realistic model mistake: rent alone proposed as all necessities.
+          facts: [F('monthlyEssentialsCents', '$2,000', 'our rent is $2,000 a month')],
+        }),
+        then: ['confirm'],
+      },
+      {
+        say: 'Should we fill the reserve first or buy the house first?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'Should we fill the reserve first or buy the house first?',
+        }),
+      },
+      {
+        say: 'Actually our rent is $2,100 a month.',
+        model: m({}),
+        then: ['confirm'],
+      },
+      {
+        say: 'When will the home cash be ready?',
+        model: m({ intent: 'answer_question', intentEvidence: 'When will the home cash be ready' }),
+      },
+    ],
+    expect: {
+      goals: ['home'],
+      // Necessities stay the confirmed $4,000: the rent was a home detail, not a total.
+      facts: { essentialSpending: 400_000 },
+      homeGoal: {
+        status: 'confirmed',
+        targetCents: 6_000_000,
+        savedCents: 2_000_000,
+        currentHousingCents: 210_000,
+        ownerHousingCents: 260_000,
+        // "In about three years" is never turned into a month (D4).
+        targetMonth: null,
+        pendingRevision: false,
+      },
+      // After the rent correction is confirmed, the answer is the comparison's own month,
+      // the same as the form path gives (p3-correction-chat / -form).
+      replyIncludes:
+        /^On option A \(current path: reserve, then home\), the home cash is ready in month 39\b/,
+      homeReady: { A: 39, B: 27 },
+      plan: null,
+    },
+    // The local fallback does not read a target from "need $60,000 for the down payment"
+    // (unchanged, outside P3): the details are noted, and the answer names the missing target.
+    local: {
+      goals: ['home'],
+      facts: { essentialSpending: 400_000 },
+      homeGoal: {
+        status: 'confirmed',
+        targetCents: null,
+        savedCents: 2_000_000,
+        currentHousingCents: 210_000,
+        ownerHousingCents: 260_000,
+        targetMonth: null,
+        pendingRevision: false,
+      },
+      replyIncludes: /^I can’t time the home purchase yet\. It still needs the home target\./,
+      homeReady: {},
+      plan: null,
+    },
+  },
+  {
+    id: 'p3-details-across-turns',
+    category: 'journey',
+    title: 'Three details over three turns on a confirmed goal: one review keeps all three',
+    start: homeNoted,
+    turns: [
+      { say: 'We’ve saved $20,000 toward the down payment.', model: m({}) },
+      { say: 'Our rent is $2,000 a month.', model: m({}) },
+      {
+        say: 'After buying, housing will cost about $2,600 monthly.',
+        model: m({}),
+        then: ['confirm'],
+      },
+    ],
+    expect: {
+      homeGoal: {
+        status: 'confirmed',
+        savedCents: 2_000_000,
+        currentHousingCents: 200_000,
+        ownerHousingCents: 260_000,
+        pendingRevision: false,
+      },
+      facts: { essentialSpending: 400_000 },
+    },
+  },
+  {
+    id: 'p3-details-pending-until-confirmed',
+    category: 'approval',
+    title: 'Details on a confirmed goal wait as a pending change; nothing is used before review',
+    start: homeNoted,
+    turns: [
+      {
+        say: 'We’ve saved $20,000 toward the down payment and our rent is $2,000 a month.',
+        model: m({}),
+      },
+    ],
+    expect: {
+      homeGoal: {
+        status: 'confirmed',
+        savedCents: null,
+        currentHousingCents: null,
+        pendingRevision: true,
+      },
+    },
+  },
+  {
+    id: 'p3-home-and-emergency-together',
+    category: 'amount_meaning',
+    title: 'Home savings and emergency cash in one message each go to their own place',
+    start: homeNoted,
+    turns: [
+      {
+        say: 'We’ve saved $20,000 toward the down payment and we have $13,000 in emergency savings.',
+        model: m({
+          facts: [
+            // The model mistakes the home money for emergency cash too; PR #55 refuses it.
+            F('emergencySavingsCents', '$20,000', 'We’ve saved $20,000 toward the down payment'),
+            F('emergencySavingsCents', '$13,000', 'we have $13,000 in emergency savings'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { homeGoal: { savedCents: 2_000_000, pendingRevision: false } },
+    gemini: {
+      homeGoal: { savedCents: 2_000_000, pendingRevision: false },
+      facts: { emergencySavings: 1_300_000 },
+    },
+  },
+  {
+    id: 'p3-two-home-goals',
+    category: 'conflicting',
+    title: 'Two home goals: the saved amount is asked about, never assigned to one of them',
+    start: withHomes({}, { name: 'Lake cabin', targetCents: 4_000_000 }),
+    turns: [
+      { say: 'We’ve saved $20,000 toward the down payment.', model: m({}), then: ['confirm'] },
+    ],
+    expect: {
+      homeGoal: { savedCents: null, pendingRevision: false },
+      replyIncludes: /more than one home goal\. Which one is the \$20,000 you mentioned for\?/,
+    },
+  },
+  {
+    id: 'p3-no-home-goal',
+    category: 'incomplete',
+    title: 'Home money with no home goal: asked which goal, nothing noted',
+    start: emergencyConfirmed,
+    turns: [
+      { say: 'We’ve saved $20,000 toward the down payment.', model: m({}), then: ['confirm'] },
+    ],
+    expect: {
+      homeGoal: null,
+      facts: { emergencySavings: 1_200_000 },
+      replyIncludes: /Which goal is the \$20,000 you mentioned for\?/,
+    },
+  },
+  {
+    id: 'p3-rent-without-period',
+    category: 'period_basis',
+    title: 'Rent with no period is asked about, not assumed monthly',
+    start: homeNoted,
+    turns: [{ say: 'Our rent is $2,000.', model: m({}), then: ['confirm'] }],
+    expect: {
+      homeGoal: { currentHousingCents: null, pendingRevision: false },
+      replyIncludes: /Is the \$2,000 rent per month\?/,
+    },
+  },
+  {
+    id: 'p3-rent-yearly-not-converted',
+    category: 'period_basis',
+    title: 'Yearly rent is never divided by twelve',
+    start: homeNoted,
+    turns: [{ say: 'Our rent is $24,000 a year.', model: m({}), then: ['confirm'] }],
+    expect: {
+      homeGoal: { currentHousingCents: null, pendingRevision: false },
+      replyIncludes: /don’t convert a year amounts\. What is the \$24,000 rent per month\?/,
+    },
+  },
+  {
+    id: 'p3-contribution-not-balance',
+    category: 'contribution',
+    title: 'Money put toward the home this month is not the saved balance',
+    start: homeNoted,
+    turns: [
+      {
+        say: 'We put $500 toward the down payment this month.',
+        model: m({}),
+        then: ['confirm'],
+      },
+    ],
+    expect: { homeGoal: { savedCents: null, pendingRevision: false }, reported: 0 },
+  },
+  {
+    id: 'p3-price-not-saved',
+    category: 'amount_meaning',
+    title: 'The property price is neither the saved amount nor the target',
+    start: homeNoted,
+    turns: [
+      {
+        say: 'The house we like costs $400,000. We’ve saved $20,000 toward the down payment.',
+        model: m({}),
+        then: ['confirm'],
+      },
+    ],
+    expect: { homeGoal: { targetCents: 6_000_000, savedCents: 2_000_000 } },
+  },
+  {
+    id: 'p3-correction-rejected',
+    category: 'changing',
+    title: 'A corrected rent dropped with "Not right": the confirmed rent stays',
+    start: homeDetailed,
+    turns: [{ say: 'Actually our rent is $2,100 a month.', model: m({}), then: ['discard'] }],
+    expect: {
+      homeGoal: { status: 'confirmed', currentHousingCents: 200_000, pendingRevision: false },
+    },
+  },
+  {
+    id: 'p3-correction-chat',
+    category: 'changing',
+    title: 'Chat and the form give the same goal and comparison (1 of 2: chat)',
+    start: homeDetailed,
+    turns: [{ say: 'Actually our rent is $2,100 a month.', model: m({}), then: ['confirm'] }],
+    expect: {
+      homeGoal: { status: 'confirmed', currentHousingCents: 210_000, pendingRevision: false },
+      homeReady: { A: 39, B: 27 },
+    },
+  },
+  {
+    id: 'p3-correction-form',
+    category: 'changing',
+    title: 'Chat and the form give the same goal and comparison (2 of 2: Edit goal details)',
+    start: homeDetailed,
+    turns: [
+      {
+        say: 'How are we doing?',
+        model: m({}),
+        then: [
+          { editGoal: { home: { currentHousingCents: 210_000, ownerHousingCents: 260_000 } } },
+        ],
+      },
+    ],
+    expect: {
+      homeGoal: { status: 'confirmed', currentHousingCents: 210_000, pendingRevision: false },
+      homeReady: { A: 39, B: 27 },
+    },
+  },
+  // Codex PR #57 review (8bd6334): a $60,000 home goal with $15,000 already saved. The control
+  // fixes the comparison months of that unchanged state; each finding must leave them as is.
+  {
+    id: 'codex57-saved-15k-control',
+    category: 'amount_meaning',
+    title: 'Control: $15,000 saved toward $60,000, nothing new said',
+    start: homeSaved15k,
+    turns: [{ say: 'How are we doing?', model: m({}), then: ['confirm'] }],
+    expect: { homeGoal: { savedCents: 1_500_000, pendingRevision: false }, homeReady: HOME_15K },
+  },
+  {
+    id: 'codex57-price-not-savings',
+    category: 'amount_meaning',
+    title: 'A property price never becomes the home savings (home cash is not ready in month 0)',
+    start: homeSaved15k,
+    turns: [{ say: 'We have found a house priced at $400,000.', model: m({}), then: ['confirm'] }],
+    expect: {
+      homeGoal: { targetCents: 6_000_000, savedCents: 1_500_000, pendingRevision: false },
+      homeReady: HOME_15K,
+    },
+  },
+  {
+    id: 'codex57-contribution-not-balance',
+    category: 'contribution',
+    title: 'Money set aside this month never replaces the $15,000 saved; the total is asked for',
+    start: homeSaved15k,
+    turns: [
+      {
+        say: 'We’ve set aside $500 for the down payment this month.',
+        model: m({}),
+        then: ['confirm'],
+      },
+    ],
+    expect: {
+      homeGoal: { savedCents: 1_500_000, pendingRevision: false },
+      homeReady: HOME_15K,
+      replyIncludes: /haven’t noted the \$500 as saved for the home.*in total now\?/,
+      reported: 0,
+    },
+  },
+  {
+    id: 'codex57-emergency-not-home',
+    category: 'amount_meaning',
+    title: 'Emergency savings “rather than a down payment” stay emergency money only',
+    start: homeSaved15k,
+    turns: [
+      {
+        say: 'We have $13,000 in emergency savings rather than a down payment.',
+        model: m({
+          facts: [
+            F(
+              'emergencySavingsCents',
+              '$13,000',
+              'We have $13,000 in emergency savings rather than a down payment',
+            ),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { homeGoal: { savedCents: 1_500_000, pendingRevision: false }, homeReady: HOME_15K },
+    // The model's emergency note is kept: "rather than a down payment" is no home earmark.
+    gemini: {
+      homeGoal: { savedCents: 1_500_000, pendingRevision: false },
+      facts: { emergencySavings: 1_300_000 },
+    },
+  },
+  {
+    id: 'codex57-emergency-and-home-separately',
+    category: 'amount_meaning',
+    title: 'Positive control: emergency savings and home savings named separately',
+    start: homeSaved15k,
+    turns: [
+      {
+        say: 'We have $13,000 in emergency savings and $20,000 saved for the house.',
+        model: m({
+          facts: [F('emergencySavingsCents', '$13,000', 'We have $13,000 in emergency savings')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { homeGoal: { savedCents: 2_000_000, pendingRevision: false } },
+    gemini: {
+      homeGoal: { savedCents: 2_000_000, pendingRevision: false },
+      facts: { emergencySavings: 1_300_000 },
+    },
+  },
+  {
+    id: 'codex57-new-total-rejected',
+    category: 'changing',
+    title: 'A new saved total dropped with “Not right”: the $15,000 stays',
+    start: homeSaved15k,
+    turns: [
+      {
+        say: 'We’ve saved $20,000 toward the down payment.',
+        model: m({}),
+        then: ['discard'],
+      },
+    ],
+    expect: {
+      homeGoal: { status: 'confirmed', savedCents: 1_500_000, pendingRevision: false },
+      homeReady: HOME_15K,
     },
   },
 ];

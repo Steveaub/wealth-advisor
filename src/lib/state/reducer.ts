@@ -294,6 +294,12 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
       };
     }
     case 'updateGoal': {
+      // A change from Chat is waiting for review: editing now would make it stale, and
+      // confirming it later would silently overwrite this edit. Review it first.
+      if (app.goalRevisions.some((r) => r.id === action.id))
+        throw new ReportRejected(
+          'A change to this goal from Chat is waiting for review. Choose Looks right or Not right first, then edit the goal.',
+        );
       let goalChanges = app.goalChanges;
       const goals = app.goals.map((g) => {
         if (g.id !== action.id) return g;

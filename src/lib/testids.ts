@@ -21,6 +21,7 @@ export const TEST_IDS = {
   confirmNo: 'confirm-no',
   reviewConfirmAll: 'review-confirm-all',
   pendingChange: 'pending-change',
+  goalDetails: 'goal-details',
   // Steps 3–4 · Picture
   todaySpending: 'today-spending',
   todayRoom: 'today-room',
