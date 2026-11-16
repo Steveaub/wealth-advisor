@@ -293,7 +293,7 @@ export function localDiscovery(
   const prefix = /emergency.*\?|what.*emergency|how.*emergency/i.test(input.message)
     ? 'Emergency savings are cash for unexpected costs or a stretch without income. Keep them separate from investments and planned purchases. We can come back to the rest. '
     : facts.length || goals.length
-      ? 'I’ve made notes for you to review. Nothing changes your calculations until you confirm it. '
+      ? 'I’ve made notes for you to review. Until you confirm them, they’re used only in figures marked preliminary. '
       : clarify
         ? ''
         : 'This local fallback has limited language understanding. You can rephrase or return to this topic when Gemini is available. ';

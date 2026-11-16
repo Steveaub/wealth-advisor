@@ -2,6 +2,7 @@ import { proposalsFrom } from '@/components/advisor/advisor-bridge';
 import { proposeScenario } from '@/lib/advisor/intent-effects';
 import {
   EMERGENCY_SCRIPT,
+  GOLDEN_SCRIPT,
   RETIREMENT_SCRIPT,
   scriptedTurn,
   type JOURNEY_SCRIPTS,
@@ -19,12 +20,16 @@ import { play } from './harness';
  */
 const NOW = new Date('2026-11-02T12:00:00Z');
 
-function discovery(script: (typeof JOURNEY_SCRIPTS)['home']): AppState {
+function discovery(script: (typeof JOURNEY_SCRIPTS)['home'], steps = 2): AppState {
   let app = play(emptyAppState(), { type: 'consent', fictionalOnly: true, provider: false });
   let n = 0;
-  const id = (p: string) => `${p}_start${String.fromCharCode(97 + n++)}`;
-  for (const [i, s] of script.slice(0, 2).entries()) {
-    const turn = scriptedTurn(s.message, `turn_start${'ab'[i]}`)!;
+  const letter = (k: number) => String.fromCharCode(97 + k);
+  const id = (p: string) => {
+    const k = n++;
+    return `${p}_start${k < 26 ? letter(k) : letter(Math.floor(k / 26) - 1) + letter(k % 26)}`;
+  };
+  for (const [i, s] of script.slice(0, steps).entries()) {
+    const turn = scriptedTurn(s.message, `turn_start${'abcd'[i]}`)!;
     const p = proposalsFrom(turn, s.message, NOW, app.goals, id);
     app = play(
       app,
@@ -39,7 +44,10 @@ function discovery(script: (typeof JOURNEY_SCRIPTS)['home']): AppState {
       },
       {
         type: 'confirmGoals',
-        ids: app.goals.filter((g) => g.status === 'provisional').map((g) => g.id),
+        ids: [
+          ...app.goals.filter((g) => g.status === 'provisional').map((g) => g.id),
+          ...app.goalRevisions.map((g) => g.id),
+        ],
       },
     );
   }
@@ -70,6 +78,11 @@ export const emergencyProposed = () => choose(discovery(EMERGENCY_SCRIPT), 'plan
 export const emergencyAccepted = () => choose(discovery(EMERGENCY_SCRIPT), 'planned', true);
 /** Retirement: $90,000 invested, $100,000 a year lifestyle, same cash flow. */
 export const retirementConfirmed = () => discovery(RETIREMENT_SCRIPT);
+/**
+ * The home journey after its four discovery messages, all confirmed: the $60,000 home goal with
+ * its details, so the home options (A to D) are ready. No option chosen.
+ */
+export const homeConfirmed = () => discovery(GOLDEN_SCRIPT, 4);
 /** $1,500 a month into investments, accepted. */
 export const retirementAccepted = () =>
   choose(discovery(RETIREMENT_SCRIPT), 'invest-planned', true);

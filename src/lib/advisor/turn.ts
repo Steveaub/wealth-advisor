@@ -2,7 +2,12 @@ import type { FallbackReason, IntakeResponse } from '@/lib/intake/contracts';
 import { fromIntakeFacts } from '@/lib/profile/intake-adapter';
 import { MAX_EVIDENCE_CHARS, redactSensitive } from '@/lib/profile/facts';
 import { advisorTurnSchema, type AdvisorTurn } from './contracts';
-import { contextForRequest } from './engine-context';
+import {
+  appFromWire,
+  contextForRequest,
+  contextFromApp,
+  type AdvisorContext,
+} from './engine-context';
 import {
   localRequests,
   requestLine,
@@ -12,7 +17,9 @@ import {
 } from './requests';
 import { scriptedTurn } from './script';
 import { locateFact, requestExpression } from '@/lib/intake/money-meaning';
-
+import { CONFIRMED_BASIS, answerLine, answerTopic } from '@/lib/intake/response-selection';
+import { proposalsFrom } from '@/components/advisor/advisor-bridge';
+import { createAppReducer, defaultDeps, letterId, type StoreState } from '@/lib/state/reducer';
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
   not_configured: 'Gemini is not set up on this server',
   busy: 'Gemini was busy',
@@ -127,6 +134,56 @@ function parsedRequests(turn: AdvisorTurn, request: TurnRequest): AdvisorTurn {
 }
 
 /**
+ * The engine view the person will see once this turn's reply arrives: the validated wire state
+ * with this turn's notes added as provisional (exactly as the chat dispatches them, through the
+ * same bridge and reducer) and any amount to try shown as an option. Nothing is stored: this is
+ * a server-side copy. null when there is no advisor state or it cannot be rebuilt (D3).
+ */
+export function contextAfterTurn(
+  turn: Pick<AdvisorTurn, 'facts' | 'goals' | 'intents'>,
+  request: TurnRequest,
+  now: Date,
+): AdvisorContext | null {
+  if (!request.advisor) return null;
+  try {
+    const { app, customAmountCents } = appFromWire(request.advisor);
+    const reducer = createAppReducer({ ...defaultDeps, now: () => now });
+    const p = proposalsFrom(turn, request.message, now, app.goals, letterId);
+    let s: StoreState = { app, notices: [], hydrated: true };
+    if (p.facts.length) s = reducer(s, { type: 'proposeFacts', facts: p.facts });
+    for (const goal of p.goals) s = reducer(s, { type: 'upsertGoal', goal });
+    const tried = turn.intents.find((i) => i.type === 'try_amount');
+    return contextFromApp(s.app, tried ? tried.monthlyCents : customAmountCents);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Puts the app's own answer first when the person asked a supported question (P2a). The line is
+ * built from the engine view after this turn, so it matches what the views show a moment later,
+ * labelled preliminary when it uses unconfirmed notes. It is never trimmed or rewritten.
+ */
+function withAnswer(turn: AdvisorTurn, request: TurnRequest, now: Date): AdvisorTurn {
+  if (!answerTopic(request.message)) return turn;
+  const line = answerLine(
+    request.message,
+    contextAfterTurn(turn, request, now) ?? contextForRequest(request),
+  );
+  if (!line) return turn;
+  // A note that would change a confirmed number is not used until it is confirmed; say so, so
+  // the person does not read the confirmed figure as already including what they just said.
+  const pending =
+    turn.facts.length && line.endsWith(CONFIRMED_BASIS)
+      ? ' New notes from this message aren’t included until you confirm them.'
+      : '';
+  return advisorTurnSchema.parse({
+    ...turn,
+    reply: `${line}${pending} ${turn.reply}`.trim().slice(0, 1800),
+  });
+}
+
+/**
  * Chooses what answers a turn after the intake route has applied every guard: Gemini when it
  * actually answered; otherwise the scripted advisor for scripted messages; otherwise the local
  * fallback. Action requests (accept, report, compare, try an amount, choose an option) come only
@@ -139,12 +196,14 @@ export function advisorTurn(
   request: TurnRequest,
   now = new Date(),
 ): AdvisorTurn {
-  if (intake.mode === 'gemini') return parsedRequests(fromIntake(intake, now), request);
+  if (intake.mode === 'gemini')
+    return withAnswer(parsedRequests(fromIntake(intake, now), request), request, now);
   const reason = request.providerConsent ? intake.fallbackReason : undefined;
+  // The scripted guided journeys (and the frozen demo) keep their fixed replies.
   const scripted = scriptedTurn(request.message, request.turnId);
   if (!scripted) {
     const local = fromIntake(reason ? intake : { ...intake, fallbackReason: undefined }, now);
-    return parsedRequests(local, request);
+    return withAnswer(parsedRequests(local, request), request, now);
   }
   if (!reason) return scripted;
   return {

@@ -79,3 +79,25 @@ Store income type (salary, variable/commission, seasonal, mixed), earning histor
 8. Commission-based income drops one month → no automatic distressed-mode label solely from a low deposit.
 9. User chooses reduced 12-to-6 month cash target → propose releasing excess cash, never move without authorized policy.
 10. Prompted LLM explanation mismatching calculator output → treat deterministic calculator as source and block hallucinated numeric claim.
+
+## G. Explaining results in conversation
+
+The advisor never computes a figure. A small set of questions gets an answer line written by the app (`answerLine` in `src/lib/intake/response-selection.ts`). Each line is a fixed template filled only from the engine view (`AdvisorContext`), so it states exactly what the Plan, Safety, Freedom and Today views show:
+
+| Question | Engine figures |
+| --- | --- |
+| How long until the emergency fund is full? | The option's monthly amount and months to the reserve target (a monthly amount named in the question is tried as an option first) |
+| When can we buy the home? | Option A's home-cash month and its distance from the target month |
+| Reserve first or home first? / Option A vs B | Each option's home-cash month, reserve-full month and months covered after the purchase |
+| How many months does our emergency cash cover? | Months covered, hard-month budget, target and amount still needed |
+| What can our investments cover? | Lifestyle months per year at the illustrative withdrawal rate, and with a monthly amount added for 12 months (no growth) |
+| How much can we save each month? | Available to save, planned savings and the amount not yet allocated |
+
+Four kinds of information, kept distinct in every answer:
+
+- **Confirmed facts:** the only inputs to figures labelled "This uses only numbers you've confirmed."
+- **Unconfirmed or estimated notes**, including notes from the same message: used only in figures labelled "This is preliminary: it uses notes you haven't confirmed yet." A note that would change a confirmed value is not used until it is confirmed, and the line says so.
+- **Preliminary scenarios:** option rows, labelled as above when their inputs are unconfirmed.
+- **Recommendations:** unchanged; a plan step can be accepted only from confirmed inputs.
+
+When an input is missing, the line names it ("It still needs emergency cash, necessities…") and gives no figure. When the app gives an answer line, a model sentence that says the answer cannot be worked out, or gives its own duration, is dropped.

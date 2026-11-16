@@ -131,7 +131,7 @@ describe('complete founder conversation with per-turn intent', () => {
       '24%',
       '$350.00',
       'awaiting your confirmation',
-      'not calculation inputs',
+      'used only in figures marked preliminary',
       'included',
       'interest',
       'house',

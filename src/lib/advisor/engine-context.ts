@@ -1,6 +1,6 @@
 import { bucketBalanceCents } from '@/lib/actions/lifecycle';
 import type { Prepared } from '@/lib/profile/resolve';
-import { activeComparison, type Comparison } from '@/lib/state/compare';
+import { activeComparison, type Comparison, type ScenarioRow } from '@/lib/state/compare';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
 import { planStatus } from '@/lib/state/plan-status';
@@ -81,6 +81,8 @@ type ContextOptions =
         id: string;
         label: string;
         status: string;
+        /** 'preliminary' when the row uses unconfirmed or estimated numbers; null when not ready. */
+        basis: 'confirmed' | 'preliminary' | null;
         monthlyCents: number | null;
         homeCashReadyMonth: number | null;
         monthsVsTarget: number | null;
@@ -96,6 +98,7 @@ type ContextOptions =
         id: string;
         label: string;
         status: string;
+        basis: 'confirmed' | 'preliminary' | null;
         monthlyCents: number;
         targetReachedInMonths: number | null;
         stillAvailableMonthlyCents: number;
@@ -125,6 +128,9 @@ const needs = <T>(p: Prepared<T>): { status: 'needs'; missing: string[] } => ({
         ? [...p.fields]
         : [],
 });
+/** The basis the Plan view labels a row with ("Preliminary — these comparisons use…"). */
+const rowBasis = (r: ScenarioRow) =>
+  r.outcome.status === 'ready' ? r.outcome.result.inputsBasis : null;
 
 function options(c: Comparison | null): ContextOptions | null {
   if (!c) return null;
@@ -135,6 +141,7 @@ function options(c: Comparison | null): ContextOptions | null {
         id: r.scenario.id,
         label: r.scenario.label,
         status: r.outcome.status,
+        basis: rowBasis(r),
         monthlyCents: r.summary?.monthlyCents ?? null,
         homeCashReadyMonth: r.summary?.homeMonth ?? null,
         monthsVsTarget: r.summary?.monthsVsTarget ?? null,
@@ -147,14 +154,18 @@ function options(c: Comparison | null): ContextOptions | null {
     return {
       kind: 'emergency',
       recommendedId: c.recommendedId,
-      options: c.options.map((o) => ({
-        id: o.id,
-        label: c.rows.find((r) => r.scenario.id === o.id)!.scenario.label,
-        status: c.rows.find((r) => r.scenario.id === o.id)!.outcome.status,
-        monthlyCents: o.monthlyCents,
-        targetReachedInMonths: o.reachedMonth,
-        stillAvailableMonthlyCents: o.keepsCents,
-      })),
+      options: c.options.map((o) => {
+        const row = c.rows.find((r) => r.scenario.id === o.id)!;
+        return {
+          id: o.id,
+          label: row.scenario.label,
+          status: row.outcome.status,
+          basis: rowBasis(row),
+          monthlyCents: o.monthlyCents,
+          targetReachedInMonths: o.reachedMonth,
+          stillAvailableMonthlyCents: o.keepsCents,
+        };
+      }),
     };
   return {
     kind: 'retirement',
@@ -257,12 +268,18 @@ export function contextFromApp(
   };
 }
 
-/** The server's rebuilt context from untrusted wire state: validated, evidence removed. */
-export function contextFromWire(wire: unknown): AdvisorContext {
+/** The app state the server rebuilds from untrusted wire state: validated, evidence removed. */
+export function appFromWire(wire: unknown): { app: AppState; customAmountCents: number | null } {
   const { customAmountCents, ...state }: AdvisorState = withoutEvidence(
     advisorStateSchema.parse(wire),
   );
-  return contextFromApp({ ...emptyAppState(), ...state }, customAmountCents ?? null);
+  return { app: { ...emptyAppState(), ...state }, customAmountCents: customAmountCents ?? null };
+}
+
+/** The server's rebuilt context from untrusted wire state: validated, evidence removed. */
+export function contextFromWire(wire: unknown): AdvisorContext {
+  const { app, customAmountCents } = appFromWire(wire);
+  return contextFromApp(app, customAmountCents);
 }
 
 /**

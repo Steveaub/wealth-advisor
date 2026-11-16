@@ -6,6 +6,7 @@ import {
   requestExpression,
 } from '@/lib/intake/money-meaning';
 import { z } from 'zod';
+import { askedMonthlyAmount } from '@/lib/intake/response-selection';
 import type { AdvisorContext } from './engine-context';
 import type { AdvisorTurn } from './contracts';
 
@@ -408,6 +409,13 @@ export function localRequests(message: string, c: AdvisorContext | null): ModelR
   const tryAmount = TRY.exec(message);
   if (tryAmount) {
     out.push({ type: 'try_amount', evidence: tryAmount[1] });
+    return out;
+  }
+  // "How long until the reserve is full at $700 a month?": the amount is tried as an option, so
+  // the answer line and the Plan view show the same timeline.
+  const timed = askedMonthlyAmount(message);
+  if (timed) {
+    out.push({ type: 'try_amount', evidence: timed });
     return out;
   }
 

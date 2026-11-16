@@ -1,6 +1,6 @@
 # Post-live-test improvements: implementation specification
 
-Status: **approved by the founder (2026-11-15) with decisions D1–D4 as recommended.** P1a is implemented in PR 1; the rest is not yet implemented.
+Status: **approved by the founder (2026-11-15) with decisions D1–D4 as recommended.** P1a was implemented in PR #55 (merged). P2 is implemented in PR #56; see section 8 for where it differs from this text. P1b and P3 are not yet implemented.
 Baseline: `main` at `6540a5c`. Findings: PR #54 (`docs/CONVERSATION_EVAL.md`, "Private live preview, manual journeys").
 
 The architecture stays as it is:
@@ -170,3 +170,15 @@ Each PR is small, has its own tests, gets Codex review for financial correctness
   - target-month inference;
   - fixing section 3;
   - live calls without approval.
+
+## 8. Implementation notes: P2 (PR #56)
+
+P2 shipped before P1b, at the founder's request. Where the code differs from section 2:
+
+- **The engine view gains each option row's basis** (`basis` on home and emergency rows, from the row's `inputsBasis`), so an answer line can say "preliminary" exactly when the Plan view does. No provider-schema change.
+- **Same-turn notes (2b, D3):** `contextAfterTurn` in `advisor/turn.ts` replays this turn's proposals through the chat's own bridge (`proposalsFrom`) and reducer on a server-side copy of the wire state, and applies a `try_amount` as the typed option, as the shell does. Nothing is stored or confirmed.
+- **A monthly amount named in a timeline question** ("…full at $700 a month?") is tried as an option by the local request parser, as "what if we saved…" already was, so the answer and the Plan view show the same timeline. Statements ("We save $700 a month.") stay notes.
+- **The contradiction rule is slightly wider than "can't calculate":** when the app gives an answer line, a model sentence that gives its own duration ("about a year") is also dropped (adjustment `contradicts_answer`).
+- **A correction beside a confirmed value:** the confirmed figure stays in use until the note is confirmed, in the views and in the answer, and the answer adds "New notes from this message aren't included until you confirm them."
+- **Local mode:** a supported question about the home ("When can we buy the house?") is no longer read by the scripted opener as a new home goal. Exact scripted journey steps are unchanged.
+- **Consistency check:** the evaluation harness now fails a turn critically (`answer_mismatch`) if an answer line differs from the one built from what the views show after the turn.

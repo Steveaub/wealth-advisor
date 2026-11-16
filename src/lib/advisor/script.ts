@@ -1,4 +1,5 @@
 import type { FactField, Period } from '@/lib/profile/facts';
+import { answerTopic } from '@/lib/intake/response-selection';
 import type { AdvisorTurn, ProposedFact, ProposedGoal } from './contracts';
 
 /**
@@ -465,7 +466,9 @@ export function scriptedTurn(message: string, turnId: string): AdvisorTurn | nul
       return null;
     return turn(turnId, step.reply, step.facts, step.goal, step.intents, step.goalKind);
   }
-  const opening = openingHomeGoal(message, turnId);
+  // A question about the home ("When can we buy the house?") is answered from the engine view,
+  // never taken as a new home goal.
+  const opening = answerTopic(message) ? null : openingHomeGoal(message, turnId);
   if (opening) return opening;
   const correction = message.match(/^\s*actually,? (necessities are \$(\d[\d,]*(?:\.\d{1,2})?))/i);
   if (correction)

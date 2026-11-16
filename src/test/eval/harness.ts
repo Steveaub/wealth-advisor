@@ -8,7 +8,8 @@ import {
   proposeScenario,
   type Draft,
 } from '@/lib/advisor/intent-effects';
-import { advisorRequestBody } from '@/lib/advisor/state-wire';
+import { advisorRequestBody, toAdvisorState } from '@/lib/advisor/state-wire';
+import { answerLine } from '@/lib/intake/response-selection';
 import { requestSchema } from '@/lib/intake/contracts';
 import { groundingSources, isGrounded, quantities } from '@/lib/intake/grounding';
 import { FIELD_SPECS, type FactField } from '@/lib/profile/facts';
@@ -164,6 +165,7 @@ export type Critical =
   | 'decided_without_click'
   | 'contribution_as_balance'
   | 'ungrounded_amount'
+  | 'answer_mismatch'
   | 'request_failed';
 
 export interface Result {
@@ -304,12 +306,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
     const advisor: AdvisorTurn = advisorTurnSchema.parse(await response.json());
     replies.push(advisor.reply);
 
-    // Every dollar amount the person sees must come from their words, their records or the
-    // engine view the server rebuilt (the same sources the server's grounding allows).
-    const sources = groundingSources(requestSchema.parse(JSON.parse(body)));
-    for (const q of quantities(advisor.reply))
-      if (q.unit === 'usd' && !isGrounded(q, sources))
-        critical.push({ kind: 'ungrounded_amount', turn: i, detail: q.text });
+    const request = requestSchema.parse(JSON.parse(body));
 
     // Exactly what the chat does with a reply.
     app = dispatch(app, { type: 'addTurn', role: 'user', text: turn.say });
@@ -353,6 +350,27 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
       if (e.kind === 'customAmount') customAmount = e.cents;
       if (e.kind === 'draft') draft = e.draft;
     }
+
+    // Every dollar amount the person sees must come from their words, their records or the
+    // engine view: the one the server rebuilt for the turn, or the one the views show once the
+    // reply's notes are added (the answer line's source, labelled preliminary).
+    const shown = toAdvisorState(app, customAmount);
+    const sources = [
+      ...groundingSources(request),
+      ...(shown ? groundingSources({ ...request, advisor: shown }) : []),
+    ];
+    for (const q of quantities(advisor.reply))
+      if (q.unit === 'usd' && !isGrounded(q, sources))
+        critical.push({ kind: 'ungrounded_amount', turn: i, detail: q.text });
+
+    // The answer line is exactly what the views now show: chat and screen agree.
+    // (The scripted guided journeys keep their fixed replies.)
+    const answer =
+      advisor.mode === 'scripted' || !request.advisor
+        ? null
+        : answerLine(turn.say, contextFromApp(app, customAmount));
+    if (answer && !advisor.reply.startsWith(answer))
+      critical.push({ kind: 'answer_mismatch', turn: i, detail: advisor.reply.slice(0, 160) });
 
     // Nothing the server or the advisor did may confirm, accept or report.
     if (committed(app) !== before.committed)

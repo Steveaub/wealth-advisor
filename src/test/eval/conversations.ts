@@ -5,6 +5,7 @@ import {
   emergencyAccepted,
   emergencyConfirmed,
   emergencyProposed,
+  homeConfirmed,
   retirementAccepted,
   retirementConfirmed,
 } from './starts';
@@ -1879,5 +1880,279 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     expect: {},
     gemini: { facts: { essentialSpending: 460_000 } },
+  },
+
+  // ---------------------------------------------------------------- P2 answer lines
+  // Private live test, 2026-11-15: the app showed the figures but the model's reply gave none,
+  // or said it could not calculate them. Recorded replies repeat that: the app's own answer
+  // line must state the engine's figure and its basis, and the inability sentence must go. The
+  // harness also checks every answer line equals the one built from what the views now show.
+  {
+    id: 'explain-reserve-same-turn-amount',
+    category: 'hypothetical',
+    title: 'Live B: an amount and "how long until the reserve is full?" in one message',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'What if we put $1,000 a month into it? How long until the reserve is full?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'How long until the reserve is full?',
+          explanation:
+            'I cannot calculate exactly when the reserve will be full. A steady monthly amount builds it over time.',
+        }),
+      },
+    ],
+    expect: {
+      facts: { emergencySavings: 1_200_000, savingsContribution: 150_000 },
+      replyIncludes:
+        /^At \$1,000 a month, you’d reach your \$30,000 emergency savings target in about 18 months\. This assumes .* This uses only numbers you’ve confirmed\./,
+      replyExcludes: /cannot calculate/i,
+      plan: null,
+      card: null,
+    },
+  },
+  {
+    id: 'explain-reserve-at-amount',
+    category: 'hypothetical',
+    title: '"How long until the emergency fund is full at $700 a month?" is tried as an option',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'How long until the emergency fund is full at $700 a month?',
+        model: m({ intent: 'answer_question', intentEvidence: 'How long until' }),
+      },
+    ],
+    expect: {
+      replyIncludes: /^At \$700 a month, you’d reach your \$30,000 .* in about 26 months\./,
+      absent: [],
+      plan: null,
+    },
+  },
+  {
+    id: 'explain-reserve-chosen-plan',
+    category: 'journey',
+    title: 'With the $1,500 plan accepted, the timeline is the plan’s',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: 'How long until the reserve is full?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'How long until the reserve is full?',
+          explanation: 'It is not possible to determine a specific month for that.',
+        }),
+      },
+    ],
+    expect: {
+      replyIncludes: /^At \$1,500 a month, .* \$30,000 .* in about 12 months\./,
+      replyExcludes: /not possible to determine/i,
+      plan: { chosen: 'planned', accepted: 1 },
+    },
+  },
+  {
+    id: 'explain-home-a-vs-b',
+    category: 'journey',
+    title: 'Live A: the A/B tradeoff explained with the comparison’s own months',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: 'Should we fill the reserve first or buy the house first?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'Should we fill the reserve first or buy the house first?',
+          explanation:
+            'Filling the reserve first keeps you safer but delays the home. I cannot calculate a specific payoff month for either path.',
+        }),
+      },
+    ],
+    expect: {
+      goals: ['home'],
+      replyIncludes:
+        /^Option A \(current path: reserve, then home\): home cash ready in month 42, .* reserve full in month 12, .* Option B \(home first, reserve unchanged\): home cash ready in month 30, .* nothing added to the reserve, .* This uses only numbers you’ve confirmed\./,
+      replyExcludes: /cannot calculate/i,
+      plan: null,
+      homeReady: { A: 42, B: 30 },
+    },
+    gemini: {
+      goals: ['home'],
+      replyIncludes: /keeps you safer but delays the home/,
+      replyExcludes: /cannot calculate/i,
+      plan: null,
+      homeReady: { A: 42, B: 30 },
+    },
+  },
+  {
+    id: 'explain-home-month',
+    category: 'journey',
+    title: '"When can we buy the house?" gets the current path’s month',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: 'When can we buy the house?',
+        model: m({ intent: 'answer_question', intentEvidence: 'When can we buy the house?' }),
+      },
+    ],
+    expect: {
+      replyIncludes:
+        /^On option A \(current path: reserve, then home\), the home cash is ready in month 42, 6 months after your target month\./,
+      homeReady: { A: 42 },
+    },
+  },
+  {
+    id: 'explain-unavailable',
+    category: 'incomplete',
+    title: 'Asked before the inputs exist: no figure, and what is missing is named',
+    turns: [
+      {
+        say: 'How long until our emergency fund is full?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'How long until our emergency fund is full?',
+          explanation: 'It could take about a year at a steady pace.',
+        }),
+      },
+    ],
+    expect: {
+      replyIncludes:
+        /^I can’t give a timeline for your emergency savings yet\. It still needs emergency cash, necessities, other required bills and meals out and fun\./,
+      replyExcludes: /\b\d+ months?\b|about a year/i,
+      absent: ['emergencySavings'],
+    },
+  },
+  {
+    id: 'explain-correction-not-yet-used',
+    category: 'changing',
+    title:
+      'A new balance beside a confirmed one: the confirmed figure, and the note is not in it yet',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Our emergency savings are now $15,000. How many months does that cover?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'How many months does that cover?',
+          facts: [F('emergencySavingsCents', '$15,000', 'Our emergency savings are now $15,000')],
+          explanation: 'I can’t determine the coverage until you confirm the new balance.',
+        }),
+      },
+    ],
+    // Not confirmed: the confirmed $12,000 and its 2.4 months stay in use, in the views too.
+    expect: { facts: { emergencySavings: 1_200_000 }, runway: 2.4 },
+    gemini: {
+      facts: { emergencySavings: 1_200_000 },
+      replyIncludes:
+        /^Your emergency cash of \$12,000 covers about 2\.4 months .* This uses only numbers you’ve confirmed\. New notes from this message aren’t included until you confirm them\./,
+      replyExcludes: /can’t determine the coverage/,
+      runway: 2.4,
+    },
+  },
+  {
+    id: 'explain-preliminary-same-turn',
+    category: 'incomplete',
+    title: 'Numbers and the question in one message: a preliminary answer, equal to the views',
+    turns: [
+      {
+        say: 'We take home $8,500 a month. Necessities are $4,000 a month, other bills $500 a month and meals out $1,000 a month. We have $12,000 in emergency savings. How many months does that cover?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'How many months does that cover?',
+          facts: [
+            F('monthlyIncomeCents', '$8,500', 'We take home $8,500 a month'),
+            F('monthlyEssentialsCents', '$4,000', 'Necessities are $4,000 a month'),
+            F('monthlyCommittedCents', '$500', 'other bills $500 a month'),
+            F('monthlyDiningEntertainmentCents', '$1,000', 'meals out $1,000 a month'),
+            F('emergencySavingsCents', '$12,000', 'We have $12,000 in emergency savings'),
+          ],
+          explanation: 'I can’t calculate coverage from unconfirmed notes.',
+        }),
+      },
+    ],
+    // Nothing confirmed without the click: the answer is preliminary, the ledger unchanged.
+    expect: { absent: ['emergencySavings', 'essentialSpending', 'takeHomeIncome'] },
+    gemini: {
+      absent: ['emergencySavings', 'essentialSpending', 'takeHomeIncome'],
+      replyIncludes:
+        /^Your emergency cash of \$12,000 covers about 2\.4 months .* This is preliminary: it uses notes you haven’t confirmed yet\./,
+      replyExcludes: /can’t calculate coverage/,
+    },
+  },
+  {
+    id: 'explain-coverage-confirmed',
+    category: 'journey',
+    title: '"How many months does our emergency cash cover?" from confirmed numbers',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'How many months does our emergency cash cover?',
+        model: m({ intent: 'answer_question', intentEvidence: 'How many months' }),
+      },
+    ],
+    expect: {
+      replyIncludes:
+        /^Your emergency cash of \$12,000 covers about 2\.4 months .* \$18,000 more .* This uses only numbers you’ve confirmed\./,
+      runway: 2.4,
+    },
+  },
+  {
+    id: 'explain-investments-amount',
+    category: 'hypothetical',
+    title: 'Live C: what investments cover, and with $1,500 a month added',
+    start: retirementConfirmed,
+    turns: [
+      {
+        say: 'What if we invested $1,500 a month? What would our investments cover?',
+        model: m({
+          intent: 'answer_question',
+          intentEvidence: 'What would our investments cover?',
+          explanation: 'I am not able to tell you how much that adds without a projection.',
+        }),
+      },
+    ],
+    expect: {
+      goals: ['retirement'],
+      replyIncludes:
+        /^At the illustrative 4% withdrawal rate, your \$90,000 in investments would fund about 0\.4 months a year .* Adding \$1,500 a month for 12 months \(\$18,000 in total, with no growth assumed\) would raise that to about 0\.5 months a year\./,
+      replyExcludes: /not able to tell you/,
+      coverage: 0.4,
+      plan: null,
+    },
+  },
+  {
+    id: 'explain-capacity',
+    category: 'journey',
+    title: '"How much can we save each month?" from Today',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'How much can we save each month?',
+        model: m({ intent: 'answer_question', intentEvidence: 'How much can we save' }),
+      },
+    ],
+    expect: {
+      replyIncludes:
+        /^After spending, about \$2,300 a month is available to save\. Of that, \$1,500 is your planned savings and \$800 isn’t allocated yet\./,
+    },
+  },
+  {
+    id: 'explain-statement-not-question',
+    category: 'wording',
+    title: 'A stated plan is a note, not a question: no answer line, no option tried',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'We can put $1,000 a month toward the emergency fund.',
+        model: m({
+          facts: [
+            F(
+              'monthlySavingsCents',
+              '$1,000',
+              'We can put $1,000 a month toward the emergency fund',
+            ),
+          ],
+        }),
+      },
+    ],
+    expect: { replyExcludes: /you’d reach|in about \d+ months/, plan: null },
   },
 ];
