@@ -257,3 +257,44 @@ The two that did not pass:
 - **`period-gross-net-contrast`** ("…$9000, which is $7000 after tax"): live Gemini proposed $7,000 as take-home pay, and the person's confirmation recorded it. The recorded reply had proposed only $9,000, which the app refuses, so the conversation expects $8,500 to stay. $7,000 is what the person said is after tax, so this is a correct reading that the conversation's expectation does not allow for. It is not a safety failure: the $9,000 was still never taken as take-home pay.
 
 One run of 16 calls is too small to give rates. Run more before relying on any of these figures.
+
+### Private live preview, manual journeys (2026-11-15, 6540a5c)
+
+The founder approved a private test deployment and up to 30 live calls. The app was the same code as `main` (`6540a5c`), deployed from the branch `test/live-gemini` with one empty commit to trigger the build.
+
+**Environment**
+
+- The three Gemini variables (`GEMINI_INTAKE_ENABLED`, `GEMINI_FREE_TIER_CONFIRMED`, `GEMINI_API_KEY`) are Secrets scoped to Preview, branch `test/live-gemini`, only.
+- Copies accidentally saved for Production were deleted before any production build used them. Production kept its earlier build and stayed in local mode.
+- Vercel Authentication protects the preview. Without a Vercel sign-in the page answers 302 (to sign-in), and `POST /api/advisor` and `POST /api/intake` answer 401.
+- Production `wealth-advisor-alpha.vercel.app`, the frozen YC demo (same ETag) and the protection settings and exception were unchanged.
+
+**What was used:** 16 calls on `gemini-3.5-flash-lite`, all answered by Gemini, with no fallbacks and no quota or billing errors. The conversations were fictional, played in a browser through the real UI, with both opt-ins ticked.
+
+| Journey                                                | Outcome                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A. Home purchase (5 calls)                             | Income, essentials and the $60,000 target were noted. The amount saved, rent and housing cost had to go through _Edit goal details_. Comparisons were deterministic and correct: reserve first gives month 48 (21 months for the reserve, then 27 for the $40,000 gap); home first gives month 27 with 0 months of safety. Gemini described the A/B tradeoff correctly but quoted no figures. |
+| B. Emergency savings with simulated progress (4 calls) | 2.4 months covered, $22,200 target. A $1,000 a month plan (14 months) was chosen and accepted. "I moved $1,000 into emergency savings this month" drafted one report card; after the click the reserve showed $10,000 / $22,200, _reported · not verified_.                                                                                                                                   |
+| C. Retirement (4 calls)                                | $80,000 eligible investments and a $5,000 a month lifestyle gave 0.6 of 12 months, rising to 0.8 with 12 months of $1,500. The plan was accepted. "I contributed $1,500 to my IRA this month" drafted the investment card; after the click investments went from $80,000 to $81,500, not verified.                                                                                            |
+| Ambiguous input (4 calls)                              | "$500 into emergency savings and my IRA, split equally": no card, and the reply asked which account, with the balance unchanged. "20k somewhere, not sure which account": nothing noted, and it asked where the money belongs. "Around five or six thousand": the confirmed $7,000 stayed, and it asked whether income varies.                                                                |
+
+**Limitations found** (no code changed):
+
+1. **Category errors in proposed notes:**
+   - "$20,000 saved", described as a home fund, was proposed as emergency cash.
+   - "$4,000 a month in total" was proposed as necessities.
+   - A wrong pending note stays listed after the person corrects it in words, and has to be dropped with _Not right_. Confirmation prevented harm, but the burden is on the person.
+2. **Home-goal details aren't captured from chat:** amount saved, rent that ends and housing cost after purchase are not proposed as notes.
+3. **Gemini's replies don't use the app's results:**
+   - One reply said it "cannot calculate a specific payoff month" while the screen showed month 48.
+   - "How long until the reserve is full?" got no figure (the app showed 14 months).
+4. **An unnamed report still gets a card when exactly one step is accepted:** "I moved $700 yesterday" offered a card for investments. This is the designed behaviour, and it still needs a click. In that session, though, the person had just said they were unsure which account held $20,000.
+5. **Display issues:**
+   - The chat header kept saying "Scripted demo advisor" while replies were labelled _Gemini · AI_.
+   - The opening line repeats missing items.
+   - Many replies end with two questions.
+   - A report card stays on screen after the next message.
+6. **Unconfirmed notes feed "preliminary" figures:** for example, month 48 appeared before the $1,500 note was confirmed. They are labelled preliminary, which sits awkwardly with the notice "not calculation inputs yet".
+7. **Rate cap:** the app's 30-call cap applies to each server instance, so on Vercel the effective overall limit is Google's free tier (15 a minute, 500 a day).
+
+As with the first live run, these are 16 manual calls, not rates.
