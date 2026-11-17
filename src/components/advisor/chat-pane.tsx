@@ -8,7 +8,7 @@ import type { AppState } from '@/lib/state/contracts';
 import { letterId, type AppAction } from '@/lib/state/reducer';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
-import { proposalsFrom, staleGoalIds } from './advisor-bridge';
+import { replyActions } from './advisor-bridge';
 import { ModeBadge } from './mode-badge';
 import { ReviewCard } from './review-card';
 
@@ -124,28 +124,26 @@ export function ChatPane({
         setModeNotice(`Switched to the ${MODE_LABELS[turn.mode]}.`);
       else setModeNotice('');
       const now = latest.current;
-      const stale = staleGoalIds(turn, app, now);
-      const proposals = proposalsFrom(
-        { ...turn, goals: turn.goals.filter((g) => !stale.has(g.id)) },
-        text,
-        new Date(),
-        now.goals,
-        letterId,
-        now.goalRevisions,
-      );
-      if (proposals.facts.length) dispatch({ type: 'proposeFacts', facts: proposals.facts });
-      for (const goal of proposals.goals) dispatch({ type: 'upsertGoal', goal });
-      dispatch({ type: 'addTurn', role: 'advisor', text: turn.reply, mode: turn.mode });
+      const result = replyActions(turn, text, new Date(), app, now, letterId);
+      for (const action of result.actions) dispatch(action);
+      // When part of the reply was left out as stale, the bubble says what was actually applied
+      // (one explanation, no "I noted…" for a correction that was not applied).
+      dispatch({
+        type: 'addTurn',
+        role: 'advisor',
+        text: result.reply ?? turn.reply,
+        mode: turn.mode,
+      });
       if (turn.intents.length) onIntents(turn.intents);
       const changed = now.goals !== app.goals || now.ledger !== app.ledger;
       setError(
         [
-          stale.size
-            ? 'A goal changed while the advisor was replying, so the note for it was left out. Please say it again.'
+          result.stale
+            ? ''
             : changed
               ? 'Your details changed while the advisor was replying, so figures in this reply may be out of date. Ask again for current figures.'
               : '',
-          proposals.rejected
+          result.rejected
             ? 'Some notes could not be matched to your words, so they were left out.'
             : '',
         ]

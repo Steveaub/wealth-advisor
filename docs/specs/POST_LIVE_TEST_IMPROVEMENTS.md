@@ -1,6 +1,6 @@
 # Post-live-test improvements: implementation specification
 
-Status: **approved by the founder (2026-11-15) with decisions D1–D4 as recommended.** P1a was implemented in PR #55 and P2 in PR #56 (both merged; see section 8). P3 is implemented in PR #57; see section 9. P1b is not yet implemented.
+Status: **approved by the founder (2026-11-15) with decisions D1–D4 as recommended.** P1a was implemented in PR #55 and P2 in PR #56 (both merged; see section 8). P3 was implemented in PR #57 (merged; see section 9). P1b is implemented in PR #58; see section 10.
 Baseline: `main` at `6540a5c`. Findings: PR #54 (`docs/CONVERSATION_EVAL.md`, "Private live preview, manual journeys").
 
 The architecture stays as it is:
@@ -203,3 +203,14 @@ Where the code differs from the P3 text:
   2. *Contribution replaced the balance.* "Set aside" was not a contribution verb, so "$500 for the down payment this month" replaced $15,000. Money moved in a window or per period is never the saved total: the person is asked for the total, unless the turn already offers the existing report card for that amount (no second contribution mechanism).
   3. *Emergency money read as home savings.* The home check ignored negation and only caught "house emergency fund". It now reuses the intake's negation-aware designation (`designates` in `money-meaning.ts`); an emergency designation wins in either order, and "rather than" / "instead of" count as negation everywhere.
   4. *A delayed reply overwrote a newer form edit.* The chat merged the reply into the records captured when the message was sent. It now merges into the current records (only the proposed fields change), and fails closed, asking the person to say it again, when the same field changed meanwhile (`staleGoalIds`).
+
+## 10. Implementation notes: P1b (PR #58)
+
+Where the code differs from section 2 (P1b):
+
+- **Withdrawal is server-decided, browser-applied.** `withCorrections` (`src/lib/advisor/corrections.ts`) re-runs `factProblem` on pending notes whose amount reappears and returns `withdrawals` (ids and reasons) in the advisor turn (an optional field of the advisor turn contract; the Gemini provider schema is unchanged). The browser's new `withdrawFacts` action applies them only to notes still pending. A withdrawn note is `discarded` with a `withdrawnBecause` reason rather than a new status, so every existing status filter already excludes it.
+- **Superseding is in the reducer.** `proposeFacts` replaces earlier pending notes for the same field; this also covers the confirmed-to-pending case unchanged (the confirmed value stays until "Looks right").
+- **`unclear_bucket` withdraws only with correction words.** Repeating an amount without its bucket words ("We have $12,000") is not evidence that it is not for emergencies; "Sorry, that $12,000 isn't for emergencies" is.
+- **Short corrections need context.** PR #55 refuses a bare amount as emergency cash, so "Actually, it's $15,000" is accepted only when the previous message noted exactly one amount (`correctionTarget` in `money-meaning.ts`, the same pattern as the existing `correctsTakeHome`). It inherits that field's monthly period and take-home basis; it is never converted.
+- **Two additions beyond section 2:** an "also/another/in addition" amount is asked about instead of replacing the earlier one (replacing would lose money, summing would compute), and a value typed in the form replaces a pending chat note for its field (otherwise the card would offer the older note as a change to the person's own typed value).
+- **Stale replies** extend PR #57's rule to facts (`staleFactFields`, `replyActions` in `advisor-bridge.ts`), shared by the chat and the evaluation harness.

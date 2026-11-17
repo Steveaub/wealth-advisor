@@ -1,4 +1,5 @@
-import type { FallbackReason, IntakeResponse } from '@/lib/intake/contracts';
+import type { FallbackReason, IntakeRequest, IntakeResponse } from '@/lib/intake/contracts';
+import { withCorrections } from './corrections';
 import { fromIntakeFacts } from '@/lib/profile/intake-adapter';
 import { MAX_EVIDENCE_CHARS, redactSensitive } from '@/lib/profile/facts';
 import { advisorTurnSchema, type AdvisorTurn } from './contracts';
@@ -35,6 +36,9 @@ type TurnRequest = {
   turnId: string;
   providerConsent: boolean;
   advisor?: object;
+  /** The conversation so far and the notes on record, for corrections (P1b). */
+  history?: IntakeRequest['history'];
+  state?: IntakeRequest['state'];
 };
 
 /** Intake wire format → advisor turn with unified-profile proposals. */
@@ -174,7 +178,7 @@ function withHomeDetails(turn: AdvisorTurn, request: TurnRequest): AdvisorTurn {
  * a server-side copy. null when there is no advisor state or it cannot be rebuilt (D3).
  */
 export function contextAfterTurn(
-  turn: Pick<AdvisorTurn, 'facts' | 'goals' | 'intents'>,
+  turn: Pick<AdvisorTurn, 'facts' | 'goals' | 'intents' | 'withdrawals'>,
   request: TurnRequest,
   now: Date,
 ): AdvisorContext | null {
@@ -186,6 +190,11 @@ export function contextAfterTurn(
     let s: StoreState = { app, notices: [], hydrated: true };
     if (p.facts.length) s = reducer(s, { type: 'proposeFacts', facts: p.facts });
     for (const goal of p.goals) s = reducer(s, { type: 'upsertGoal', goal });
+    if (turn.withdrawals?.length)
+      s = reducer(s, {
+        type: 'withdrawFacts',
+        withdrawals: turn.withdrawals.map((w) => ({ id: w.factId, reason: w.reason })),
+      });
     const tried = turn.intents.find((i) => i.type === 'try_amount');
     return contextFromApp(s.app, tried ? tried.monthlyCents : customAmountCents);
   } catch {
@@ -232,7 +241,10 @@ export function advisorTurn(
 ): AdvisorTurn {
   if (intake.mode === 'gemini')
     return withAnswer(
-      withHomeDetails(parsedRequests(fromIntake(intake, now), request), request),
+      withCorrections(
+        withHomeDetails(parsedRequests(fromIntake(intake, now), request), request),
+        request,
+      ),
       request,
       now,
     );
@@ -241,7 +253,11 @@ export function advisorTurn(
   const scripted = scriptedTurn(request.message, request.turnId);
   if (!scripted) {
     const local = fromIntake(reason ? intake : { ...intake, fallbackReason: undefined }, now);
-    return withAnswer(withHomeDetails(parsedRequests(local, request), request), request, now);
+    return withAnswer(
+      withCorrections(withHomeDetails(parsedRequests(local, request), request), request),
+      request,
+      now,
+    );
   }
   if (!reason) return scripted;
   return {

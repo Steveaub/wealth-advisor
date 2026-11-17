@@ -130,6 +130,11 @@ export const financialFactSchema = z
     confirmedBy: z.enum(['user', 'fixture']).optional(),
     supersededBy: z.string().min(1).max(120).optional(),
     /**
+     * Why a pending note was withdrawn by the app (P1b): the person's later words showed it was
+     * the wrong category or a total. Only on discarded notes; the evidence stays for audit.
+     */
+    withdrawnBecause: z.enum(['wrong_bucket', 'unclear_bucket', 'total_not_component']).optional(),
+    /**
      * How the value is known. Absent means 'stated' (the person described their situation).
      * 'user_reported_change' is a completed action the person reported; it is never verified.
      */
@@ -175,6 +180,8 @@ export const financialFactSchema = z
         issue('Only fictional data can be confirmed by a fixture');
     } else if (f.status === 'provisional' && (f.confirmedBy || f.confirmedAt))
       issue('Provisional facts cannot carry a confirmation');
+    if (f.withdrawnBecause && f.status !== 'discarded')
+      issue('Only a discarded note can carry a withdrawal reason');
     // Superseded and discarded facts keep their confirmation history for audit.
     if (f.proposedBy === 'ai' && f.source.kind !== 'conversation')
       issue('AI proposals must come from conversation');
@@ -230,7 +237,7 @@ export function canonicalValue(fact: FinancialFact): number | string {
 
 type NewFact = Omit<
   FinancialFact,
-  'status' | 'recordedAt' | 'confirmedAt' | 'confirmedBy' | 'supersededBy'
+  'status' | 'recordedAt' | 'confirmedAt' | 'confirmedBy' | 'supersededBy' | 'withdrawnBecause'
 >;
 
 function add(ledger: readonly FinancialFact[], fact: FinancialFact): FinancialFact[] {
@@ -267,6 +274,42 @@ export function confirmFact(ledger: readonly FinancialFact[], id: string, now: D
       return { ...f, status: 'superseded' as const, supersededBy: id };
     return f;
   });
+}
+
+/**
+ * A new pending note for a field replaces the earlier pending notes for it (P1b, decision D2):
+ * they become superseded by it and stay in the ledger with their evidence. Confirmed values are
+ * never touched here; they change only when the person confirms the replacement.
+ */
+export function supersedePending(
+  ledger: readonly FinancialFact[],
+  field: FactField,
+  byId: string,
+  /** Only these notes may be replaced (the ones from earlier turns, not this turn's own). */
+  earlier: ReadonlySet<string>,
+): FinancialFact[] {
+  return ledger.map((f) =>
+    f.field === field && f.status === 'provisional' && f.id !== byId && earlier.has(f.id)
+      ? { ...f, status: 'superseded' as const, supersededBy: byId }
+      : f,
+  );
+}
+
+/**
+ * The app withdraws a pending note the person's later words contradict (P1b). Only a pending
+ * note can be withdrawn; anything else (confirmed, already replaced or dropped) is left as is,
+ * so a late reply can never withdraw what the person confirmed meanwhile.
+ */
+export function withdrawFact(
+  ledger: readonly FinancialFact[],
+  id: string,
+  reason: NonNullable<FinancialFact['withdrawnBecause']>,
+): FinancialFact[] {
+  return ledger.map((f) =>
+    f.id === id && f.status === 'provisional'
+      ? { ...f, status: 'discarded' as const, withdrawnBecause: reason }
+      : f,
+  );
 }
 
 export function discardFact(ledger: readonly FinancialFact[], id: string) {

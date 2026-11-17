@@ -20,6 +20,7 @@ export const FAILURE_TYPE: Record<Check, string> = {
   freedom: 'financial outcome',
   home: 'financial outcome',
   clarify: 'clarification',
+  history: 'note lifecycle',
 };
 
 export const CATEGORY_LABEL: Record<Category, string> = {

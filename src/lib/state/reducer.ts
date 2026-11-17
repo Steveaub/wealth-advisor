@@ -18,7 +18,10 @@ import {
   discardFact,
   proposeFact,
   recordManualEntry,
+  supersedePending,
+  withdrawFact,
   type FactField,
+  type FinancialFact,
   type Period,
 } from '@/lib/profile/facts';
 import { goalSchema, type Goal } from '@/lib/profile/goals';
@@ -53,6 +56,11 @@ export type AppAction =
   | { type: 'proposeFacts'; facts: ProposedFact[] }
   | { type: 'confirmFacts'; ids: string[] }
   | { type: 'discardFacts'; ids: string[] }
+  /** Pending notes the person's later words contradict (P1b); never a confirmed fact. */
+  | {
+      type: 'withdrawFacts';
+      withdrawals: { id: string; reason: NonNullable<FinancialFact['withdrawnBecause']> }[];
+    }
   | { type: 'proposeGoals'; goals: Goal[] }
   /** A conversation proposal for a new goal or new details of one; always back to review. */
   | { type: 'upsertGoal'; goal: Goal }
@@ -170,10 +178,17 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
     }
     case 'recordManual': {
       let ledger = app.ledger;
+      const earlier = new Set(app.ledger.map((f) => f.id));
       const ids: string[] = [];
       for (const e of action.entries) {
         const id = deps.newId('fact');
-        ledger = recordManualEntry(ledger, { id, estimated: false, ...e }, now);
+        // The person's own typed value also replaces an earlier pending chat note for it (P1b).
+        ledger = supersedePending(
+          recordManualEntry(ledger, { id, estimated: false, ...e }, now),
+          e.field,
+          id,
+          earlier,
+        );
         ids.push(id);
       }
       return withEvents(
@@ -183,11 +198,39 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
     }
     case 'proposeFacts': {
       let ledger = app.ledger;
-      // Anything arriving from conversation is provisional until the person confirms it.
-      for (const f of action.facts) ledger = proposeFact(ledger, f, now);
+      const earlier = new Set(app.ledger.map((f) => f.id));
+      const added: string[] = [];
+      // Anything arriving from conversation is provisional until the person confirms it. A new
+      // note replaces the earlier pending note for its field (P1b); the same value said again is
+      // not a correction and adds nothing.
+      for (const f of action.facts) {
+        const repeat = app.ledger.some(
+          (x) =>
+            x.field === f.field &&
+            x.status === 'provisional' &&
+            x.value === f.value &&
+            x.period === f.period,
+        );
+        if (repeat) continue;
+        ledger = supersedePending(proposeFact(ledger, f, now), f.field, f.id, earlier);
+        added.push(f.id);
+      }
       return withEvents(
         { ...app, ledger },
-        action.facts.map((f) => event(deps, 'fact_proposed', f.id)),
+        added.map((id) => event(deps, 'fact_proposed', id)),
+      );
+    }
+    case 'withdrawFacts': {
+      const ledger = action.withdrawals.reduce(
+        (l, w) => withdrawFact(l, w.id, w.reason),
+        app.ledger,
+      );
+      const withdrawn = action.withdrawals.filter(
+        (w) => ledger.find((f) => f.id === w.id)?.withdrawnBecause === w.reason,
+      );
+      return withEvents(
+        { ...app, ledger },
+        withdrawn.map((w) => event(deps, 'fact_discarded', w.id)),
       );
     }
     case 'confirmFacts': {

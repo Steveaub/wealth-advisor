@@ -1,4 +1,4 @@
-import type { Field, IntakeRequest, IntakeState } from './contracts';
+import type { Fact, Field, IntakeRequest, IntakeState } from './contracts';
 import { sentences, tokens } from './grounding';
 import { BUCKET_WORDS } from './bucket-words';
 
@@ -455,6 +455,72 @@ function basisProblem(input: Conversation, e: MoneyExpression): FactProblem | nu
     : 'unclear_basis';
 }
 
+/** A short correction of the amount just given ("Actually, it's $15,000", "Sorry, $13,000"). */
+const SHORT_CORRECTION = /\b(?:actually|correction|sorry|i meant|make that|my mistake|oops)\b/i;
+/** Words that say what an amount is for: such a message is judged by its own words instead. */
+const NAMES_A_FIELD = new RegExp(
+  [
+    BUCKET_WORDS.emergency.source,
+    BUCKET_WORDS.investments.source,
+    BUCKET_WORDS.home.source,
+    String.raw`\bemergencies\b`,
+    String.raw`\b(?:savings?|saved|debts?|loans?|owe|spend\w*|bills?|expenses?|target|goal)\b`,
+  ]
+    .concat([INCOME.source, TOTAL.source])
+    .join('|'),
+  'i',
+);
+
+export type CorrectionTarget =
+  | { kind: 'field'; field: Field; previousCents: number; status: Fact['status'] }
+  | { kind: 'several' };
+
+/**
+ * What "Actually, it's $15,000" corrects (P1b). The message must be a correction with one
+ * amount, said as fact, and name nothing else; the person's previous message must have noted
+ * exactly one amount (pending or since confirmed). With several, the person is asked which one;
+ * with none, this is not a correction of a noted amount. The field is never guessed.
+ */
+export function correctionTarget(input: Conversation): CorrectionTarget | null {
+  const all = moneyExpressions(input.message);
+  if (all.length !== 1 || !SHORT_CORRECTION.test(input.message)) return null;
+  const [e] = all;
+  if (e.negated || e.hypothetical || e.aspirational || isContribution(e) || e.period === 'other')
+    return null;
+  if (NAMES_A_FIELD.test(input.message)) return null;
+  const previous = flat(input.history.filter((t) => t.role === 'user').at(-1)?.text ?? '');
+  if (!previous) return null;
+  const said = (evidence: string) => previous.includes(flat(evidence));
+  const facts = (input.state?.facts ?? []).filter(
+    (f) =>
+      f.field.endsWith('Cents') &&
+      typeof f.value === 'number' &&
+      ['proposed', 'estimated', 'confirmed'].includes(f.status) &&
+      said(f.evidence),
+  );
+  const goals = (input.state?.goals ?? []).filter(
+    (g) =>
+      g.targetCents !== null && !['discarded', 'superseded'].includes(g.status) && said(g.evidence),
+  );
+  const fields = new Set(facts.map((f) => f.field));
+  if (!fields.size && !goals.length) return null;
+  if (fields.size !== 1 || goals.length) return { kind: 'several' };
+  // The pending note when there is one, else the confirmed value it would change.
+  const fact = facts.find((f) => f.status !== 'confirmed') ?? facts[0];
+  return {
+    kind: 'field',
+    field: fact.field,
+    previousCents: fact.value as number,
+    status: fact.status,
+  };
+}
+
+/** Whether this amount is the correction of `field` just noted (see correctionTarget). */
+function corrects(input: Conversation, field: Field): boolean {
+  const target = correctionTarget(input);
+  return target?.kind === 'field' && target.field === field;
+}
+
 /** The first occurrence of an ambiguous amount, to quote back in the question. */
 const ambiguousExpression = (message: string, amount: number) =>
   moneyExpressions(message).find((x) => x.cents === Math.round(amount * 100)) ?? null;
@@ -489,7 +555,8 @@ export function factProblem(
     if (!own && names(e.clause, BUCKET_WORDS[other])) return result('wrong_bucket');
     // Emergency cash is designated money: unnamed savings ("$20,000 saved") are asked about,
     // never assumed to be the reserve (private live test, 2026-11-15).
-    if (bucket === 'emergency' && !own && !askedFor(input).emergency)
+    // A short correction of the emergency amount just noted keeps that designation (P1b).
+    if (bucket === 'emergency' && !own && !askedFor(input).emergency && !corrects(input, field))
       return result('unclear_bucket');
     return result(null);
   }
@@ -504,16 +571,23 @@ export function factProblem(
       !CATEGORY.test(e.clause.replace(INCLUDED, ' '))
     )
       return result('total_not_component');
-    const period = periodProblem(input, e);
+    // A short correction of the monthly amount just noted is that same monthly amount (P1b).
+    const period = e.period === null && corrects(input, field) ? null : periodProblem(input, e);
     if (period) return result(period);
-    if (field === 'monthlyIncomeCents') return result(basisProblem(input, e));
+    if (field === 'monthlyIncomeCents')
+      return result(e.basis === null && corrects(input, field) ? null : basisProblem(input, e));
   }
   return result(null);
 }
 
 const TAKE_HOME = 'About how much does your household take home each month, after tax?';
 
-function questionFor(field: Field | 'income', problem: FactProblem, e: MoneyExpression) {
+/** The one question for an amount that cannot be used as said; also for withdrawn notes. */
+export function questionFor(
+  field: Field | 'income',
+  problem: FactProblem,
+  e: MoneyExpression,
+): string {
   // Repeats the person's words only as they wrote them: "$48,000 a year", not a rearrangement.
   const adjacent = e.periodText && e.clause.includes(`${e.text} ${e.periodText}`);
   const stated = adjacent ? `${e.text} ${e.periodText}` : e.text;
@@ -535,7 +609,8 @@ function questionFor(field: Field | 'income', problem: FactProblem, e: MoneyExpr
   return `Is ${stated} a monthly amount, or does it cover some other period?`;
 }
 
-const ASK_ABOUT: readonly FactProblem[] = [
+/** Problems the person is asked about (the rest are dropped without a question). */
+export const ASK_ABOUT: readonly FactProblem[] = [
   'non_monthly',
   'unclear_period',
   'gross_income',

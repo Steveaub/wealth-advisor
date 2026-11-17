@@ -115,3 +115,21 @@ When an input is missing, the line names it ("It still needs emergency cash, nec
 Each detail is a goal proposal: a new goal is reviewed with it, and a change to a confirmed goal waits as a pending change until "Looks right". The goal's target month is never inferred from words like "in three years". Home money is never emergency cash (`L`) or eligible investments (`P`); see section B.
 
 A reply is merged into the goal as it is when the reply arrives, not as it was when the message was sent, and only the fields the reply proposes change: an Edit goal details change made while the reply was on its way is kept (Codex PR #57). If the person changed the very field the reply proposes in the meantime, the proposal is left out and the person is asked to say it again.
+
+## I. Corrections and pending notes
+
+Corrections change **pending** notes only. A confirmed value changes only when the person confirms its replacement with "Looks right" (decision D2, `src/lib/advisor/corrections.ts`, `supersedePending` / `withdrawFact` in `src/lib/profile/facts.ts`).
+
+| The person says | What happens to the notes | Reply |
+| --- | --- | --- |
+| a new value for a field with a pending note ("Our emergency savings are $13,000") | the earlier pending note becomes `superseded` by the new one; only the new note can be confirmed | "I noted $13,000 for emergency cash in place of your earlier note of $12,000." |
+| a new value for a field with a confirmed value | a pending change; the confirmed value stays in use until "Looks right", and "Not right" keeps it | "…Your confirmed $12,000 stays in use until you confirm the change." |
+| "Actually, it's $15,000" (correction words, one amount, no field named) | treated as the field only when the previous message noted exactly one amount, and then checked by that field's own rules ("$9,000 a month before taxes" is never take-home pay; the person is asked); otherwise the person is asked which amount it replaces | "Which amount from your last message should the $15,000 replace?" |
+| the same value again | nothing new is noted | — |
+| "also", "another", "in addition" | nothing is noted; the app never sums or chooses | "Is the $3,000 … in place of the $12,000 you mentioned, or in addition to it?" |
+| the same pending money described as another bucket, a total, or (with correction words) not for emergencies: the sentence must correct it or point back at it ("Sorry, that $20,000 is for the down payment"), never present it as other money ("Separately, we have $20,000 for the down payment"); an equal amount alone proves nothing | the note is withdrawn: `discarded` with `withdrawnBecause` (`wrong_bucket`, `total_not_component`, `unclear_bucket`) | "I removed the earlier emergency cash note for $20,000 because you said that money is for your home." |
+| a value typed in the form | it is confirmed as typed and replaces any pending chat note for that field | — |
+
+Superseded and withdrawn notes stay in the ledger with their evidence; neither is used in any figure. Preliminary figures use the one active pending note; confirmed figures use confirmed values only. Withdrawal reasons come from `factProblem`, never from the model.
+
+A reply is applied to the records as they are when it arrives. If the notes for a field it proposes changed meanwhile (another correction, a form entry, a confirmation or a "Not right"), that proposal is left out; a withdrawal applies only to a note that is still pending. The reply the person sees is then decided from what was actually applied: "Your information changed while I was responding, so I didn’t apply the earlier $15,000 correction. Your newer entry remains in place…", never the server's "I noted…".

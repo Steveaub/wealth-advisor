@@ -59,7 +59,7 @@ export function goalFromProposals(
 }
 
 /** Unified fields the intake request can carry as context, with their intake names. */
-const TO_INTAKE: Partial<Record<FactField, Field>> = {
+export const TO_INTAKE: Partial<Record<FactField, Field>> = {
   dependents: 'dependents',
   incomeType: 'incomeType',
   takeHomeIncome: 'monthlyIncomeCents',
