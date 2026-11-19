@@ -33,7 +33,7 @@ Inputs:
 - `B`: required monthly debt payments **not already included** in `E` or `C`, ≥0 (formula 2026-10-28.1)
 
 Formulas:
-- `monthly_emergency_budget = E + C + B + q × D`. If a debt payment is reported but it is unknown whether it is already in `E` or `C`, ask; do not calculate runway on a guess. Exclude discretionary travel `T` from default emergency budget; **do not** exclude work-critical or medical travel that belongs in essential/committed.
+- `monthly_emergency_budget = E + C + B + q × D`. If a debt payment is reported but it is unknown whether it is already in `E` or `C`, ask; do not calculate runway on a guess. "Included" or "separate" is accepted only when the person's own sentence says so ("already included in the $500", "plus $500", "not part of our bills"), whoever proposed it; a quote that only names the loan ("the $500 payment is that loan") is refused, because an ungrounded "included" drops the payment from the budget and overstates runway. Exclude discretionary travel `T` from default emergency budget; **do not** exclude work-critical or medical travel that belongs in essential/committed.
 - `emergency_runway_months = L / monthly_emergency_budget`
 - `emergency_reserve_target = m × monthly_emergency_budget`
 - `emergency_shortfall = max(0, emergency_reserve_target − L)`

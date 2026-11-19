@@ -78,6 +78,36 @@ export function nextField(input: IntakeRequest): Field | 'goals' {
   );
 }
 export { numericToken };
+
+/** "Not included", "isn't part of": a negated inclusion, which is never read as included. */
+const NOT_INCLUDED =
+  /\b(?:not|isn['’]t|aren['’]t|wasn['’]t|never)\b[^.!?]{0,20}\b(?:included|counted|part of|in (?:the|our|my|that|those))\b/i;
+const INCLUDED = /\b(?:included|includes?|counted|part of|already (?:in|inside|within)|covers?)\b/i;
+const SEPARATE =
+  /\b(?:separate(?:ly)?|on top|in addition|plus|extra|outside|excluded|not (?:included|counted|part of))\b|\b(?:isn['’]t|aren['’]t) (?:included|counted|part of)\b/i;
+
+function statesTreatment(said: string, treatment: string): boolean {
+  if (treatment === 'included') return INCLUDED.test(said) && !NOT_INCLUDED.test(said);
+  return SEPARATE.test(said) || NOT_INCLUDED.test(said);
+}
+
+/** The person's whole sentence around a quote (a model may quote only part of it). */
+function sentenceAround(message: string, quote: string): string {
+  const at = message.indexOf(quote);
+  if (at < 0) return quote;
+  const ends = /[.!?](?=\s|$)/g;
+  let start = 0;
+  let end = message.length;
+  for (const m of message.matchAll(ends)) {
+    if (m.index < at) start = m.index + 1;
+    else if (m.index >= at + quote.length - 1) {
+      end = m.index + 1;
+      break;
+    }
+  }
+  return message.slice(start, end);
+}
+
 export function proposedFact(
   input: IntakeRequest,
   field: Field,
@@ -93,6 +123,10 @@ export function proposedFact(
     value = evidence.slice(0, 300);
   } else if (field === 'debtPaymentTreatment') {
     if (!['included', 'separate', 'unknown'].includes(raw)) return null;
+    // Where a payment is counted changes the hard-month budget, so it is read from the person's
+    // own sentence, never taken from a quote that only names the loan (live test, 2026-11-19).
+    if (raw !== 'unknown' && !statesTreatment(sentenceAround(input.message, evidence), raw))
+      return null;
     value = raw;
   } else if (field === 'incomeType') {
     if (!['salary', 'variable', 'seasonal', 'mixed'].includes(raw)) return null;
