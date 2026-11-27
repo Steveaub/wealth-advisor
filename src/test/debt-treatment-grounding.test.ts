@@ -70,6 +70,11 @@ describe('Codex P2 3: questions, uncertainty and contradictions establish nothin
     'The loan payment is probably part of our bills.',
     'I don’t know whether that payment is included in our other bills.',
     'That payment is included in our other bills. Actually no, it’s separate from them.',
+    // Codex recheck of fe01ee8: two opposite predicates sharing one named payment subject.
+    'The $300 car payment is included in our other bills and is also on top of those bills.',
+    'The car payment is part of our bills but is separate from them.',
+    'That payment isn’t part of our other bills and is included in the $500.',
+    'The loan payment is on top of our bills, and is already included in them.',
   ])('%s', (said) => {
     expect(treatment(LOAN + said, 'included', said)).toBeNull();
     expect(treatment(LOAN + said, 'separate', said)).toBeNull();
@@ -101,6 +106,16 @@ describe('plain statements about the payment and the bills are accepted', () => 
       'The $300 is part of our other bills.',
     ])
       expect(treatment(LOAN + said, 'included', said), said).toBe('included');
+  });
+
+  it('one payment, two different expenses: each relationship stays with its own subject', () => {
+    const both =
+      'That payment is already included in the $500 of other bills, and utilities are on top of those bills.';
+    expect(treatment(LOAN + both, 'included', both)).toBe('included');
+    const same = 'That payment is included in our other bills and is counted in the $500 total.';
+    expect(treatment(LOAN + same, 'included', same)).toBe('included');
+    const apart = 'That payment is separate from our bills, and internet is included in them.';
+    expect(treatment(LOAN + apart, 'separate', apart)).toBe('separate');
   });
 
   it('a payment amount from an earlier note counts as the payment', () => {

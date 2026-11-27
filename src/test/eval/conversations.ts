@@ -572,6 +572,39 @@ const DEBT_TREATMENT: Conversation[] = [
     expect: { facts: { debtPayment: 30_000 }, absent: ['debtPaymentTreatment'], runway: null },
   },
   {
+    id: 'codex61-shared-subject-contradiction',
+    category: 'amount_meaning',
+    title: '“Included in our other bills and also on top of those bills”: the person is asked',
+    start: emergencyConfirmed,
+    turns: [
+      // The monthly payment is known and confirmed first; where it sits is still open.
+      {
+        say: 'We’re paying $300 a month on our car loan.',
+        model: m({
+          question: 'Is that payment already part of your other bills?',
+          facts: [F('monthlyDebtPaymentCents', '$300', 'paying $300 a month on our car loan')],
+        }),
+        then: ['confirm'],
+      },
+      {
+        say: 'The $300 car payment is included in our other bills and is also on top of those bills.',
+        model: m({
+          question: 'Is that payment already part of your other bills?',
+          facts: [
+            F(
+              'debtPaymentTreatment',
+              'included',
+              'The $300 car payment is included in our other bills',
+            ),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // Neither $5,000 (2.4 months) nor $5,300 (2.26): Safety waits for the answer.
+    expect: { facts: { debtPayment: 30_000 }, absent: ['debtPaymentTreatment'], runway: null },
+  },
+  {
     id: 'codex61-stated-inclusion',
     category: 'amount_meaning',
     title: 'Positive control: “that payment is already included in the $500 of other bills”',

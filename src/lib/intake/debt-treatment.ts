@@ -120,6 +120,33 @@ function patterns(payment: string, paid?: string): Record<Treatment, RegExp[]> {
   };
 }
 
+/**
+ * A second predicate joined to the same payment subject: "the $300 car payment is included in
+ * our other bills and is also on top of those bills". Only a conjunction followed directly by a
+ * verb or the predicate counts, so "…, and utilities are on top of those bills" keeps its own
+ * subject (Codex recheck of fe01ee8).
+ */
+const AND = String.raw`(?:,\s*)?\b(?:and|but|yet)\s+`;
+const BE = String.raw`(?:(?:is|was|are)\s+)?`;
+const COORDINATED: Record<Treatment, RegExp[]> = (() => {
+  const B = `(?:${BILLS})`;
+  const re = (s: string) => new RegExp(s, 'i');
+  return {
+    included: [re(String.raw`${AND}${BE}${ALREADY}${PLACE}\s+${B}`)],
+    separate: [
+      re(
+        String.raw`${AND}(?:is not|isn't|was not|wasn't|are not|aren't|not)\s+${ALREADY}${PLACE}\s+${B}`,
+      ),
+      re(
+        String.raw`${AND}${BE}(?:also\s+)?(?:separate from|on top of|outside(?: of)?|in addition to|excluded from)\s+${B}`,
+      ),
+      re(
+        String.raw`${AND}(?:does not|doesn't)\s+count\s+(?:as part of|toward|towards|in|among)\s+${B}`,
+      ),
+    ],
+  };
+})();
+
 function stated(
   sentences: string[],
   payment: string,
@@ -128,12 +155,16 @@ function stated(
   const rules = patterns(payment, paid);
   const found = new Set<Treatment>();
   let unsure = false;
-  for (const s of sentences)
-    for (const t of ['included', 'separate'] as const)
-      if (rules[t].some((r) => r.test(s))) {
-        if (QUESTION.test(s) || UNCERTAIN.test(s)) unsure = true;
-        else found.add(t);
-      }
+  for (const s of sentences) {
+    const here = (['included', 'separate'] as const).filter((t) => rules[t].some((r) => r.test(s)));
+    if (!here.length) continue;
+    // The same subject given both treatments in one sentence: the statement is contradictory.
+    const both = here.some((t) =>
+      COORDINATED[t === 'included' ? 'separate' : 'included'].some((r) => r.test(s)),
+    );
+    if (QUESTION.test(s) || UNCERTAIN.test(s) || both) unsure = true;
+    else here.forEach((t) => found.add(t));
+  }
   return { found, unsure };
 }
 

@@ -619,6 +619,10 @@
     "local": "pass",
     "gemini": "pass"
   },
+  "codex61-shared-subject-contradiction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
   "codex61-stated-inclusion": {
     "local": "pass",
     "gemini": "pass"
