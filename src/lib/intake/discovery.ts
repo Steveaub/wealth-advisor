@@ -18,6 +18,7 @@ import {
   hasAnswer,
 } from './response-selection';
 import { clarifyingQuestion, factProblem, numericToken } from './money-meaning';
+import { statedTreatment } from './debt-treatment';
 
 export const questions: Record<Field | 'goals', string> = {
   householdNote: 'Who shares your finances or relies on your income?',
@@ -78,6 +79,7 @@ export function nextField(input: IntakeRequest): Field | 'goals' {
   );
 }
 export { numericToken };
+
 export function proposedFact(
   input: IntakeRequest,
   field: Field,
@@ -93,6 +95,9 @@ export function proposedFact(
     value = evidence.slice(0, 300);
   } else if (field === 'debtPaymentTreatment') {
     if (!['included', 'separate', 'unknown'].includes(raw)) return null;
+    // Where a payment is counted changes the hard-month budget: only a plain statement linking
+    // that payment to the bills is taken, whoever proposed it; otherwise the person is asked.
+    if (raw !== 'unknown' && statedTreatment(input) !== raw) return null;
     value = raw;
   } else if (field === 'incomeType') {
     if (!['salary', 'variable', 'seasonal', 'mixed'].includes(raw)) return null;
