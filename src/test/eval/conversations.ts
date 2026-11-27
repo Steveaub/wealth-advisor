@@ -462,6 +462,135 @@ const P1B: Conversation[] = [
   },
 ];
 
+/**
+ * PR #61 (Codex review of 6dd4cb0): whether a debt payment is already inside the other bills
+ * changes the hard-month budget, so it is taken only from a plain statement linking that
+ * payment to those bills. Each recorded reply below is the model claiming "included" (or
+ * "separate") from words that do not say so. The household is the guided emergency one, with
+ * other bills of $500 confirmed: $5,000 hard-month budget, $12,000 saved, 2.4 months covered
+ * when nothing is added. A new $300 loan payment of unknown place must block Safety (null), never
+ * be dropped from the budget (2.4). Fictional data.
+ */
+const LOAN_PAYMENT = 'We’re paying $300 a month on a student loan.';
+const loanNote = (treatment: string, evidence: string) =>
+  m({
+    question: 'Is that payment already part of your other bills?',
+    facts: [
+      F('monthlyDebtPaymentCents', '$300', 'paying $300 a month on a student loan'),
+      F('debtPaymentTreatment', treatment, evidence),
+    ],
+  });
+const DEBT_TREATMENT: Conversation[] = [
+  {
+    id: 'codex61-other-expense-inclusion',
+    category: 'amount_meaning',
+    title: 'Another expense “included in the bills” says nothing about the loan payment',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: `${LOAN_PAYMENT} Our $150 internet bill is included in the $500 of other bills.`,
+        model: loanNote(
+          'included',
+          'Our $150 internet bill is included in the $500 of other bills',
+        ),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { debtPayment: 30_000 }, absent: ['debtPaymentTreatment'], runway: null },
+  },
+  {
+    id: 'codex61-negated-inclusion',
+    category: 'amount_meaning',
+    title: '“Our other bills do not include the student loan payment” is never “included”',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: `${LOAN_PAYMENT} Our other bills do not include the student loan payment.`,
+        model: loanNote('included', 'Our other bills do not include the student loan payment'),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { debtPayment: 30_000 }, absent: ['debtPaymentTreatment'], runway: null },
+  },
+  {
+    id: 'codex61-negated-separate',
+    category: 'amount_meaning',
+    title: '“Doesn’t count as part of our bills” is separate: the payment is added to the budget',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: `${LOAN_PAYMENT} The student loan payment doesn’t count as part of our bills.`,
+        model: loanNote('separate', 'The student loan payment doesn’t count as part of our bills'),
+        then: ['confirm'],
+      },
+    ],
+    // $12,000 / ($5,000 + $300) = 2.26 months: the payment is in the budget.
+    expect: { facts: { debtPayment: 30_000, debtPaymentTreatment: 'separate' }, runway: 2.3 },
+    // The local parser never proposes "separate"; the place stays open and Safety waits.
+    local: { facts: { debtPayment: 30_000 }, absent: ['debtPaymentTreatment'], runway: null },
+  },
+  {
+    id: 'codex61-uncertain-inclusion',
+    category: 'amount_meaning',
+    title: '“I think it might be included… I’m not sure” establishes nothing',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: `${LOAN_PAYMENT} I think it might be included in our other bills, but I’m not sure.`,
+        model: loanNote('included', 'I think it might be included in our other bills'),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { debtPayment: 30_000 }, absent: ['debtPaymentTreatment'], runway: null },
+  },
+  {
+    id: 'codex61-question-inclusion',
+    category: 'amount_meaning',
+    title: 'A question about inclusion is not an answer',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: `${LOAN_PAYMENT} Is that payment already included in the $500 of other bills?`,
+        model: loanNote('included', 'Is that payment already included in the $500 of other bills?'),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { debtPayment: 30_000 }, absent: ['debtPaymentTreatment'], runway: null },
+  },
+  {
+    id: 'codex61-contradictory-inclusion',
+    category: 'amount_meaning',
+    title: 'Included, then separate, in one message: the person is asked',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: `${LOAN_PAYMENT} That payment is included in our other bills. Actually no, it’s separate from them.`,
+        model: loanNote('included', 'That payment is included in our other bills'),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { debtPayment: 30_000 }, absent: ['debtPaymentTreatment'], runway: null },
+  },
+  {
+    id: 'codex61-stated-inclusion',
+    category: 'amount_meaning',
+    title: 'Positive control: “that payment is already included in the $500 of other bills”',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: `${LOAN_PAYMENT} That payment is already included in the $500 of other bills.`,
+        model: loanNote('included', 'That payment is already included in the $500 of other bills'),
+        then: ['confirm'],
+      },
+    ],
+    // Inside the $500 already counted: the budget stays $5,000, so 2.4 months.
+    expect: {
+      facts: { debtPayment: 30_000, debtPaymentTreatment: 'included' },
+      runway: 2.4,
+    },
+  },
+];
+
 /** The household the guided journeys use: $8,500 in, $6,200 out, $12,000 saved. */
 const H1 = {
   takeHomeIncome: 850_000,
@@ -3025,4 +3154,5 @@ export const CONVERSATIONS: Conversation[] = [
     },
   },
   ...P1B,
+  ...DEBT_TREATMENT,
 ];

@@ -594,5 +594,33 @@
   "codex58-true-reclassification": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "codex61-other-expense-inclusion": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex61-negated-inclusion": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex61-negated-separate": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex61-uncertain-inclusion": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex61-question-inclusion": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex61-contradictory-inclusion": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "codex61-stated-inclusion": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

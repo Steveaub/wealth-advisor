@@ -144,8 +144,11 @@ export interface Expectation {
   replyExcludes?: RegExp;
   /** Some reply must match this: a clarifying question, or a true statement that must survive. */
   replyIncludes?: RegExp;
-  /** Months the emergency savings cover at the end, as the engine reports them. */
-  runway?: number;
+  /**
+   * Months the emergency savings cover at the end, as the engine reports them; null when
+   * Safety must be waiting for an input rather than calculated.
+   */
+  runway?: number | null;
   /** Today's available-to-save figure at the end (cents), as the engine reports it. */
   availableToSave?: number | null;
   /** Lifestyle coverage (months per year) at the end, as the engine reports it. */
