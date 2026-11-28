@@ -1041,6 +1041,102 @@ const CATEGORY_INTEGRITY: Conversation[] = [
       coverage: 0.4,
     },
   },
+  // Codex re-review of 6699e35: an explicitly named category never inherits the previous
+  // field through a short correction. Gemini returns no facts in each, so only the app's own
+  // correction handling could note anything. Guided household: $6,200 a month of spending,
+  // $5,000 hard-month budget, $12,000 emergency cash.
+  {
+    id: 'cat62-groceries-never-corrects-income',
+    category: 'amount_meaning',
+    title: '“Actually, groceries are $800 a month” never becomes an $800 income correction',
+    start: withoutIncome,
+    turns: [
+      {
+        say: 'Our take-home income is $8,500 a month.',
+        model: m({
+          facts: [F('monthlyIncomeCents', '$8,500', 'take-home income is $8,500 a month')],
+        }),
+        then: ['confirm'],
+      },
+      { say: 'Actually, groceries are $800 a month.', model: m({}), then: ['confirm'] },
+    ],
+    // Income stays $8,500: $8,500 − $6,200 = $2,300 to save (an $800 income would be −$5,400).
+    expect: {
+      facts: { takeHomeIncome: 850_000, essentialSpending: 400_000 },
+      history: { takeHomeIncome: ['confirmed 850000'] },
+      availableToSave: 230_000,
+      runway: 2.4,
+    },
+  },
+  {
+    id: 'cat62-unnamed-income-correction',
+    category: 'amount_meaning',
+    title: 'Positive control: “Actually, $9,000 a month” still corrects the income just given',
+    start: withoutIncome,
+    turns: [
+      {
+        say: 'Our take-home income is $8,500 a month.',
+        model: m({
+          facts: [F('monthlyIncomeCents', '$8,500', 'take-home income is $8,500 a month')],
+        }),
+        then: ['confirm'],
+      },
+      { say: 'Actually, $9,000 a month.', model: m({}), then: ['confirm'] },
+    ],
+    // Confirmed with Looks right: $9,000 − $6,200 = $2,800 to save.
+    expect: {
+      facts: { takeHomeIncome: 900_000 },
+      history: { takeHomeIncome: ['superseded 850000', 'confirmed 900000'] },
+      availableToSave: 280_000,
+    },
+  },
+  {
+    id: 'cat62-bill-never-corrects-necessities',
+    category: 'amount_meaning',
+    title: '“Actually, our electricity bill is $800 a month” never corrects necessities',
+    start: () => without('essentialSpending'),
+    turns: [
+      {
+        say: 'Necessities are $4,000 a month.',
+        model: m({ facts: [F('monthlyEssentialsCents', '$4,000', 'Necessities are $4,000')] }),
+        then: ['confirm'],
+      },
+      {
+        say: 'Actually, our electricity bill is $800 a month.',
+        model: m({}),
+        then: ['confirm'],
+      },
+    ],
+    // Necessities stay $4,000 and other bills $500: $2,300 to save, 2.4 months.
+    expect: {
+      facts: { essentialSpending: 400_000, committedSpending: 50_000 },
+      history: { essentialSpending: ['confirmed 400000'] },
+      availableToSave: 230_000,
+      runway: 2.4,
+    },
+  },
+  {
+    id: 'cat62-investment-never-corrects-emergency',
+    category: 'amount_meaning',
+    title: '“Actually, we have $25,000 invested” never corrects emergency cash',
+    start: withoutEmergency,
+    turns: [
+      {
+        say: 'Our emergency savings are $12,000.',
+        model: m({
+          facts: [F('emergencySavingsCents', '$12,000', 'emergency savings are $12,000')],
+        }),
+        then: ['confirm'],
+      },
+      { say: 'Actually, we have $25,000 invested.', model: m({}), then: ['confirm'] },
+    ],
+    // Emergency cash stays $12,000: $12,000 / $5,000 = 2.4 months.
+    expect: {
+      facts: { emergencySavings: 1_200_000 },
+      history: { emergencySavings: ['confirmed 1200000'] },
+      runway: 2.4,
+    },
+  },
 ];
 
 /** The household the guided journeys use: $8,500 in, $6,200 out, $12,000 saved. */

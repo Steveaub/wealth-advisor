@@ -682,5 +682,21 @@
   "cat62-sentence-wide-evidence": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "cat62-groceries-never-corrects-income": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-unnamed-income-correction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-bill-never-corrects-necessities": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-investment-never-corrects-emergency": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

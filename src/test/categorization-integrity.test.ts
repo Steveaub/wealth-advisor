@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { emptyState, type Fact, type Field, type IntakeRequest } from '@/lib/intake/contracts';
 import { localDiscovery, proposedFact } from '@/lib/intake/discovery';
-import { factProblem, oneFieldPerAmount, questionFor } from '@/lib/intake/money-meaning';
+import {
+  correctionTarget,
+  factProblem,
+  oneFieldPerAmount,
+  questionFor,
+} from '@/lib/intake/money-meaning';
 
 /**
  * Categorization integrity (Codex technical-health audit, P1). An amount needs evidence for its
@@ -254,5 +259,48 @@ describe('PR #62 review 3: a sentence-wide quote resolves to its own clause', ()
   it('two $800s that both name the category are asked about, never the first by default', () => {
     const both = 'Rent is $800 a month and groceries are $800 a month.';
     expect(problem(both, 'monthlyEssentialsCents', 800, both)).toBe('ambiguous');
+  });
+});
+
+describe('Codex re-review of 6699e35: a named category never inherits the previous field', () => {
+  const incomeNote: Fact = {
+    id: 'f_income',
+    field: 'monthlyIncomeCents',
+    value: 850_000,
+    evidence: 'take-home income is $8,500 a month',
+    turnId: 'turn_0',
+    status: 'confirmed',
+    estimated: false,
+    source: 'user_report',
+  };
+  const after = (message: string): IntakeRequest => ({
+    message,
+    turnId: 'turn_1',
+    history: [
+      { role: 'user', text: 'Our take-home income is $8,500 a month.' },
+      { role: 'model', text: 'Thanks, I noted your take-home income.' },
+    ],
+    state: { facts: [incomeNote], goals: [] },
+    consent: true,
+    providerConsent: true,
+  });
+
+  it.each([
+    'Actually, groceries are $800 a month.',
+    'Actually, rent is $800 a month.',
+    'Sorry, utilities are $800 a month.',
+    'Actually, meals out are $800 a month.',
+    'Actually, travel is $800 a month.',
+    'Actually, we put $800 aside each month.',
+  ])('%s', (message) => {
+    expect(correctionTarget(after(message))).toBeNull();
+  });
+
+  it('an unnamed short correction still corrects the income just given', () => {
+    expect(correctionTarget(after('Actually, $9,000 a month.'))).toMatchObject({
+      kind: 'field',
+      field: 'monthlyIncomeCents',
+      previousCents: 850_000,
+    });
   });
 });

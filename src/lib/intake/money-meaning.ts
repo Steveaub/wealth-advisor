@@ -549,7 +549,12 @@ function basisProblem(input: Conversation, e: MoneyExpression): FactProblem | nu
 
 /** A short correction of the amount just given ("Actually, it's $15,000", "Sorry, $13,000"). */
 const SHORT_CORRECTION = /\b(?:actually|correction|sorry|i meant|make that|my mistake|oops)\b/i;
-/** Words that say what an amount is for: such a message is judged by its own words instead. */
+/**
+ * Words that say what an amount is for: such a message is judged by its own words instead, and
+ * never inherits the previous field. It includes every monthly category's own words (the shared
+ * CATEGORY and FIELD_WORDS vocabulary), so "Actually, groceries are $800 a month" is never a
+ * correction of the income just given (Codex re-review of PR #62).
+ */
 const NAMES_A_FIELD = new RegExp(
   [
     BUCKET_WORDS.emergency.source,
@@ -557,6 +562,8 @@ const NAMES_A_FIELD = new RegExp(
     BUCKET_WORDS.home.source,
     String.raw`\bemergencies\b`,
     String.raw`\b(?:savings?|saved|debts?|loans?|owe|spend\w*|bills?|expenses?|target|goal)\b`,
+    CATEGORY.source,
+    ...Object.values(FIELD_WORDS).map((words) => words!.source),
   ]
     .concat([INCOME.source, TOTAL.source])
     .join('|'),
