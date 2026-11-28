@@ -624,6 +624,252 @@ const DEBT_TREATMENT: Conversation[] = [
   },
 ];
 
+// ------------------------------------------- Categorization integrity (Codex technical audit, P1)
+/**
+ * One amount, one category, each with its own evidence. The guided household with necessities
+ * and other bills dropped: $8,500 take-home, meals out and fun $1,000, travel $700, $12,000
+ * emergency cash, $1,500 a month saved. With necessities N and other bills B confirmed, spending
+ * is N + B + $1,700, the hard-month budget N + B + $500 and runway $12,000 / that budget. With
+ * other bills missing, Safety waits (null). Each recorded reply is a model claiming categories
+ * the person's words do not support. Fictional data.
+ */
+const withoutBills = () => {
+  const app = emergencyConfirmed();
+  return play(app, {
+    type: 'discardFacts',
+    ids: app.ledger
+      .filter(
+        (f) =>
+          ['essentialSpending', 'committedSpending'].includes(f.field) && f.status === 'confirmed',
+      )
+      .map((f) => f.id),
+  });
+};
+const GROCERIES = 'Our groceries are $800 a month.';
+const CATEGORY_INTEGRITY: Conversation[] = [
+  {
+    id: 'cat-groceries-one-category',
+    category: 'amount_meaning',
+    title: '“Our groceries are $800 a month” is necessities only, never bills, fun or savings',
+    start: withoutBills,
+    turns: [
+      {
+        say: GROCERIES,
+        model: m({
+          facts: [
+            F('monthlyEssentialsCents', '$800', 'groceries are $800 a month'),
+            F('monthlyCommittedCents', '$800', 'groceries are $800 a month'),
+            F('monthlyDiningEntertainmentCents', '$800', 'groceries are $800 a month'),
+            F('monthlySavingsCents', '$800', 'groceries are $800 a month'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // Other bills are still unknown, so Safety waits. Counted as bills too, the $800 would give
+    // $12,000 / ($800 + $800 + $500) = 5.7 months and $5,200 to save, from one grocery bill.
+    expect: {
+      facts: {
+        essentialSpending: 80_000,
+        savingsContribution: 150_000,
+        diningEntertainmentSpending: 100_000,
+      },
+      absent: ['committedSpending'],
+      runway: null,
+      availableToSave: null,
+    },
+    // The local parser reads only "necessities"/"essentials": it notes nothing here.
+    local: {
+      facts: { savingsContribution: 150_000 },
+      absent: ['essentialSpending', 'committedSpending'],
+      runway: null,
+    },
+  },
+  {
+    id: 'cat-one-amount-two-categories',
+    category: 'amount_meaning',
+    title: 'One $800 said for groceries and eating out together is never two expenses',
+    start: withoutBills,
+    turns: [
+      {
+        say: 'Groceries and eating out come to $800 a month.',
+        model: m({
+          facts: [
+            F('monthlyEssentialsCents', '$800', 'Groceries and eating out come to $800 a month'),
+            F(
+              'monthlyDiningEntertainmentCents',
+              '$800',
+              'Groceries and eating out come to $800 a month',
+            ),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // Neither is noted: the confirmed $1,000 for meals out and fun stays, necessities stay open.
+    expect: {
+      absent: ['essentialSpending', 'committedSpending'],
+      facts: { diningEntertainmentSpending: 100_000 },
+      runway: null,
+    },
+  },
+  {
+    id: 'cat-unnamed-savings-not-investments',
+    category: 'amount_meaning',
+    title: '“We have $20,000 saved” is never eligible investments without saying so',
+    turns: [
+      {
+        say: 'We have $20,000 saved.',
+        model: m({ facts: [F('eligibleInvestmentsCents', '$20,000', 'We have $20,000 saved')] }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['eligibleInvestments', 'emergencySavings'] },
+    gemini: {
+      absent: ['eligibleInvestments', 'emergencySavings'],
+      replyIncludes: /emergency savings, investments, home savings, or something else\?/,
+    },
+  },
+  {
+    id: 'cat-home-savings-neither-bucket',
+    category: 'amount_meaning',
+    title: 'Money saved for the down payment is neither emergency cash nor investments',
+    turns: [
+      {
+        say: 'We have $20,000 saved for the down payment.',
+        model: m({
+          facts: [
+            F('emergencySavingsCents', '$20,000', '$20,000 saved for the down payment'),
+            F('eligibleInvestmentsCents', '$20,000', '$20,000 saved for the down payment'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['eligibleInvestments', 'emergencySavings'] },
+  },
+  {
+    id: 'cat-total-not-a-component',
+    category: 'amount_meaning',
+    title: 'Total household spending is never one spending category',
+    start: withoutBills,
+    turns: [
+      {
+        say: 'Our total household spending is $6,000 a month.',
+        model: m({
+          facts: [
+            F('monthlyEssentialsCents', '$6,000', 'total household spending is $6,000 a month'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { absent: ['essentialSpending', 'committedSpending'], runway: null },
+  },
+  {
+    id: 'cat-two-distinct-800s',
+    category: 'amount_meaning',
+    title: 'Positive control: groceries $800 and an $800 electricity bill are two expenses',
+    start: withoutBills,
+    turns: [
+      {
+        say: 'Groceries are $800 a month and our electricity bill is $800 a month.',
+        model: m({
+          facts: [
+            F('monthlyEssentialsCents', '$800', 'Groceries are $800 a month'),
+            F('monthlyCommittedCents', '$800', 'our electricity bill is $800 a month'),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // Spending $800 + $800 + $1,000 + $700 = $3,300, so $8,500 − $3,300 = $5,200 to save.
+    // Hard month $800 + $800 + ½ × $1,000 = $2,100: $12,000 / $2,100 = 5.7 months.
+    expect: {
+      facts: { essentialSpending: 80_000, committedSpending: 80_000 },
+      runway: 5.7,
+      availableToSave: 520_000,
+    },
+    local: {
+      facts: {},
+      absent: ['essentialSpending', 'committedSpending'],
+      runway: null,
+      availableToSave: null,
+    },
+  },
+  {
+    id: 'cat-invested-index-fund',
+    category: 'amount_meaning',
+    title: 'Positive control: “$20,000 invested in an index fund” is an investment balance',
+    turns: [
+      {
+        say: 'We have $20,000 invested in an index fund.',
+        model: m({
+          facts: [F('eligibleInvestmentsCents', '$20,000', '$20,000 invested in an index fund')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    expect: { facts: { eligibleInvestments: 2_000_000 } },
+    local: { facts: {}, absent: ['eligibleInvestments'] },
+  },
+  {
+    id: 'cat-set-aside-for-emergencies',
+    category: 'amount_meaning',
+    title: 'Positive control: “$20,000 set aside for emergencies” is emergency cash',
+    start: withoutEmergency,
+    turns: [
+      {
+        say: 'We have $20,000 set aside for emergencies.',
+        model: m({
+          facts: [F('emergencySavingsCents', '$20,000', '$20,000 set aside for emergencies')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // $20,000 / the household's $5,000 hard-month budget = 4 months.
+    expect: { facts: { emergencySavings: 2_000_000 }, runway: 4 },
+    local: { facts: {}, absent: ['emergencySavings'], runway: null },
+  },
+  {
+    id: 'cat-correction-needs-approval',
+    category: 'amount_meaning',
+    title: 'Positive control: a correction to confirmed necessities waits for Looks right',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Actually necessities are $4,200 a month.',
+        model: m({
+          facts: [F('monthlyEssentialsCents', '$4,200', 'necessities are $4,200 a month')],
+        }),
+      },
+    ],
+    // Not confirmed: the $4,000 stays in use, $8,500 − $6,200 = $2,300 to save.
+    expect: {
+      facts: { essentialSpending: 400_000 },
+      history: { essentialSpending: ['provisional 420000'] },
+      availableToSave: 230_000,
+    },
+  },
+  {
+    id: 'cat-correction-confirmed',
+    category: 'amount_meaning',
+    title: 'Positive control: the same correction, confirmed, is used everywhere',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: 'Actually necessities are $4,200 a month.',
+        model: m({
+          facts: [F('monthlyEssentialsCents', '$4,200', 'necessities are $4,200 a month')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // $8,500 − $6,400 = $2,100 to save; hard month $4,200 + $500 + $500 = $5,200: 2.3 months.
+    expect: { facts: { essentialSpending: 420_000 }, availableToSave: 210_000, runway: 2.3 },
+  },
+];
+
 /** The household the guided journeys use: $8,500 in, $6,200 out, $12,000 saved. */
 const H1 = {
   takeHomeIncome: 850_000,
@@ -3188,4 +3434,5 @@ export const CONVERSATIONS: Conversation[] = [
   },
   ...P1B,
   ...DEBT_TREATMENT,
+  ...CATEGORY_INTEGRITY,
 ];

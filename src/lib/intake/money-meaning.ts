@@ -335,7 +335,9 @@ export type FactProblem =
   /** A balance proposed as emergency cash whose own words do not say it is for emergencies. */
   | 'unclear_bucket'
   /** A total ("$4,000 a month in total") proposed as one spending category. */
-  | 'total_not_component';
+  | 'total_not_component'
+  /** A monthly amount whose own words do not name this category (dropped, never guessed). */
+  | 'wrong_category';
 
 /** The spending categories that are parts of a total, never the total itself. */
 const COMPONENT_FIELDS: readonly string[] = [
@@ -349,6 +351,56 @@ const FOR_EMERGENCIES = new RegExp(`${BUCKET_WORDS.emergency.source}|\\bemergenc
 const TOTAL = /\b(?:in total|total|totals|altogether|all together|all[- ]in|overall|everything)\b/i;
 const CATEGORY =
   /\b(?:essentials?|necessit\w*|basics|needs|rent|grocer\w*|utilit\w*|bills?|must[- ]pays?|dining|eat\w* out|restaurants?|meals?|fun|entertainment|travel\w*|vacations?|holidays?|trips?)\b/i;
+/**
+ * The words that name each monthly category: CATEGORY split by field, plus a few everyday names
+ * for the same things, and the words for money set aside. A monthly amount must be named by its
+ * own field's words, or be the lone answer to a question about that category (Codex technical
+ * audit, P1): "Our groceries are $800" is necessities, never bills, fun or savings.
+ */
+const FIELD_WORDS: Partial<Record<Field, RegExp>> = {
+  monthlyEssentialsCents:
+    /\b(?:essentials?|necessit\w*|basics|needs|rent|grocer\w*|utilit\w*|housing|food)\b/i,
+  monthlyCommittedCents:
+    /\b(?:bills?|must[- ]pays?|commitments?|(?:debt|loan|car|minimum) payments?|subscriptions?|insurance)\b/i,
+  monthlyDiningEntertainmentCents:
+    /\b(?:dining|eat\w* out|restaurants?|meals?|fun|entertainment|takeout|going out)\b/i,
+  monthlyDiscretionaryTravelCents: /\b(?:travel\w*|vacations?|holidays?|trips?)\b/i,
+  monthlySavingsCents:
+    /\b(?:sav(?:e|es|ed|ing|ings)|set(?:ting)? aside|put (?:aside|away)|invest\w*|contribut\w*)\b/i,
+};
+
+/**
+ * "Groceries and eating out come to $800": one amount for several categories named together
+ * before it. Its clause starts after "and", so the words leading to the amount are read back to
+ * the last comma, sentence or amount, and only when a linking verb leads to the amount.
+ */
+function namesSeveral(message: string, e: MoneyExpression): boolean {
+  const before = message.slice(0, e.start);
+  const previous = moneyExpressions(message)
+    .filter((x) => x.end <= e.start)
+    .reduce((end, x) => Math.max(end, x.end), 0);
+  const boundary = Math.max(
+    previous,
+    ...[/[,;]/g, /[.!?]\s/g].flatMap((re) => {
+      const all = [...before.matchAll(re)];
+      return all.length ? [all.at(-1)!.index + 1] : [];
+    }),
+  );
+  const lead = before.slice(boundary);
+  if (
+    !/\b(?:are|is|come|comes|came|cost|costs|total|totals|run|runs|add up|adds up)\b[^$]*$/i.test(
+      lead,
+    )
+  )
+    return false;
+  return COMPONENT_FIELDS.filter((f) => names(lead, FIELD_WORDS[f as Field]!)).length > 1;
+}
+
+/** Whether this lone amount answers the advisor's question about these words' category. */
+function answersQuestionAbout(input: Conversation, words: RegExp): boolean {
+  const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
+  return moneyExpressions(input.message).length === 1 && words.test(asked);
+}
 /**
  * What a total includes ("…including rent and groceries", "…including bills is"): up to six
  * words after the inclusion word, stopping at the verb that leads to the amount. Categories
@@ -552,11 +604,21 @@ export function factProblem(
     // account holds it ("$20,000 in investments earmarked for a home"), Codex PR #55 P1.
     if (names(e.clause, HOME_EARMARK)) return result('wrong_bucket');
     // Money named only for another bucket is not this bucket's.
-    if (!own && names(e.clause, BUCKET_WORDS[other])) return result('wrong_bucket');
+    if (!own && names(e.clause, other === 'emergency' ? FOR_EMERGENCIES : BUCKET_WORDS[other]))
+      return result('wrong_bucket');
     // Emergency cash is designated money: unnamed savings ("$20,000 saved") are asked about,
     // never assumed to be the reserve (private live test, 2026-11-15).
     // A short correction of the emergency amount just noted keeps that designation (P1b).
     if (bucket === 'emergency' && !own && !askedFor(input).emergency && !corrects(input, field))
+      return result('unclear_bucket');
+    // Eligible investments are designated money too: "$20,000 saved" is asked about, never
+    // assumed to be invested (Codex technical audit, P1).
+    if (
+      bucket === 'investments' &&
+      !own &&
+      !answersQuestionAbout(input, BUCKET_WORDS.investments) &&
+      !corrects(input, field)
+    )
       return result('unclear_bucket');
     return result(null);
   }
@@ -571,6 +633,19 @@ export function factProblem(
       !CATEGORY.test(e.clause.replace(INCLUDED, ' '))
     )
       return result('total_not_component');
+    // Each monthly category needs its own words: one grocery bill is never also "other bills",
+    // fun or savings. A short correction of the amount just noted keeps its field (P1b).
+    const words = FIELD_WORDS[field];
+    if (
+      words &&
+      !names(e.clause, words) &&
+      !answersQuestionAbout(input, words) &&
+      !corrects(input, field)
+    )
+      return result('wrong_category');
+    // One amount for several categories together is never one of them.
+    if (COMPONENT_FIELDS.includes(field) && namesSeveral(input.message, e))
+      return result('wrong_category');
     // A short correction of the monthly amount just noted is that same monthly amount (P1b).
     const period = e.period === null && corrects(input, field) ? null : periodProblem(input, e);
     if (period) return result(period);
@@ -578,6 +653,41 @@ export function factProblem(
       return result(e.basis === null && corrects(input, field) ? null : basisProblem(input, e));
   }
   return result(null);
+}
+
+/** Fields that are added up somewhere (spending, savings, balances): one amount, one of them. */
+const ADDITIVE_FIELDS: readonly string[] = [
+  ...COMPONENT_FIELDS,
+  'monthlySavingsCents',
+  'emergencySavingsCents',
+  'eligibleInvestmentsCents',
+];
+
+/**
+ * One occurrence of an amount is never two additive notes (Codex technical audit, P1). Notes from
+ * the same message that locate to the same occurrence under different additive fields are all
+ * dropped: the category is not guessed, and the same money is never counted twice. Separate
+ * occurrences of an equal amount ("groceries are $800 and the electricity bill is $800") keep
+ * their own notes. Shared by the local parser and Gemini proposals.
+ */
+export function oneFieldPerAmount<T extends Pick<Fact, 'field' | 'value' | 'evidence'>>(
+  input: Pick<IntakeRequest, 'message'>,
+  facts: T[],
+): T[] {
+  const occurrence = (f: T) => {
+    if (!ADDITIVE_FIELDS.includes(f.field) || typeof f.value !== 'number') return null;
+    const e = locateFact(input.message, f.field, f.value, f.evidence);
+    return e && e !== 'ambiguous' ? e.start : null;
+  };
+  const fieldsAt = new Map<number, Set<string>>();
+  for (const f of facts) {
+    const at = occurrence(f);
+    if (at !== null) fieldsAt.set(at, (fieldsAt.get(at) ?? new Set()).add(f.field));
+  }
+  return facts.filter((f) => {
+    const at = occurrence(f);
+    return at === null || fieldsAt.get(at)!.size === 1;
+  });
 }
 
 const TAKE_HOME = 'About how much does your household take home each month, after tax?';
@@ -593,6 +703,8 @@ export function questionFor(
   const stated = adjacent ? `${e.text} ${e.periodText}` : e.text;
   if (problem === 'ambiguous')
     return `You mentioned ${e.text} more than once, for different things. Could you tell me each amount with what it is for and how often it comes up?`;
+  if (problem === 'unclear_bucket' && field === 'eligibleInvestmentsCents')
+    return `Is the ${e.text} you mentioned emergency savings, investments, home savings, or something else?`;
   if (problem === 'unclear_bucket')
     return `Is the ${e.text} you mentioned set aside just for emergencies, or is it for something else, like a home or investments?`;
   if (problem === 'total_not_component')

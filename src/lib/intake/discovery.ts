@@ -17,7 +17,7 @@ import {
   debtGoalTradeoff,
   hasAnswer,
 } from './response-selection';
-import { clarifyingQuestion, factProblem, numericToken } from './money-meaning';
+import { clarifyingQuestion, factProblem, numericToken, oneFieldPerAmount } from './money-meaning';
 import { statedTreatment } from './debt-treatment';
 
 export const questions: Record<Field | 'goals', string> = {
@@ -225,6 +225,8 @@ export function localDiscovery(
       if (fact) facts.push(fact);
     }
   }
+  // One occurrence of an amount is one note: never two additive categories (shared with Gemini).
+  facts.splice(0, facts.length, ...oneFieldPerAmount(input, facts));
   const inclusion = input.message.match(/[^.!?]*already included in[^.!?]*/i);
   if (inclusion && facts.some((f) => f.field === 'monthlyDebtPaymentCents')) {
     const detail = proposedFact(input, 'debtPaymentTreatment', 'included', inclusion[0]);

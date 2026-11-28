@@ -15,7 +15,7 @@ import {
 import { localDiscovery, nextField, proposedFact, proposedGoal, questions } from './discovery';
 import { intakeSummary } from './finance';
 import { readText } from './http';
-import { clarifyingQuestion } from './money-meaning';
+import { clarifyingQuestion, oneFieldPerAmount } from './money-meaning';
 import { contextForRequest } from '@/lib/advisor/engine-context';
 import {
   assertsGuarantee,
@@ -387,9 +387,13 @@ export async function converseIntake(
         .map((p) => p.amountCents ?? 0),
     })),
   };
-  let facts = data.facts
-    .map((f) => proposedFact(input, f.field, f.raw, f.evidence, f.estimated))
-    .filter((f) => f !== null);
+  // One occurrence of an amount is one note: never two additive categories (shared with local).
+  let facts = oneFieldPerAmount(
+    input,
+    data.facts
+      .map((f) => proposedFact(input, f.field, f.raw, f.evidence, f.estimated))
+      .filter((f) => f !== null),
+  );
   // A component already inside the confirmed bill total cannot replace that total.
   // Payment details never independently enter the financial engines.
   if (facts.some((f) => f.field === 'debtPaymentTreatment' && f.value === 'included')) {
