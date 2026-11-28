@@ -645,6 +645,24 @@ const withoutBills = () => {
       .map((f) => f.id),
   });
 };
+/**
+ * The retirement household, with the same monthly figures plus $90,000 invested and a $100,000
+ * yearly lifestyle, so Freedom is calculated too: $90,000 × 4% / $100,000 × 12 = 0.4 months a
+ * year. Lifestyle coverage reads the desired lifestyle, not monthly spending, so it must stay
+ * 0.4 whatever is noted about spending. Necessities and other bills dropped, as above.
+ */
+const investedWithoutBills = () => {
+  const app = retirementConfirmed();
+  return play(app, {
+    type: 'discardFacts',
+    ids: app.ledger
+      .filter(
+        (f) =>
+          ['essentialSpending', 'committedSpending'].includes(f.field) && f.status === 'confirmed',
+      )
+      .map((f) => f.id),
+  });
+};
 const GROCERIES = 'Our groceries are $800 a month.';
 const CATEGORY_INTEGRITY: Conversation[] = [
   {
@@ -867,6 +885,161 @@ const CATEGORY_INTEGRITY: Conversation[] = [
     ],
     // $8,500 − $6,400 = $2,100 to save; hard month $4,200 + $500 + $500 = $5,200: 2.3 months.
     expect: { facts: { essentialSpending: 420_000 }, availableToSave: 210_000, runway: 2.3 },
+  },
+  // ---------------------------------------------------------------- Codex review of PR #62
+  {
+    id: 'cat62-explicit-category-wins',
+    category: 'amount_meaning',
+    title: 'An electricity bill answering a savings question is never necessities',
+    start: retirementConfirmed,
+    turns: [
+      {
+        say: 'What else do you need from me?',
+        model: m({
+          acknowledgement: 'Your necessities are already on record.',
+          question: 'How much would you like to set aside each month?',
+        }),
+      },
+      {
+        say: 'Our electricity bill is $800 a month.',
+        model: m({
+          facts: [F('monthlyEssentialsCents', '$800', 'Our electricity bill is $800 a month')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // "Necessities" appears only in the advisor's earlier sentence, and the person named a bill.
+    // Taken as necessities, $4,000 would become $800: $8,500 − $3,000 = $5,500 to save and
+    // $12,000 / $1,800 = 6.7 months. The guided household stays as it was: $2,300 and 2.4.
+    expect: {
+      facts: { essentialSpending: 400_000, committedSpending: 50_000 },
+      availableToSave: 230_000,
+      runway: 2.4,
+      coverage: 0.4,
+    },
+  },
+  {
+    id: 'cat62-same-expense-two-turns',
+    category: 'amount_meaning',
+    title: '“That same rent bill”, confirmed as necessities, is never also other bills',
+    start: investedWithoutBills,
+    turns: [
+      {
+        say: '$800 a month goes to our rent bill.',
+        model: m({
+          facts: [F('monthlyEssentialsCents', '$800', '$800 a month goes to our rent bill')],
+        }),
+        then: ['confirm'],
+      },
+      {
+        say: '$800 a month is what we pay for that same rent bill.',
+        model: m({
+          facts: [
+            F(
+              'monthlyCommittedCents',
+              '$800',
+              '$800 a month is what we pay for that same rent bill',
+            ),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // One rent bill: necessities $800 stays, other bills are still unknown, so Safety and Today
+    // wait. Counted twice it would give $5,200 to save and 5.7 months from one bill.
+    expect: {
+      facts: { essentialSpending: 80_000 },
+      absent: ['committedSpending'],
+      runway: null,
+      availableToSave: null,
+      coverage: 0.4,
+      replyIncludes: /already told me about/i,
+    },
+    // The local parser reads only "necessities"/"essentials": it notes neither message.
+    local: {
+      replyIncludes: undefined,
+      facts: {},
+      absent: ['essentialSpending', 'committedSpending'],
+      runway: null,
+      availableToSave: null,
+      coverage: 0.4,
+    },
+  },
+  {
+    id: 'cat62-separate-800s-two-turns',
+    category: 'amount_meaning',
+    title: 'Positive control: rent $800, then a separate $800 electricity bill, are two expenses',
+    start: investedWithoutBills,
+    turns: [
+      {
+        say: '$800 a month goes to our rent bill.',
+        model: m({
+          facts: [F('monthlyEssentialsCents', '$800', '$800 a month goes to our rent bill')],
+        }),
+        then: ['confirm'],
+      },
+      {
+        say: 'Our electricity bill is $800 a month.',
+        model: m({
+          facts: [F('monthlyCommittedCents', '$800', 'Our electricity bill is $800 a month')],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // As cat-two-distinct-800s: $5,200 to save and $12,000 / $2,100 = 5.7 months.
+    expect: {
+      facts: { essentialSpending: 80_000, committedSpending: 80_000 },
+      runway: 5.7,
+      availableToSave: 520_000,
+      coverage: 0.4,
+    },
+    local: {
+      facts: {},
+      absent: ['essentialSpending', 'committedSpending'],
+      runway: null,
+      availableToSave: null,
+      coverage: 0.4,
+    },
+  },
+  {
+    id: 'cat62-sentence-wide-evidence',
+    category: 'amount_meaning',
+    title: 'Two $800s, each quoted with the whole sentence, keep their own categories',
+    start: investedWithoutBills,
+    turns: [
+      {
+        say: 'Groceries are $800 a month, and our electricity bill is $800 a month.',
+        model: m({
+          facts: [
+            F(
+              'monthlyEssentialsCents',
+              '$800',
+              'Groceries are $800 a month, and our electricity bill is $800 a month.',
+            ),
+            F(
+              'monthlyCommittedCents',
+              '$800',
+              'Groceries are $800 a month, and our electricity bill is $800 a month.',
+            ),
+          ],
+        }),
+        then: ['confirm'],
+      },
+    ],
+    // As cat-two-distinct-800s: $5,200 to save and $12,000 / $2,100 = 5.7 months.
+    expect: {
+      facts: { essentialSpending: 80_000, committedSpending: 80_000 },
+      runway: 5.7,
+      availableToSave: 520_000,
+      coverage: 0.4,
+    },
+    local: {
+      facts: {},
+      absent: ['essentialSpending', 'committedSpending'],
+      runway: null,
+      availableToSave: null,
+      coverage: 0.4,
+    },
   },
 ];
 

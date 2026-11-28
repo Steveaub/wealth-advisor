@@ -268,7 +268,21 @@ export function locateFact(
     const named = candidates.filter((e) => BUCKET_WORDS[bucket].test(e.clause));
     if (named.length) return oneReading(named);
   }
-  return oneReading(candidates);
+  // The same amount said with different meanings stays ambiguous whatever the quote names
+  // ("groceries are $500 a week and bills are $500 a month", quoted as "$500"), as before.
+  const reading = oneReading(candidates);
+  if (reading === 'ambiguous') return reading;
+  // Among occurrences that mean the same thing, a monthly category is the one whose own clause
+  // names it, however wide the quote ("Groceries are $800 a month, and our electricity bill is
+  // $800 a month" quoted whole for both notes). Two occurrences that both name it are
+  // ambiguous, never the first by default (Codex PR #62 review).
+  const words = FIELD_WORDS[field as Field];
+  if (words && candidates.length > 1) {
+    const named = candidates.filter((e) => names(e.clause, words));
+    if (named.length === 1) return named[0];
+    if (named.length > 1) return 'ambiguous';
+  }
+  return reading;
 }
 
 /** The amount a request quotes: the single expression in its quote, money moved first. */
@@ -337,7 +351,9 @@ export type FactProblem =
   /** A total ("$4,000 a month in total") proposed as one spending category. */
   | 'total_not_component'
   /** A monthly amount whose own words do not name this category (dropped, never guessed). */
-  | 'wrong_category';
+  | 'wrong_category'
+  /** An expense the person points back at, already recorded under another category. */
+  | 'already_recorded';
 
 /** The spending categories that are parts of a total, never the total itself. */
 const COMPONENT_FIELDS: readonly string[] = [
@@ -396,10 +412,32 @@ function namesSeveral(message: string, e: MoneyExpression): boolean {
   return COMPONENT_FIELDS.filter((f) => names(lead, FIELD_WORDS[f as Field]!)).length > 1;
 }
 
+/**
+ * The question the person is answering: only the question sentences of the advisor's last turn.
+ * A category named in its other sentences ("Your necessities are already on record. How much
+ * would you like to set aside each month?") was not asked about (Codex PR #62 review).
+ */
+function focusedQuestion(input: Conversation): string {
+  const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
+  return sentences(asked)
+    .map((s) => s.text.trim())
+    .filter((s) => s.endsWith('?'))
+    .join(' ');
+}
+
 /** Whether this lone amount answers the advisor's question about these words' category. */
 function answersQuestionAbout(input: Conversation, words: RegExp): boolean {
-  const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
-  return moneyExpressions(input.message).length === 1 && words.test(asked);
+  return moneyExpressions(input.message).length === 1 && words.test(focusedQuestion(input));
+}
+
+/**
+ * Whether an amount's clause names a monthly category other than `field` (not counting what a
+ * total includes). The person's own words outrank the question: "Our electricity bill is $800 a
+ * month", answering a savings question, is a bill, never savings (Codex PR #62 review).
+ */
+function namesAnotherCategory(clause: string, field: Field): boolean {
+  const own = clause.replace(INCLUDED, ' ');
+  return Object.entries(FIELD_WORDS).some(([f, words]) => f !== field && names(own, words!));
 }
 /**
  * What a total includes ("…including rent and groceries", "…including bills is"): up to six
@@ -456,7 +494,9 @@ function askedFor(input: Conversation) {
   return {
     monthly: /\beach month\b|\bper month\b|\ba month\b|\bmonthly\b/i.test(asked),
     // A lone amount answering "how much cash is set aside just for emergencies?" is for them.
-    emergency: moneyExpressions(input.message).length === 1 && FOR_EMERGENCIES.test(asked),
+    // Only a question asks: emergencies named in another sentence are not (Codex PR #62).
+    emergency:
+      moneyExpressions(input.message).length === 1 && FOR_EMERGENCIES.test(focusedQuestion(input)),
     // Only a lone amount can be the answer to "what do you take home?".
     net:
       moneyExpressions(input.message).length === 1 &&
@@ -573,6 +613,50 @@ function corrects(input: Conversation, field: Field): boolean {
   return target?.kind === 'field' && target.field === field;
 }
 
+/** The words that name an expense, across every monthly category (for matching references). */
+const EXPENSE_NOUNS = new RegExp(
+  [CATEGORY.source, ...COMPONENT_FIELDS.map((f) => FIELD_WORDS[f as Field]!.source)].join('|'),
+  'gi',
+);
+/** Singular and lowercase, so "that same bill" matches "other bills". */
+const expenseNouns = (text: string) =>
+  new Set([...flat(text).matchAll(EXPENSE_NOUNS)].map((m) => m[0].toLowerCase().replace(/s$/, '')));
+/** "That same rent bill", "the bill I mentioned": a pointer back, not a new expense. */
+const SAME_EXPENSE =
+  /\bsame\b|\b(?:i|we)\s+(?:already\s+)?(?:mentioned|told you(?:\s+about)?|said|noted)\b|\b(?:mentioned|from)\s+(?:earlier|before|above)\b/i;
+/** A demonstrative directly before an expense word ("that rent bill", "this bill"). */
+const POINTS_AT = /\b(?:that|this|those|these)\s+(?:[\w'’-]+\s+)?$/i;
+/** Words that make the amount another expense, whatever it shares with an earlier one. */
+const ANOTHER_EXPENSE =
+  /\b(?:also|another|additional|in addition|as well|extra|on top|separate(?:ly)?|different|second|new)\b/i;
+
+/**
+ * Whether this amount's clause points back at an expense already on record under another
+ * additive category (Codex PR #62 review). "$800 a month is what we pay for that same rent bill",
+ * after rent was confirmed as necessities, is that rent bill again: it is never also other bills.
+ * The clause must refer back ("same", "that rent bill", "I mentioned") and share an expense word
+ * with the recorded note's own evidence. Equal amounts alone prove nothing: "our electricity bill
+ * is $800" after an $800 rent bill is a second expense.
+ */
+function recordedElsewhere(input: Conversation, field: Field, e: MoneyExpression): boolean {
+  if (ANOTHER_EXPENSE.test(e.clause)) return false;
+  const nouns = expenseNouns(e.clause);
+  if (!nouns.size) return false;
+  const pointsBack =
+    SAME_EXPENSE.test(e.clause) ||
+    [...flat(e.clause).matchAll(EXPENSE_NOUNS)].some((m) =>
+      POINTS_AT.test(flat(e.clause).slice(0, m.index)),
+    );
+  if (!pointsBack) return false;
+  return (input.state?.facts ?? []).some(
+    (f) =>
+      f.field !== field &&
+      ADDITIVE_FIELDS.includes(f.field) &&
+      !['discarded', 'superseded'].includes(f.status) &&
+      [...expenseNouns(f.evidence)].some((n) => nouns.has(n)),
+  );
+}
+
 /** The first occurrence of an ambiguous amount, to quote back in the question. */
 const ambiguousExpression = (message: string, amount: number) =>
   moneyExpressions(message).find((x) => x.cents === Math.round(amount * 100)) ?? null;
@@ -635,14 +719,17 @@ export function factProblem(
       return result('total_not_component');
     // Each monthly category needs its own words: one grocery bill is never also "other bills",
     // fun or savings. A short correction of the amount just noted keeps its field (P1b).
+    // A question lends its category only when the answer names no other one (Codex PR #62).
     const words = FIELD_WORDS[field];
     if (
       words &&
       !names(e.clause, words) &&
-      !answersQuestionAbout(input, words) &&
+      !(answersQuestionAbout(input, words) && !namesAnotherCategory(e.clause, field)) &&
       !corrects(input, field)
     )
       return result('wrong_category');
+    // The same expense already on record under another category is never counted twice.
+    if (recordedElsewhere(input, field, e)) return result('already_recorded');
     // One amount for several categories together is never one of them.
     if (COMPONENT_FIELDS.includes(field) && namesSeveral(input.message, e))
       return result('wrong_category');
@@ -707,6 +794,8 @@ export function questionFor(
     return `Is the ${e.text} you mentioned emergency savings, investments, home savings, or something else?`;
   if (problem === 'unclear_bucket')
     return `Is the ${e.text} you mentioned set aside just for emergencies, or is it for something else, like a home or investments?`;
+  if (problem === 'already_recorded')
+    return `You’ve already told me about that expense, so I’ve kept it as it was recorded. If ${stated} is a separate expense, what is it for?`;
   if (problem === 'total_not_component')
     return `Is ${stated} all of your spending, or only necessities? I use necessities, other required bills, meals out and fun, and travel separately.`;
   if (field === 'income' || field === 'monthlyIncomeCents') {
@@ -730,6 +819,7 @@ export const ASK_ABOUT: readonly FactProblem[] = [
   'ambiguous',
   'unclear_bucket',
   'total_not_component',
+  'already_recorded',
 ];
 
 /**

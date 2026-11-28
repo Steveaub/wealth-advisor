@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { emptyState, type Field, type IntakeRequest } from '@/lib/intake/contracts';
+import { emptyState, type Fact, type Field, type IntakeRequest } from '@/lib/intake/contracts';
 import { localDiscovery, proposedFact } from '@/lib/intake/discovery';
-import { factProblem, oneFieldPerAmount } from '@/lib/intake/money-meaning';
+import { factProblem, oneFieldPerAmount, questionFor } from '@/lib/intake/money-meaning';
 
 /**
  * Categorization integrity (Codex technical-health audit, P1). An amount needs evidence for its
@@ -140,5 +140,119 @@ describe('Defect B: unnamed savings are never investments', () => {
   it('the local parser notes nothing for unnamed savings', () => {
     const turn = localDiscovery(request('We have $20,000 saved.'));
     expect(turn.facts.filter((f) => f.field.endsWith('Cents'))).toEqual([]);
+  });
+});
+
+/**
+ * Codex review of PR #62. The person's named category outranks the advisor's earlier prose, the
+ * same expense is never counted under a second category, and a quote covering several equal
+ * amounts is matched to the clause that names each note's category. Route-level cases with
+ * engine figures are the cat62-* conversations in src/test/eval/conversations.ts.
+ */
+describe('PR #62 review 1: the person’s named category wins', () => {
+  const advisor =
+    'Your necessities are already on record. How much would you like to set aside each month?';
+
+  it('an electricity bill answering a savings question is neither necessities nor savings', () => {
+    const said = 'Our electricity bill is $800 a month.';
+    expect(problem(said, 'monthlyEssentialsCents', 800, said, advisor)).toBe('wrong_category');
+    expect(problem(said, 'monthlySavingsCents', 800, said, advisor)).toBe('wrong_category');
+    expect(problem(said, 'monthlyCommittedCents', 800, said, advisor)).toBeNull();
+  });
+
+  it('a category named only outside the question is never inherited', () => {
+    expect(problem('$800 a month.', 'monthlyEssentialsCents', 800, '$800 a month', advisor)).toBe(
+      'wrong_category',
+    );
+    expect(
+      problem('$800 a month.', 'monthlySavingsCents', 800, '$800 a month', advisor),
+    ).toBeNull();
+  });
+
+  it('emergencies named outside the question do not make a lone balance emergency cash', () => {
+    const asked = 'Your emergency fund is on record. How much do you have invested?';
+    expect(problem('$20,000.', 'emergencySavingsCents', 20000, '$20,000', asked)).toBe(
+      'unclear_bucket',
+    );
+    expect(problem('$20,000.', 'eligibleInvestmentsCents', 20000, '$20,000', asked)).toBeNull();
+  });
+});
+
+describe('PR #62 review 2: one expense across turns is one note', () => {
+  const rent = '$800 a month goes to our rent bill.';
+  const recorded = (status: Fact['status']): IntakeRequest => ({
+    ...request(''),
+    state: {
+      facts: [
+        {
+          id: 'fact_rent',
+          field: 'monthlyEssentialsCents',
+          value: 80000,
+          evidence: '$800 a month goes to our rent bill',
+          turnId: 'turn_rent',
+          status,
+          estimated: false,
+          source: 'user_report',
+        },
+      ],
+      goals: [],
+    },
+    history: [
+      { role: 'user', text: rent },
+      { role: 'model', text: 'Thanks. What else goes out each month?' },
+    ],
+  });
+  const judge = (message: string, field: Field, status: Fact['status'] = 'confirmed') =>
+    factProblem({ ...recorded(status), message }, field, 800, message);
+
+  it('“that same rent bill” is never also other bills', () => {
+    const same = '$800 a month is what we pay for that same rent bill.';
+    expect(judge(same, 'monthlyCommittedCents').problem).toBe('already_recorded');
+    expect(judge(same, 'monthlyCommittedCents', 'proposed').problem).toBe('already_recorded');
+    const { expression } = judge(same, 'monthlyCommittedCents');
+    expect(questionFor('monthlyCommittedCents', 'already_recorded', expression!)).toMatch(
+      /already told me about that expense/,
+    );
+    expect(judge('$800 a month is that same bill.', 'monthlyCommittedCents').problem).toBe(
+      'already_recorded',
+    );
+    // The same field again is that note's own correction path, as before.
+    expect(judge(same, 'monthlyEssentialsCents').problem).not.toBe('already_recorded');
+  });
+
+  it('an equal amount for another expense stays independently recordable', () => {
+    for (const other of [
+      'Our electricity bill is $800 a month.',
+      'We also pay a separate $800 a month for the office rent bill.',
+    ])
+      expect(judge(other, 'monthlyCommittedCents').problem, other).toBeNull();
+  });
+
+  it('a withdrawn note is not on record', () => {
+    const same = '$800 a month is what we pay for that same rent bill.';
+    expect(judge(same, 'monthlyCommittedCents', 'discarded').problem).toBeNull();
+  });
+});
+
+describe('PR #62 review 3: a sentence-wide quote resolves to its own clause', () => {
+  const said = 'Groceries are $800 a month, and our electricity bill is $800 a month.';
+
+  it('each note keeps its own $800 when both quote the whole sentence', () => {
+    expect(problem(said, 'monthlyEssentialsCents', 800, said)).toBeNull();
+    expect(problem(said, 'monthlyCommittedCents', 800, said)).toBeNull();
+    const input = request(said);
+    const facts = [
+      proposedFact(input, 'monthlyEssentialsCents', '$800', said),
+      proposedFact(input, 'monthlyCommittedCents', '$800', said),
+    ].filter((f) => f !== null);
+    expect(oneFieldPerAmount(input, facts).map((f) => f.field)).toEqual([
+      'monthlyEssentialsCents',
+      'monthlyCommittedCents',
+    ]);
+  });
+
+  it('two $800s that both name the category are asked about, never the first by default', () => {
+    const both = 'Rent is $800 a month and groceries are $800 a month.';
+    expect(problem(both, 'monthlyEssentialsCents', 800, both)).toBe('ambiguous');
   });
 });

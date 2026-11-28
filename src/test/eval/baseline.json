@@ -666,5 +666,21 @@
   "cat-correction-confirmed": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "cat62-explicit-category-wins": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-same-expense-two-turns": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-separate-800s-two-turns": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-sentence-wide-evidence": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }
