@@ -626,5 +626,77 @@
   "codex61-stated-inclusion": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "cat-groceries-one-category": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-one-amount-two-categories": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-unnamed-savings-not-investments": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-home-savings-neither-bucket": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-total-not-a-component": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-two-distinct-800s": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-invested-index-fund": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-set-aside-for-emergencies": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-correction-needs-approval": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat-correction-confirmed": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-explicit-category-wins": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-same-expense-two-turns": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-separate-800s-two-turns": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-sentence-wide-evidence": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-groceries-never-corrects-income": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-unnamed-income-correction": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-bill-never-corrects-necessities": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "cat62-investment-never-corrects-emergency": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }
