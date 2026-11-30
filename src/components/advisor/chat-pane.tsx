@@ -39,7 +39,14 @@ export function ChatPane({
   /** A confirmation card for a step the advisor asked about; shown under the review card. */
   confirm?: ReactNode;
   dispatch: (a: AppAction) => void;
-  onIntents: (intents: AdvisorTurn['intents']) => void;
+  /**
+   * Applies the reply's intents to the current views. `sent` is what the message was sent
+   * from; returns an explanation when a choice was left out because the numbers changed.
+   */
+  onIntents: (
+    intents: AdvisorTurn['intents'],
+    sent: { app: AppState; customAmount: number | null },
+  ) => string | null;
 }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,6 +95,7 @@ export function ChatPane({
     setError('');
     setMessage('');
     const turnId = letterId('turn');
+    const sent = { app, customAmount };
     const history = app.turns.map((t) => ({
       role: t.role === 'advisor' ? ('model' as const) : ('user' as const),
       text: t.text,
@@ -126,19 +134,20 @@ export function ChatPane({
       const now = latest.current;
       const result = replyActions(turn, text, new Date(), app, now, letterId);
       for (const action of result.actions) dispatch(action);
+      const staleChoice = turn.intents.length ? onIntents(turn.intents, sent) : null;
       // When part of the reply was left out as stale, the bubble says what was actually applied
-      // (one explanation, no "I noted…" for a correction that was not applied).
+      // (one explanation, no "I noted…" for a correction that was not applied, and no "Here is
+      // a plan" for a choice that was not made).
       dispatch({
         type: 'addTurn',
         role: 'advisor',
-        text: result.reply ?? turn.reply,
+        text: staleChoice ?? result.reply ?? turn.reply,
         mode: turn.mode,
       });
-      if (turn.intents.length) onIntents(turn.intents);
       const changed = now.goals !== app.goals || now.ledger !== app.ledger;
       setError(
         [
-          result.stale
+          result.stale || staleChoice
             ? ''
             : changed
               ? 'Your details changed while the advisor was replying, so figures in this reply may be out of date. Ask again for current figures.'

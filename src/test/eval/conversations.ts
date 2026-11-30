@@ -664,6 +664,141 @@ const investedWithoutBills = () => {
   });
 };
 const GROCERIES = 'Our groceries are $800 a month.';
+/**
+ * PR #63: a reply that arrives after the person's confirmed numbers changed. Expected figures,
+ * worked by hand from the guided household ($6,200 spending: $4,000 necessities + $500 bills +
+ * $1,000 meals and fun + $700 travel; $1,500 planned savings; $12,000 emergency cash; $90,000
+ * invested):
+ * $8,500 take-home leaves $2,300 to save; $8,000 leaves $1,800; $6,200 leaves $0; necessities
+ * of $5,000 make spending $7,200 and leave $1,300. Option A sets aside the planned $1,500.
+ */
+const chooseA = m({
+  intent: 'answer_question',
+  requests: [{ type: 'choose_option', optionId: 'A', evidence: 'go with option A' }],
+});
+const STALE_PLANS: Conversation[] = [
+  {
+    id: 'stale-home-a-income-drops-while-waiting',
+    category: 'changing',
+    title:
+      'Income drops to $6,200 while "go with option A" is on its way: no $1,500 plan to accept',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: "Let's go with option A.",
+        model: chooseA,
+        meanwhile: [{ field: 'takeHomeIncome', value: 620_000, period: 'monthly' }],
+        then: ['acceptAll'],
+      },
+    ],
+    expect: {
+      plan: null,
+      card: null,
+      availableToSave: 0,
+      facts: { takeHomeIncome: 620_000 },
+    },
+  },
+  {
+    id: 'stale-home-a-unchanged',
+    category: 'changing',
+    title:
+      'Nothing changes while "go with option A" is on its way: the plan is proposed and accepted',
+    start: homeConfirmed,
+    turns: [{ say: "Let's go with option A.", model: chooseA, then: ['acceptAll'] }],
+    expect: { plan: { chosen: 'A', accepted: 4 }, availableToSave: 230_000 },
+  },
+  {
+    id: 'stale-home-a-income-dips-topup-moves',
+    category: 'changing',
+    title:
+      'Income dips to $8,000 while waiting: A still fits, but its after-move top-up would change',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: "Let's go with option A.",
+        model: chooseA,
+        meanwhile: [{ field: 'takeHomeIncome', value: 800_000, period: 'monthly' }],
+        then: ['acceptAll'],
+      },
+    ],
+    // The top-up is the monthly room after the move: $1,400 at $8,500, $900 at $8,000.
+    expect: { plan: null, availableToSave: 180_000 },
+  },
+  {
+    id: 'stale-home-a-investments-change-plan-same',
+    category: 'changing',
+    title: 'Investments change while waiting; option A is exactly the same plan, so it is proposed',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: "Let's go with option A.",
+        model: chooseA,
+        meanwhile: [{ field: 'eligibleInvestments', value: 9_500_000 }],
+        then: ['acceptAll'],
+      },
+    ],
+    expect: { plan: { chosen: 'A', accepted: 4 }, availableToSave: 230_000 },
+  },
+  {
+    id: 'stale-emergency-necessities-rise',
+    category: 'changing',
+    title: 'Necessities rise to $5,000 while the $1,500 choice is on its way: nothing to accept',
+    start: emergencyConfirmed,
+    turns: [
+      {
+        say: "Let's go with the recommended amount.",
+        model: m({
+          intent: 'answer_question',
+          requests: [{ type: 'choose_option', optionId: 'planned', evidence: 'recommended' }],
+        }),
+        meanwhile: [{ field: 'essentialSpending', value: 500_000, period: 'monthly' }],
+        then: ['acceptAll'],
+      },
+    ],
+    expect: { plan: null, card: null, availableToSave: 130_000 },
+  },
+  {
+    id: 'stale-accepted-plan-kept',
+    category: 'changing',
+    title: 'Income drops while "all of it instead" is on its way: the accepted step is kept as is',
+    start: emergencyAccepted,
+    turns: [
+      {
+        say: "Let's go with all of it instead.",
+        model: m({ requests: [{ type: 'choose_option', optionId: 'all' }] }),
+        meanwhile: [{ field: 'takeHomeIncome', value: 620_000, period: 'monthly' }],
+        then: ['clickCard'],
+      },
+    ],
+    expect: { plan: { chosen: 'planned', accepted: 1 }, card: null, availableToSave: 0 },
+  },
+  {
+    id: 'stale-reply-note-never-overwrites',
+    category: 'changing',
+    title: 'A slow reply noting $8,500 never replaces the $6,200 confirmed meanwhile',
+    start: homeConfirmed,
+    turns: [
+      {
+        say: 'We take home $8,500 a month.',
+        model: m({ facts: [F('takeHomeIncome', '$8,500', 'take home $8,500 a month')] }),
+        meanwhile: [{ field: 'takeHomeIncome', value: 620_000, period: 'monthly' }],
+      },
+    ],
+    expect: { facts: { takeHomeIncome: 620_000 }, availableToSave: 0 },
+  },
+  {
+    id: 'stale-retried-choice-no-duplicates',
+    category: 'changing',
+    title: '"Go with option A" sent twice: one plan, never two copies of its steps',
+    start: homeConfirmed,
+    turns: [
+      { say: "Let's go with option A.", model: chooseA },
+      { say: "Let's go with option A.", model: chooseA, then: ['acceptAll'] },
+    ],
+    expect: { plan: { chosen: 'A', accepted: 4 } },
+  },
+];
+
 const CATEGORY_INTEGRITY: Conversation[] = [
   {
     id: 'cat-groceries-one-category',
@@ -3704,4 +3839,5 @@ export const CONVERSATIONS: Conversation[] = [
   ...P1B,
   ...DEBT_TREATMENT,
   ...CATEGORY_INTEGRITY,
+  ...STALE_PLANS,
 ];

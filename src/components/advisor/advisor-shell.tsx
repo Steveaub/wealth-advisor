@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { activeComparison, hasReadyOption } from '@/lib/state/compare';
 import { letterId } from '@/lib/state/reducer';
 import { useAppStore } from '@/lib/state/use-app-store';
@@ -13,7 +13,7 @@ import { PicturePane } from './picture-pane';
 import { opener, pictureModel, type PictureModel } from './picture-model';
 import { findingText, findingsNeedPlan, whatChanged } from './plan-model';
 import { PlanPane } from './plan-pane';
-import { intentEffects, proposeScenario } from '@/lib/advisor/intent-effects';
+import { intentEffects, proposeScenario, sentBasis } from '@/lib/advisor/intent-effects';
 import type { AdvisorTurn } from '@/lib/advisor/contracts';
 import { QuickNumbersCard } from './quick-numbers-card';
 import { WhatChanged, type Change } from './what-changed';
@@ -94,15 +94,33 @@ export function AdvisorShell() {
   ];
   const active: Tab = visible.includes(tab) ? tab : 'chat';
 
-  /** Advisor intents only move the view or propose a plan; nothing is accepted for the person. */
-  function applyIntents(intents: AdvisorTurn['intents']) {
+  // The views as they are now. A reply lands in the closure of the render that sent its message,
+  // so its intents read these instead of that render's copies (PR #63).
+  const latest = useRef({ app, derived, comparison });
+  useEffect(() => {
+    latest.current = { app, derived, comparison };
+  }, [app, derived, comparison]);
+
+  /**
+   * Advisor intents only move the view or propose a plan; nothing is accepted for the person.
+   * Applied to the current numbers; a choice those numbers changed since the message was sent
+   * is left out and explained (the returned text), never rebuilt and attributed to the person.
+   */
+  function applyIntents(
+    intents: AdvisorTurn['intents'],
+    sent: { app: typeof app; customAmount: number | null },
+  ): string | null {
+    const now = latest.current;
     const effects = intentEffects(intents, {
-      app,
-      comparison,
-      findings: derived.findings,
+      app: now.app,
+      comparison: now.comparison,
+      findings: now.derived.findings,
       newOperationId: () => letterId('report'),
+      sent: sentBasis(sent.app, sent.customAmount),
     });
+    let stale: string | null = null;
     for (const e of effects) {
+      if (e.kind === 'stale') stale = e.text;
       if (e.kind === 'dispatch') dispatch(e.action);
       if (e.kind === 'tab') setTab(e.tab);
       if (e.kind === 'planAsked') setPlanAsked(true);
@@ -110,6 +128,7 @@ export function AdvisorShell() {
       if (e.kind === 'customAmount') setCustomAmount(e.cents);
       if (e.kind === 'draft') setDraft(e.draft);
     }
+    return stale;
   }
 
   function start(e: Entry, message?: string) {

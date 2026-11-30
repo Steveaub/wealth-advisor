@@ -27,7 +27,9 @@ import {
 import { goalSchema, type Goal } from '@/lib/profile/goals';
 import { scenarioSchema, type Scenario } from '@/lib/scenarios/contracts';
 import { emptyAppState, type AppState, type AuditEvent } from './contracts';
-import { DEMO_PLAN_MONTH, snapshotOf } from './derive';
+import { activeComparison } from './compare';
+import { DEMO_PLAN_MONTH, derive, snapshotOf } from './derive';
+import { acceptanceProblem } from './plan-status';
 import { minimizeTurns } from './persistence';
 
 /**
@@ -99,6 +101,17 @@ export interface StoreDeps {
   newId: (prefix: string) => string;
   snapshot: (s: PlanState) => EngineSnapshot;
   planMonth: number;
+  /** Why a proposed step cannot be accepted now, or null (PR #63); see `currentAcceptance`. */
+  acceptance: (app: AppState, stepId: string) => string | null;
+}
+
+/**
+ * The acceptance check the app uses: the step must be exactly what the chosen option builds
+ * from today's confirmed numbers (`acceptanceProblem`), run through the real engine.
+ */
+export function currentAcceptance(app: AppState, stepId: string): string | null {
+  const d = derive(app);
+  return acceptanceProblem(app, stepId, activeComparison(app, d), d.findings, d.inputs);
 }
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
@@ -114,6 +127,7 @@ export const defaultDeps: StoreDeps = {
   newId: letterId,
   snapshot: (s) => snapshotOf(s).engine,
   planMonth: DEMO_PLAN_MONTH,
+  acceptance: currentAcceptance,
 };
 
 export const MAX_EVENTS = 1000;
@@ -404,6 +418,12 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
       return { ...app, actions };
     }
     case 'decide': {
+      // Accepting is checked here, at the moment of the click, against today's confirmed numbers
+      // (PR #63): a step that once fit is never accepted after the numbers moved under it.
+      if (action.decision === 'accepted') {
+        const problem = deps.acceptance(app, action.id);
+        if (problem) throw new ReportRejected(problem);
+      }
       const next = decideAction(planState(app), action.id, action.decision, now);
       return withEvents({ ...app, ...next }, [event(deps, 'action_decided', action.id)]);
     }
@@ -477,7 +497,8 @@ export function createAppReducer(deps: StoreDeps = defaultDeps) {
         e instanceof ReportRejected
           ? e.message
           : 'That change could not be applied; nothing was changed.';
-      return { ...store, notices: [...store.notices, text] };
+      // "Accept the 3 required steps" can be refused three times for one reason: shown once.
+      return store.notices.includes(text) ? store : { ...store, notices: [...store.notices, text] };
     }
   };
 }

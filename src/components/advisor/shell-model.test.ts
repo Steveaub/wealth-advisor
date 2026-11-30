@@ -3,7 +3,7 @@ import { JORDAN_INPUTS, QUICK_NUMBERS } from '@/lib/golden/jordan';
 import { emptyAppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
 import { createAppReducer, letterId, type AppAction } from '@/lib/state/reducer';
-import { testDeps } from '@/lib/state/test-helpers';
+import { handBuiltPlan, testDeps } from '@/lib/state/test-helpers';
 import { MODE_LABELS } from '@/lib/advisor/contracts';
 import { scriptedTurn, GOLDEN_SCRIPT } from '@/lib/advisor/script';
 import type { AppState } from '@/lib/state/contracts';
@@ -13,7 +13,7 @@ import { parseDollars, quickEntries } from './quick-numbers';
 
 /** Spec §8 step 6 acceptance, on the pure model behind the shell (no DOM). */
 
-const reducer = createAppReducer(testDeps());
+const reducer = createAppReducer(testDeps(handBuiltPlan));
 const run = Object.assign((actions: AppAction[]) => run.from(emptyAppState(), actions), {
   from: (app: AppState, actions: AppAction[]) =>
     actions.reduce(reducer, { app, notices: [], hydrated: true }).app,

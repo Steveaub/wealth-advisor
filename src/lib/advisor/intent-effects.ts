@@ -1,8 +1,14 @@
 import { buildInvestmentPlan, buildPlan, type Finding } from '@/lib/advice/contracts';
 import { BALANCE_CHANGED, bucketBalance } from '@/lib/actions/reports';
 import type { AppState } from '@/lib/state/contracts';
-import { canChooseInvestment, planFindings, type Comparison } from '@/lib/state/compare';
-import type { AppAction } from '@/lib/state/reducer';
+import {
+  activeComparison,
+  canChooseInvestment,
+  planFindings,
+  type Comparison,
+} from '@/lib/state/compare';
+import { derive } from '@/lib/state/derive';
+import { currentAcceptance, type AppAction } from '@/lib/state/reducer';
 import type { AdvisorTurn } from './contracts';
 
 /**
@@ -41,7 +47,35 @@ export type Effect =
   | { kind: 'planAsked' }
   | { kind: 'compareOpen'; open: boolean }
   | { kind: 'customAmount'; cents: number }
-  | { kind: 'draft'; draft: Draft };
+  | { kind: 'draft'; draft: Draft }
+  /** A choice the reply made was left out: the numbers changed while it was on its way. */
+  | { kind: 'stale'; text: string };
+
+/** The options and findings as they stood when a message was sent, for checking its reply. */
+export interface Basis {
+  comparison: Comparison | null;
+  findings: readonly Finding[];
+}
+
+/** The engine view a message was sent from, built exactly as the shell builds the current one. */
+export function sentBasis(app: AppState, customCents: number | null): Basis {
+  const d = derive(app);
+  return { comparison: activeComparison(app, d, customCents), findings: d.findings };
+}
+
+export const STALE_CHOICE = (label: string) =>
+  `Your numbers changed while the advisor was replying, so ${label} was not added to your plan. The options in Plan now use your current numbers; choose again if one still fits.`;
+
+/** The steps an option would propose from these options, or null when it cannot be built. */
+function planFor(basis: Basis, id: string): string | null {
+  const out: AppAction[] = [];
+  if (
+    !basis.comparison ||
+    !proposeScenario(basis.comparison, id, basis.findings, (a) => out.push(a))
+  )
+    return null;
+  return JSON.stringify(out.filter((a) => a.type === 'proposePlan'));
+}
 
 /** The Plan view's Choose: proposes the option's steps; false when it cannot be built. */
 export function proposeScenario(
@@ -92,6 +126,12 @@ export function intentEffects(
     comparison: Comparison | null;
     findings: readonly Finding[];
     newOperationId: () => string;
+    /**
+     * The view the message was sent from. A reply arriving after the person's numbers changed
+     * may not choose an option whose plan those changes moved (PR #63): it is never quietly
+     * rebuilt and attributed to the person either. Omitted: nothing changed meanwhile.
+     */
+    sent?: Basis;
   },
 ): Effect[] {
   const { app, comparison } = view;
@@ -105,9 +145,22 @@ export function intentEffects(
     // An explicit request reveals Plan even when the proposal cannot be built yet, so its
     // missing-input guidance is shown instead of leaving the person on Chat.
     if (intent.type === 'propose_actions') {
+      const label = optionLabel(comparison, intent.scenarioId);
+      const current = { comparison, findings: view.findings };
+      if (
+        view.sent &&
+        planFor(view.sent, intent.scenarioId) !== planFor(current, intent.scenarioId)
+      ) {
+        const name = optionLabel(view.sent.comparison, intent.scenarioId) ?? label ?? 'that option';
+        effects.push(
+          { kind: 'stale', text: STALE_CHOICE(`“${name}”`) },
+          { kind: 'compareOpen', open: true },
+          ...showPlan,
+        );
+        continue;
+      }
       // Choosing replaces the plan, so with accepted steps the person is asked first, on a
       // card in the chat (the view stays on Chat so the card is seen, on a phone too).
-      const label = optionLabel(comparison, intent.scenarioId);
       if (app.actions.some((a) => a.decision === 'accepted') && label) {
         effects.push(
           { kind: 'draft', draft: { kind: 'replace', optionId: intent.scenarioId, label } },
@@ -171,6 +224,9 @@ export function draftActions(
   if (!step) return 'That step is no longer in your plan.';
   if (draft.kind === 'accept' && step.decision !== 'proposed')
     return `“${step.title}” is ${step.decision === 'accepted' ? 'already in your plan' : 'not in your plan'}.`;
+  // Accepting is re-checked against today's numbers here and again in the reducer (PR #63).
+  const problem = step.decision === 'proposed' ? currentAcceptance(app, step.id) : null;
+  if (problem) return problem;
   if (draft.kind === 'report' && (step.kind !== 'contribution' || step.decision === 'dismissed'))
     return `“${step.title}” does not take a contribution.`;
   // A balance confirmed after the card appeared ("…are now $12,500") may already include this

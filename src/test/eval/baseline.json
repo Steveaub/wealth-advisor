@@ -698,5 +698,37 @@
   "cat62-investment-never-corrects-emergency": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "stale-home-a-income-drops-while-waiting": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "stale-home-a-unchanged": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "stale-home-a-income-dips-topup-moves": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "stale-home-a-investments-change-plan-same": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "stale-emergency-necessities-rise": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "stale-accepted-plan-kept": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "stale-reply-note-never-overwrites": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "stale-retried-choice-no-duplicates": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

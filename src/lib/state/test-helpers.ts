@@ -5,7 +5,7 @@ import { calculateCashflow } from '@/lib/finance/cashflow';
 import { FORMULA_VERSION } from '@/lib/finance/contracts';
 import type { EngineSnapshot } from '@/lib/finance/snapshot';
 import { resolveFacts } from '@/lib/profile/resolve';
-import type { StoreDeps } from './reducer';
+import { currentAcceptance, type StoreDeps } from './reducer';
 
 /**
  * Test-only helpers. The engine stubs return 'blocked' until the engine track lands B2/B3, so the
@@ -89,9 +89,17 @@ export function testDeps(overrides: Partial<StoreDeps> = {}): StoreDeps {
     newId: (prefix) => `${prefix}_${letters(n++)}`,
     snapshot: minimalSnapshot,
     planMonth: 1,
+    acceptance: currentAcceptance,
     ...overrides,
   };
 }
+
+/**
+ * For tests of plan mechanics on hand-built plans (no chosen option, the minimal snapshot):
+ * accepting is not checked against an option. The real check is tested on real plans in
+ * src/test/stale-plan-affordability.test.ts and the conversation evaluation.
+ */
+export const handBuiltPlan: Partial<StoreDeps> = { acceptance: () => null };
 
 const HOME = 'golden:jordan:home';
 const base = { optional: false, decision: 'proposed' as const, history: [] };

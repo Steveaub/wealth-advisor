@@ -6,7 +6,12 @@ import type { ScenarioOutcome } from '@/lib/scenarios/contracts';
 import { runReserveScenario } from '@/lib/scenarios/reserve';
 import { runHomeScenario } from '@/lib/scenarios/run';
 import type { AppState } from './contracts';
-import { planFindings, type Comparison, type RetirementComparison } from './compare';
+import {
+  canChooseInvestment,
+  planFindings,
+  type Comparison,
+  type RetirementComparison,
+} from './compare';
 
 export type PlanStatus =
   | { status: 'current' }
@@ -92,7 +97,62 @@ export function planStatus(
 ): PlanStatus {
   const accepted = app.actions.filter((a) => a.decision === 'accepted');
   if (!app.selectedScenarioId || !accepted.length) return { status: 'current' };
-  if (comparison?.kind === 'retirement') return retirementStatus(app, comparison, accepted);
+  const expected = expectedPlan(app, comparison, findings, inputs);
+  if (!Array.isArray(expected)) return expected;
+  const stale = accepted
+    .filter((a) => SCHEDULED.includes(a.kind))
+    .some((a) => {
+      const now = expected.find((f) => f.id === a.id);
+      return !now || shape(now) !== shape(a);
+    });
+  return stale ? CHANGED : { status: 'current' };
+}
+
+/** Steps that set money aside, monthly or once. Information and spending cuts need no room. */
+const COMMITS_MONEY: readonly Action['kind'][] = ['contribution', 'one_time'];
+
+export const STEP_OUT_OF_DATE =
+  'Your numbers changed since this step was proposed, so it may no longer fit. Nothing was added to your plan. Choose an option again in Plan to see it with your current numbers.';
+
+/**
+ * Why a proposed step cannot be accepted now (PR #63), or null when it can. A step that sets
+ * money aside must be exactly the step the chosen option builds from today's confirmed numbers:
+ * one proposed earlier (or by a reply that arrived late) is never accepted just because it once
+ * fit. Information requests and spending cuts need no monthly savings, so they stay acceptable.
+ * Deterministic: the same engine run and plan builder as the Plan view.
+ */
+export function acceptanceProblem(
+  app: Pick<AppState, 'actions' | 'selectedScenarioId' | 'progress'>,
+  stepId: string,
+  comparison: Comparison | null,
+  findings: readonly Finding[],
+  inputs: PlanningInputs,
+): string | null {
+  const step = app.actions.find((a) => a.id === stepId);
+  if (!step || step.decision !== 'proposed' || !COMMITS_MONEY.includes(step.kind)) return null;
+  if (!app.selectedScenarioId || step.scenarioId !== app.selectedScenarioId)
+    return STEP_OUT_OF_DATE;
+  // An investment commitment never rests on unconfirmed or estimated numbers (AGENTS.md).
+  if (comparison?.kind === 'retirement' && !canChooseInvestment(comparison, app.selectedScenarioId))
+    return STEP_OUT_OF_DATE;
+  const expected = expectedPlan(app, comparison, findings, inputs);
+  if (!Array.isArray(expected)) return STEP_OUT_OF_DATE;
+  const now = expected.find((a) => a.id === step.id);
+  return now && shape(now) === shape(step) && now.title === step.title ? null : STEP_OUT_OF_DATE;
+}
+
+/**
+ * The chosen option's steps as today's confirmed numbers build them, with contributions
+ * reported since acceptance taken out (so the shifts they explain are not changes), or the
+ * status saying why the option cannot be rebuilt.
+ */
+function expectedPlan(
+  app: Pick<AppState, 'actions' | 'selectedScenarioId' | 'progress'>,
+  comparison: Comparison | null,
+  findings: readonly Finding[],
+  inputs: PlanningInputs,
+): Action[] | PlanStatus {
+  if (comparison?.kind === 'retirement') return retirementPlan(app, comparison);
   const row = comparison?.rows.find((r) => r.scenario.id === app.selectedScenarioId);
   if (!row)
     return {
@@ -156,13 +216,7 @@ export function planStatus(
       return CHANGED;
     }
   }
-  const stale = accepted
-    .filter((a) => SCHEDULED.includes(a.kind))
-    .some((a) => {
-      const now = expected.find((f) => f.id === a.id);
-      return !now || shape(now) !== shape(a);
-    });
-  return stale ? CHANGED : { status: 'current' };
+  return expected;
 }
 
 /**
@@ -170,11 +224,10 @@ export function planStatus(
  * balance but never the step's amount or target, so the step is out of date only when the
  * amount no longer fits or its target (the lifestyle at the withdrawal rate) changed.
  */
-function retirementStatus(
+function retirementPlan(
   app: Pick<AppState, 'selectedScenarioId'>,
   c: RetirementComparison,
-  accepted: readonly Action[],
-): PlanStatus {
+): Action[] | PlanStatus {
   const option = c.options.find((o) => o.id === app.selectedScenarioId);
   const scenario = c.scenarios.find((x) => x.id === app.selectedScenarioId);
   if (!option || !scenario)
@@ -192,14 +245,7 @@ function retirementStatus(
       status: 'complete',
       text: 'Your investments reach the amount that would cover 12 of 12 months a year at the illustrative withdrawal rate, based on what you reported.',
     };
-  const fresh = buildInvestmentPlan(scenario, c);
-  const stale = accepted
-    .filter((a) => a.kind === 'contribution')
-    .some((a) => {
-      const now = fresh.find((f) => f.id === a.id);
-      return !now || shape(now) !== shape(a);
-    });
-  return stale ? CHANGED : { status: 'current' };
+  return buildInvestmentPlan(scenario, c);
 }
 
 const CHANGED: PlanStatus = {
