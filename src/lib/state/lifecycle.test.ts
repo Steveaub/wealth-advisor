@@ -4,14 +4,14 @@ import { provenanceOf } from '@/lib/profile/facts';
 import { resolveFacts } from '@/lib/profile/resolve';
 import { emptyAppState } from './contracts';
 import { createAppReducer, letterId, type AppAction, type StoreState } from './reducer';
-import { minimalSnapshot, scenarioCPlan, testDeps } from './test-helpers';
+import { handBuiltPlan, minimalSnapshot, scenarioCPlan, testDeps } from './test-helpers';
 
 /** Spec §8 step 5, action lifecycle cases (a)–(e), on the Scenario C plan and Jordan's ledger. */
 
 const REQUIRED = ['c_travel', 'c_reserve', 'c_home', 'c_rate', 'c_topup'];
 
 // One reducer for the file, so generated ids never repeat across chained runs.
-const reducer = createAppReducer(testDeps());
+const reducer = createAppReducer(testDeps(handBuiltPlan));
 
 function run(actions: AppAction[], start?: StoreState) {
   return actions.reduce(reducer, start ?? { app: emptyAppState(), notices: [], hydrated: true });

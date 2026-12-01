@@ -10,7 +10,7 @@ import {
   createStateStore,
 } from './persistence';
 import { CLEARED_NOTICE, createAppReducer, letterId, type AppAction } from './reducer';
-import { scenarioCPlan, testDeps } from './test-helpers';
+import { handBuiltPlan, scenarioCPlan, testDeps } from './test-helpers';
 
 class FakeStorage {
   data = new Map<string, string>();
@@ -26,7 +26,7 @@ class FakeStorage {
 }
 
 function run(actions: AppAction[]) {
-  return actions.reduce(createAppReducer(testDeps()), {
+  return actions.reduce(createAppReducer(testDeps(handBuiltPlan)), {
     app: emptyAppState(),
     notices: [],
     hydrated: true,

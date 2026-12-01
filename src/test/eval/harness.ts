@@ -6,6 +6,7 @@ import {
   draftActions,
   intentEffects,
   proposeScenario,
+  sentBasis,
   type Draft,
 } from '@/lib/advisor/intent-effects';
 import { advisorRequestBody, toAdvisorState } from '@/lib/advisor/state-wire';
@@ -17,7 +18,12 @@ import type { Goal } from '@/lib/profile/goals';
 import { activeComparison } from '@/lib/state/compare';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
-import { createAppReducer, defaultDeps, type AppAction } from '@/lib/state/reducer';
+import {
+  createAppReducer,
+  defaultDeps,
+  type AppAction,
+  type ManualEntry,
+} from '@/lib/state/reducer';
 
 /**
  * Conversation evaluation (Natural Conversations PR 3). Plays a multi-turn fictional
@@ -81,6 +87,11 @@ export interface Turn {
   contribution?: number;
   /** The server must refuse this message (4xx); nothing changes. */
   rejected?: true;
+  /**
+   * Numbers the person saves in Quick numbers while this reply is still on its way (a slow
+   * reply): confirmed by that click, after the message was sent and before the reply lands.
+   */
+  meanwhile?: ManualEntry[];
 }
 
 export type Category =
@@ -337,9 +348,15 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
 
     const request = requestSchema.parse(JSON.parse(body));
 
-    // Exactly what the chat does with a reply.
+    // Exactly what the chat does with a reply: the state the message was sent from, then
+    // anything the person saved while waiting (their own click), then the reply.
     app = dispatch(app, { type: 'addTurn', role: 'user', text: turn.say });
-    const { actions } = replyActions(advisor, turn.say, NOW, app, app, newId);
+    const asked: { app: AppState; customAmount: number | null } = { app, customAmount };
+    if (turn.meanwhile) {
+      app = dispatch(app, { type: 'recordManual', entries: turn.meanwhile });
+      before.committed = committed(app);
+    }
+    const { actions } = replyActions(advisor, turn.say, NOW, asked.app, app, newId);
     for (const action of actions) app = dispatch(app, action);
     const proposals = {
       facts: actions.flatMap((a) => (a.type === 'proposeFacts' ? a.facts : [])),
@@ -375,6 +392,8 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
       comparison: activeComparison(app, d, customAmount),
       findings: d.findings,
       newOperationId: () => newId('report'),
+      // As in the shell: checked against the send-time view when the numbers changed meanwhile.
+      sent: turn.meanwhile ? sentBasis(asked.app, asked.customAmount) : undefined,
     })) {
       if (e.kind === 'dispatch') app = dispatch(app, e.action);
       if (e.kind === 'customAmount') customAmount = e.cents;
