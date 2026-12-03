@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GOLDEN_SCRIPT } from '@/lib/advisor/script';
 import { questions } from '@/lib/intake/discovery';
+import { asksSeveral } from '@/lib/intake/money-meaning';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import type { ManualEntry } from '@/lib/state/reducer';
 import { play, run, type Act, type Conversation, type Mode, type ModelReply } from './eval/harness';
@@ -408,4 +409,124 @@ describe('PR #65: the guided home walkthrough (scripted)', () => {
     const question = cashflow.slice(cashflow.lastIndexOf('.') + 1);
     expect(question).not.toMatch(/take home|necessities|meals out|travel/i);
   });
+});
+
+/**
+ * PR #65 Codex remediation: a Gemini question asking for several figures at once is replaced by
+ * the next missing one, whichever categories it names (savings set aside each month, emergency
+ * cash, investments included). A question for one figure is kept, even with explanatory words.
+ */
+describe('PR #65: a model question asking for several figures is replaced by one', () => {
+  const CASE_A = 'How much emergency cash and investments do you have?';
+  const CASE_B =
+    'How much does your household take home each month and how much do you set aside each month?';
+  const asking = (question: string, questionField: string, extra: Partial<ModelReply> = {}) =>
+    m({ ...opener.model, question, questionField, ...extra });
+  const SINGLE = {
+    emergency: 'How much do you have set aside for emergencies?',
+    investments:
+      'How much do you have invested for the long term, separate from your emergency cash?',
+    setAside: 'How much do you set aside each month?',
+    income:
+      'What does your household take home each month, after taxes and deductions such as retirement contributions?',
+  };
+  const cases: Conversation[] = [
+    { id: 'case-a', turns: [{ say: HOME_OPENER, model: asking(CASE_A, 'emergencySavingsCents') }] },
+    { id: 'case-b', turns: [{ say: HOME_OPENER, model: asking(CASE_B, 'monthlyIncomeCents') }] },
+    ...Object.entries(SINGLE).map(([id, q]) => ({
+      id: `single-${id}`,
+      turns: [{ say: HOME_OPENER, model: asking(q, null as unknown as string) }],
+    })),
+    {
+      id: 'already-known',
+      start: confirmed([
+        { field: 'emergencySavings', value: 1_200_000 },
+        { field: 'eligibleInvestments', value: 9_000_000 },
+      ]),
+      turns: [{ say: HOME_OPENER, model: asking(CASE_A, 'emergencySavingsCents') }],
+    },
+    {
+      id: 'with-proposal',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        {
+          say: 'We take home $8,500 a month.',
+          model: m({
+            facts: [fact('monthlyIncomeCents', '8500', 'take home $8,500 a month')],
+            question: CASE_A,
+            questionField: 'emergencySavingsCents',
+          }),
+          then: ['confirm'],
+        },
+      ],
+    },
+  ].map((c) => ({ category: 'journey', title: c.id, expect: {}, ...c }) as Conversation);
+  const replies = new Map<string, string[]>();
+  const failed = new Map<string, unknown[]>();
+
+  beforeAll(async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const c of cases) {
+        const r = await run(c, 'gemini', vitestDriver);
+        replies.set(c.id, r.replies);
+        failed.set(c.id, [...r.critical, ...r.failed]);
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 120_000);
+  const last = (id: string) => {
+    expect(failed.get(id)).toEqual([]);
+    const reply = replies.get(id)!.at(-1)!;
+    expect(questionCount(reply)).toBe(1);
+    return reply;
+  };
+
+  it('case A: emergency cash and investments together → take-home pay, the next missing', () => {
+    const reply = last('case-a');
+    expect(reply).toMatch(ASK.income);
+    expect(reply).not.toMatch(/investments/i);
+  });
+
+  it('case B: take-home pay and the monthly set-aside together → take-home pay alone', () => {
+    const reply = last('case-b');
+    expect(reply).toMatch(ASK.income);
+    expect(reply).not.toMatch(/set aside/i);
+  });
+
+  it.each(Object.entries(SINGLE))('a question for one figure is kept: %s', (id, question) => {
+    expect(last(`single-${id}`)).toContain(question);
+  });
+
+  it('the replacement never asks for a figure already confirmed', () => {
+    const reply = last('already-known');
+    expect(reply).toMatch(ASK.income);
+    expect(reply).not.toMatch(/emergenc|invest/i);
+  });
+
+  it('the figures in the message are kept; the replacement skips the one just noted', () => {
+    const reply = last('with-proposal');
+    expect(reply).toMatch(ASK.necessities);
+    expect(reply).not.toMatch(ASK.income);
+  });
+});
+
+describe('PR #65: asksSeveral reads every category from the existing words', () => {
+  it.each([
+    'How much emergency cash and investments do you have?',
+    'How much does your household take home each month and how much do you set aside each month?',
+    'How much do you save each month, and how much is in your emergency fund?',
+    'What are your necessities and other bills each month?',
+  ])('several: %s', (q) => expect(asksSeveral(q)).toBe(true));
+
+  it.each([
+    ...Object.values(questions),
+    'How much do you have set aside for emergencies?',
+    'How much do you have invested for the long term, separate from your emergency cash?',
+    'How much do you set aside each month?',
+    'What does your household take home each month, after taxes and deductions such as retirement contributions?',
+  ])('one: %s', (q) => expect(asksSeveral(q)).toBe(false));
 });

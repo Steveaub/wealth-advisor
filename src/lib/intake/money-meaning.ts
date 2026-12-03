@@ -399,20 +399,44 @@ export function fieldsNamed(clause: string): Field[] {
   return [...(names(own, NET) ? (['monthlyIncomeCents'] as Field[]) : []), ...monthly];
 }
 
+/** What a question sets apart from what it asks ("…, separate from your emergency cash?"). */
+const EXCLUDED =
+  /\b(?:separate from|apart from|other than|not counting|excluding|besides)\b(?:\s+[\w'’&-]+,?){0,4}/gi;
+/** Purposes that money set aside, saved or invested for is: never also the monthly set-aside. */
+const PURPOSES: readonly Field[] = [
+  'emergencySavingsCents',
+  'eligibleInvestmentsCents',
+  'monthlyDiscretionaryTravelCents',
+];
+
 /**
- * Whether a question asks about several spending or income figures at once ("What do you take
- * home, and what do you spend on necessities?"). Setting money aside is not counted: it is how
- * the travel and emergency questions are worded.
+ * The figures one part of a question asks for, read with the same words that read amounts:
+ * emergency cash, investments, take-home pay and each monthly category. Money set aside, saved
+ * or invested for a named purpose is that purpose ("set aside for emergencies" is emergency
+ * cash, "invested" is investments, "set aside for travel" is travel).
+ */
+function figuresAsked(part: string): Field[] {
+  const named = new Set<Field>();
+  if (names(part, FOR_EMERGENCIES)) named.add('emergencySavingsCents');
+  if (names(part, BUCKET_WORDS.investments)) named.add('eligibleInvestmentsCents');
+  if (names(part, NET) || /\bincome\b/i.test(part)) named.add('monthlyIncomeCents');
+  for (const f of Object.keys(FIELD_WORDS) as Field[])
+    if (names(part, FIELD_WORDS[f]!)) named.add(f);
+  if (PURPOSES.some((f) => named.has(f))) named.delete('monthlySavingsCents');
+  return [...named];
+}
+
+/**
+ * Whether a question asks for several figures at once ("How much emergency cash and investments
+ * do you have?", "…take home each month and how much do you set aside each month?"), including
+ * the monthly set-aside, emergency cash and investments. Examples a question lists ("such as
+ * housing, groceries") and what it sets apart ("separate from your emergency cash") are not
+ * asked for. Each part between "and", commas and semicolons is read on its own, so one figure
+ * with explanatory words stays one question (PR #65 Codex review).
  */
 export function asksSeveral(question: string): boolean {
-  const own = question.replace(INCLUDED, ' ');
-  const named = [
-    names(own, NET) || /income/i.test(own),
-    ...(Object.keys(FIELD_WORDS) as Field[])
-      .filter((f) => f !== 'monthlySavingsCents')
-      .map((f) => names(own, FIELD_WORDS[f]!)),
-  ];
-  return named.filter(Boolean).length > 1;
+  const own = question.replace(INCLUDED, ' ').replace(EXCLUDED, ' ');
+  return new Set(own.split(/\band\b|[,;]/i).flatMap(figuresAsked)).size > 1;
 }
 
 /**
