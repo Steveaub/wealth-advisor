@@ -1370,3 +1370,288 @@ describe('PR #65: each amount is only what its own words describe (route → con
     expect(replies[2].endsWith(questions.monthlyIncomeCents)).toBe(true);
   });
 });
+
+/**
+ * PR #65 monetary evidence and double-counting audit (Codex review of ba7e74c). Paired correct
+ * and incorrect readings of the same words. A debt payment needs words linking it to an actual
+ * debt; a living expense named as such ("rent payment", "insurance payment") is never one. A
+ * payment toward a debt is never its balance, and a repayment with no period of its own is not
+ * assumed monthly. One amount occurrence is one note. Route → proposal → "Looks right" →
+ * reducer; every negative case checks the wrong figure is never confirmed.
+ */
+describe('PR #65: paired evidence for debts, payments and contributions (route → confirmation)', () => {
+  /** No goal, so rent stays a living expense (a home goal reads it as current housing). */
+  const ask = (selected: string) => ({
+    say: 'I want to get my finances in order.',
+    model: m({ questionField: selected }),
+    then: ['confirm'] as Act[],
+  });
+  const say = (text: string, ...facts: ReturnType<typeof fact>[]) => ({
+    say: text,
+    model: m({ facts }),
+    then: ['confirm'] as Act[],
+  });
+  const RENT = 'My rent payment is $1,800 a month.';
+  const INSURANCE = 'My insurance payment is $250 a month.';
+  const TOWARD = 'I pay $300 toward my car loan.';
+  const LEFT = 'I have $12,000 left on my loan.';
+  const MONTHLY_TOWARD = 'I pay $450 a month toward my loan.';
+  const OWED_PAID = 'I have $12,000 owed on my car loan and $450 paid monthly.';
+  const GROCERIES = 'I pay $900 a month for groceries.';
+  const SAVINGS = 'I put $500 a month into savings.';
+  const K401 = 'I put $600 a month into my 401(k).';
+  const SAME_DOLLARS = 'My rent payment is $800 a month and my card payment is $800 a month.';
+  type Case = [id: string, turns: Conversation['turns'], expect: Conversation['expect']];
+  const I = 'monthlyIncomeCents';
+  const CASES: Case[] = [
+    // Codex blockers.
+    [
+      'A rent → necessities',
+      [ask(I), say(RENT, fact('monthlyEssentialsCents', '1800', RENT))],
+      { facts: { essentialSpending: 180_000 } },
+    ],
+    [
+      'A rent ↛ debt payment',
+      [ask(I), say(RENT, fact('monthlyDebtPaymentCents', '1800', RENT))],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'A rent → necessities only, never both',
+      [
+        ask(I),
+        say(
+          RENT,
+          fact('monthlyEssentialsCents', '1800', RENT),
+          fact('monthlyDebtPaymentCents', '1800', RENT),
+        ),
+      ],
+      { facts: { essentialSpending: 180_000 }, absent: ['debtPayment'] },
+    ],
+    [
+      'A insurance → other bills',
+      [ask(I), say(INSURANCE, fact('monthlyCommittedCents', '250', INSURANCE))],
+      { facts: { committedSpending: 25_000 } },
+    ],
+    [
+      'A insurance ↛ debt payment',
+      [ask(I), say(INSURANCE, fact('monthlyDebtPaymentCents', '250', INSURANCE))],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'B repayment ↛ debt balance',
+      [ask(I), say(TOWARD, fact('debtCents', '300', TOWARD))],
+      { absent: ['debtBalance'] },
+    ],
+    [
+      'B repayment ↛ monthly payment (cadence unconfirmed)',
+      [ask(I), say(TOWARD, fact('monthlyDebtPaymentCents', '300', TOWARD))],
+      { absent: ['debtPayment', 'debtBalance'] },
+    ],
+    // Balance versus payment.
+    [
+      'balance left → debt balance',
+      [ask(I), say(LEFT, fact('debtCents', '12000', LEFT))],
+      { facts: { debtBalance: 1_200_000 } },
+    ],
+    [
+      'balance left ↛ debt payment',
+      [ask(I), say(LEFT, fact('monthlyDebtPaymentCents', '12000', LEFT))],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'monthly toward → debt payment',
+      [ask(I), say(MONTHLY_TOWARD, fact('monthlyDebtPaymentCents', '450', MONTHLY_TOWARD))],
+      { facts: { debtPayment: 45_000 } },
+    ],
+    [
+      'monthly toward ↛ debt balance',
+      [ask(I), say(MONTHLY_TOWARD, fact('debtCents', '450', MONTHLY_TOWARD))],
+      { absent: ['debtBalance'] },
+    ],
+    [
+      'owed and paid → two facts',
+      [
+        ask(I),
+        say(
+          OWED_PAID,
+          fact('debtCents', '12000', '$12,000 owed on my car loan'),
+          fact('monthlyDebtPaymentCents', '450', '$450 paid monthly'),
+        ),
+      ],
+      { facts: { debtBalance: 1_200_000, debtPayment: 45_000 } },
+    ],
+    [
+      'owed and paid ↛ swapped',
+      [
+        ask(I),
+        say(
+          OWED_PAID,
+          fact('debtCents', '450', '$450 paid monthly'),
+          fact('monthlyDebtPaymentCents', '12000', '$12,000 owed on my car loan'),
+        ),
+      ],
+      { absent: ['debtBalance', 'debtPayment'] },
+    ],
+    [
+      'owed and paid ↛ one amount reused',
+      [
+        ask(I),
+        say(
+          OWED_PAID,
+          fact('debtCents', '12000', '$12,000 owed on my car loan'),
+          fact('monthlyDebtPaymentCents', '12000', '$12,000 owed on my car loan'),
+        ),
+      ],
+      { facts: { debtBalance: 1_200_000 }, absent: ['debtPayment'] },
+    ],
+    // Living expenses versus debt payments.
+    [
+      'groceries → necessities',
+      [ask(I), say(GROCERIES, fact('monthlyEssentialsCents', '900', GROCERIES))],
+      { facts: { essentialSpending: 90_000 } },
+    ],
+    [
+      'groceries ↛ debt payment',
+      [ask(I), say(GROCERIES, fact('monthlyDebtPaymentCents', '900', GROCERIES))],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'equal dollars, separate occurrences → both',
+      [
+        ask(I),
+        say(
+          SAME_DOLLARS,
+          fact('monthlyEssentialsCents', '800', 'rent payment is $800 a month'),
+          fact('monthlyDebtPaymentCents', '800', 'card payment is $800 a month'),
+        ),
+      ],
+      { facts: { essentialSpending: 80_000, debtPayment: 80_000 } },
+    ],
+    [
+      'explicit category beats the question',
+      [ask('monthlyCommittedCents'), say(RENT, fact('monthlyCommittedCents', '1800', RENT))],
+      { absent: ['committedSpending'] },
+    ],
+    [
+      'omitted period ↛ monthly payment',
+      [
+        ask(I),
+        say(
+          'My card payment is $200.',
+          fact('monthlyDebtPaymentCents', '200', 'card payment is $200'),
+        ),
+      ],
+      { absent: ['debtPayment'] },
+    ],
+    // Contributions versus balances and spending.
+    [
+      'savings flow → monthly set-aside',
+      [ask(I), say(SAVINGS, fact('monthlySavingsCents', '500', SAVINGS))],
+      { facts: { savingsContribution: 50_000 } },
+    ],
+    [
+      'savings flow ↛ emergency balance',
+      [ask(I), say(SAVINGS, fact('emergencySavingsCents', '500', SAVINGS))],
+      { absent: ['emergencySavings'] },
+    ],
+    [
+      'savings flow ↛ investments balance',
+      [ask(I), say(SAVINGS, fact('eligibleInvestmentsCents', '500', SAVINGS))],
+      { absent: ['eligibleInvestments'] },
+    ],
+    [
+      '401(k) answering the set-aside question → set-aside',
+      [ask('monthlySavingsCents'), say(K401, fact('monthlySavingsCents', '600', K401))],
+      { facts: { savingsContribution: 60_000 } },
+    ],
+    [
+      '401(k) ↛ retirement spending',
+      [ask(I), say(K401, fact('monthlyRetirementSpendingCents', '600', K401))],
+      { absent: ['desiredLifestyleSpending'] },
+    ],
+    // Income next to a debt; one occurrence offered as two figures.
+    [
+      'income beside a debt → income and debt',
+      [
+        ask(I),
+        say(
+          'I get paid $9,000 a month and owe $2,000 on a card.',
+          fact('monthlyIncomeCents', '9000', 'I get paid $9,000 a month'),
+          fact('debtCents', '2000', 'owe $2,000 on a card'),
+        ),
+      ],
+      { facts: { debtBalance: 200_000 }, absent: ['debtPayment'] },
+    ],
+    [
+      'income beside a debt ↛ debt payment',
+      [
+        ask(I),
+        say(
+          'I get paid $9,000 a month and owe $2,000 on a card.',
+          fact('monthlyDebtPaymentCents', '9000', 'I get paid $9,000 a month'),
+        ),
+      ],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'one loan payment offered as bills and debt payment → neither guessed',
+      [
+        ask(I),
+        say(
+          'My car loan payment is $450 a month.',
+          fact('monthlyCommittedCents', '450', 'car loan payment is $450 a month'),
+          fact('monthlyDebtPaymentCents', '450', 'car loan payment is $450 a month'),
+        ),
+      ],
+      { absent: ['committedSpending', 'debtPayment'] },
+    ],
+    [
+      'one balance offered as debt and payment → debt only',
+      [
+        ask(I),
+        say(LEFT, fact('debtCents', '12000', LEFT), fact('monthlyDebtPaymentCents', '12000', LEFT)),
+      ],
+      { facts: { debtBalance: 1_200_000 }, absent: ['debtPayment'] },
+    ],
+    // A correction keeps its target.
+    [
+      'correction of a pending payment',
+      [
+        ask(I),
+        {
+          ...say(MONTHLY_TOWARD, fact('monthlyDebtPaymentCents', '450', MONTHLY_TOWARD)),
+          then: [],
+        },
+        say('Sorry, I meant $500.', fact('monthlyDebtPaymentCents', '500', '$500')),
+      ],
+      { facts: { debtPayment: 50_000 } },
+    ],
+  ];
+  const out = new Map<string, Awaited<ReturnType<typeof run>>>();
+
+  beforeAll(async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const [id, turns, expect] of CASES) {
+        out.set(
+          id,
+          await run({ id, category: 'journey', title: id, turns, expect }, 'gemini', vitestDriver),
+        );
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 300_000);
+
+  it.each(CASES.map(([id]) => id))('%s', (id) => {
+    const r = out.get(id)!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+  });
+
+  it('a repayment with no period is asked about, never assumed monthly', () => {
+    const reply = out.get('B repayment ↛ monthly payment (cadence unconfirmed)')!.replies[1];
+    expect(reply).toContain('Is $300 a monthly amount, or does it cover some other period?');
+  });
+});

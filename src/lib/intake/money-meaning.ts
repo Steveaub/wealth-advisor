@@ -824,6 +824,15 @@ function fieldProblem(
     // One amount for several categories together is never one of them.
     if (COMPONENT_FIELDS.includes(field) && namesSeveral(input.message, e))
       return result('wrong_category');
+    // A repayment ("I pay $300 toward my car loan") is monthly only when its own words say so
+    // or it answers the question about that payment: it is asked about, never assumed (PR #65).
+    if (
+      field === 'monthlyDebtPaymentCents' &&
+      e.period === null &&
+      !corrects(input, field) &&
+      askedField(input) !== field
+    )
+      return result('unclear_period');
     // A short correction of the monthly amount just noted is that same monthly amount (P1b).
     const period = e.period === null && corrects(input, field) ? null : periodProblem(input, e);
     if (period) return result(period);
@@ -840,13 +849,14 @@ function fieldProblem(
  */
 const DESCRIBES: Partial<Record<Field, RegExp>> = {
   ...FIELD_WORDS,
-  monthlyIncomeCents: new RegExp(`${INCOME.source}|${NET.source}`, 'i'),
+  monthlyIncomeCents: new RegExp(
+    `${INCOME.source.replace('|paid', '')}|\\b(?:get|gets|getting|got|am|are|is|be|being)\\s+paid\\b|${NET.source}`,
+    'i',
+  ),
   emergencySavingsCents: FOR_EMERGENCIES,
   eligibleInvestmentsCents: BUCKET_WORDS.investments,
   debtCents:
     /\b(?:(?:debts?|loans?|credit[- ]cards?|cards?|mortgages?)(?!\s+payments?\b)|owe[sd]?|owing|borrow\w*)\b/i,
-  monthlyDebtPaymentCents:
-    /\b(?:payments?|repay\w*|pay(?:s|ing)?\s+(?:it\s+)?(?:off|down))\b|\btowards?\s+(?:it|that|the\s+(?:card|debt|loan|balance))\b/i,
   monthlyRetirementSpendingCents:
     /\b(?:retir(?:e|ed|ing|ement)\b(?!\s+(?:accounts?|savings|funds?|plans?|contributions?|portfolios?)\b)|work optional)/i,
 };
@@ -859,7 +869,22 @@ const DESCRIBES: Partial<Record<Field, RegExp>> = {
 const FRAMING =
   /\b(?:after|before|besides|excluding|apart from|other than|not counting|separate from|on top of|in addition to)\b(?!\s+(?:tax(?:es)?|retir))(?:\s+[\w'’&-]+){0,4}/gi;
 
-const PAYING = /\bpay(?:s|ing)?\b/i;
+/** Words of paying or repaying something. */
+const PAYING =
+  /\b(?:pay(?:s|ing|ments?)?|paid|repa(?:y|ys|id|ying|yments?))\b|\btowards?\s+(?:it|that|them|(?:the|my|our|a|this)\s+(?:[\w'’-]+\s+)?(?:card|loan|debt|mortgage|balance)s?)\b/i;
+/** Words naming an actual debt, or the minimum due on one. */
+const A_DEBT =
+  /\b(?:debts?|loans?|credit[- ]cards?|cards?|mortgages?|owe[sd]?|owing|borrow\w*|minimum)\b/i;
+/** Living expenses: a payment for one is that expense, never a debt payment. */
+const LIVING = new RegExp(
+  [
+    FIELD_WORDS.monthlyEssentialsCents!.source,
+    FIELD_WORDS.monthlyDiningEntertainmentCents!.source,
+    FIELD_WORDS.monthlyDiscretionaryTravelCents!.source,
+    String.raw`\b(?:insurance|premiums?|subscriptions?|utilit\w*|phone|internet|electric\w*|childcare|daycare|tuition|gym)\b`,
+  ].join('|'),
+  'i',
+);
 
 /** The sentence of the message that holds this amount. */
 function sentenceOf(message: string, e: MoneyExpression): string {
@@ -878,23 +903,43 @@ function sentenceOf(message: string, e: MoneyExpression): string {
  * and framing phrases are not descriptions. Saving or contributing is never retirement spending.
  */
 function describedFields(message: string, e: MoneyExpression): Field[] {
+  const strip = (text: string) => text.replace(INCLUDED, ' ').replace(FRAMING, ' ');
   const offset = e.clause.indexOf(e.text);
   const near =
     offset < 0 ? e.clause : e.clause.slice(e.clause.slice(0, offset).lastIndexOf(',') + 1);
   const sentence = sentenceOf(message, e);
   const scopes = [near, e.clause, ...(moneyExpressions(sentence).length === 1 ? [sentence] : [])];
+  let fields: Field[] = [];
   for (const scope of scopes) {
-    const own = scope.replace(INCLUDED, ' ').replace(FRAMING, ' ');
+    const own = strip(scope);
     const named = (Object.keys(DESCRIBES) as Field[]).filter((f) => names(own, DESCRIBES[f]!));
     const saving = named.includes('monthlySavingsCents');
-    const fields = named.filter((f) => !(saving && f === 'monthlyRetirementSpendingCents'));
-    // Paying on a debt ("paying $300 a month on a student loan"), or paying with nothing else
-    // named ("we pay $350 a month"), is a debt payment; "we pay $900 a month for groceries" is groceries.
-    if (names(own, PAYING) && (!fields.length || fields.includes('debtCents')))
-      fields.push('monthlyDebtPaymentCents');
-    if (fields.length) return [...new Set(fields)];
+    fields = named.filter((f) => !(saving && f === 'monthlyRetirementSpendingCents'));
+    if (fields.length) break;
   }
-  return [];
+  // Money put into investments each month ("$600 a month into my 401(k)") is the monthly
+  // set-aside; the balance it adds to is still asked about separately.
+  if (fields.includes('eligibleInvestmentsCents') && (e.period === 'month' || isContribution(e)))
+    fields = [...new Set([...fields, 'monthlySavingsCents' as Field])];
+  return paymentReading(strip(e.clause), strip(sentence), fields);
+}
+
+/**
+ * What paying words make of an amount (PR #65 audit of ba7e74c). A payment toward a debt is
+ * never that debt's balance. It is a debt payment only when the words link it to an actual debt
+ * ("my car loan payment", "paying $300 a month on a student loan", "we're paying $350 a month
+ * toward it" after the card it pays), and never when they name a living expense: a rent or
+ * insurance payment is that expense, whatever the word "payment" suggests. The sentence may
+ * supply the debt only when the amount's own clause names nothing else.
+ */
+function paymentReading(clause: string, sentence: string, fields: Field[]): Field[] {
+  if (!names(clause, PAYING)) return fields;
+  const flows = fields.filter((f) => f !== 'debtCents');
+  const otherwiseUnnamed = flows.every((f) => f === 'monthlyCommittedCents');
+  const linked =
+    !names(clause, LIVING) &&
+    (names(clause, A_DEBT) || (otherwiseUnnamed && names(sentence, A_DEBT)));
+  return linked ? [...new Set([...flows, 'monthlyDebtPaymentCents' as Field])] : flows;
 }
 
 /**
@@ -916,6 +961,8 @@ const ADDITIVE_FIELDS: readonly string[] = [
   'monthlySavingsCents',
   'emergencySavingsCents',
   'eligibleInvestmentsCents',
+  'debtCents',
+  'monthlyDebtPaymentCents',
 ];
 
 /**
