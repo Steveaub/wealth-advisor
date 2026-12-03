@@ -359,7 +359,12 @@ export type FactProblem =
   /** A monthly amount whose own words do not name this category (dropped, never guessed). */
   | 'wrong_category'
   /** An expense the person points back at, already recorded under another category. */
-  | 'already_recorded';
+  | 'already_recorded'
+  /**
+   * Other bills described as a debt payment while a debt payment is already on record: it may be
+   * that same obligation or another one, so the person says which (never matched by amount).
+   */
+  | 'known_debt_payment';
 
 /** The spending categories that are parts of a total, never the total itself. */
 const COMPONENT_FIELDS: readonly string[] = [
@@ -712,6 +717,16 @@ function recordedElsewhere(input: Conversation, field: Field, e: MoneyExpression
   );
 }
 
+/** Whether a debt payment is on record, waiting for review or confirmed. */
+function debtPaymentOnRecord(input: Conversation): boolean {
+  return (input.state?.facts ?? []).some(
+    (f) =>
+      f.field === 'monthlyDebtPaymentCents' &&
+      typeof f.value === 'number' &&
+      !['discarded', 'superseded'].includes(f.status),
+  );
+}
+
 /** The first occurrence of an ambiguous amount, to quote back in the question. */
 const ambiguousExpression = (message: string, amount: number) =>
   moneyExpressions(message).find((x) => x.cents === Math.round(amount * 100)) ?? null;
@@ -821,6 +836,17 @@ function fieldProblem(
       return result('wrong_category');
     // The same expense already on record under another category is never counted twice.
     if (recordedElsewhere(input, field, e)) return result('already_recorded');
+    // A debt payment on record is never also other bills by the same words (Codex review of
+    // 88b269f): "my car loan payment is $450 a month" after the debt payment was noted may be
+    // that payment again or another one, so the person says which. The amount decides nothing:
+    // a $450 bill that is not described as a debt payment is still other bills.
+    if (
+      field === 'monthlyCommittedCents' &&
+      debtPaymentOnRecord(input) &&
+      !corrects(input, field) &&
+      describedFields(input.message, e).includes('monthlyDebtPaymentCents')
+    )
+      return result('known_debt_payment');
     // One amount for several categories together is never one of them.
     if (COMPONENT_FIELDS.includes(field) && namesSeveral(input.message, e))
       return result('wrong_category');
@@ -1061,6 +1087,8 @@ export function questionFor(
     return `Is the ${e.text} you mentioned set aside just for emergencies, or is it for something else, like a home or investments?`;
   if (problem === 'already_recorded')
     return `You’ve already told me about that expense, so I’ve kept it as it was recorded. If ${stated} is a separate expense, what is it for?`;
+  if (problem === 'known_debt_payment')
+    return `Is ${stated} the debt payment you already gave me, or a different bill? If it’s that same payment, tell me whether it’s already included in your other bills. If it’s a different bill, tell me what it’s for.`;
   if (problem === 'total_not_component')
     return `Is ${stated} all of your spending, or only necessities? I use necessities, other required bills, meals out and fun, and travel separately.`;
   if (field === 'income' || field === 'monthlyIncomeCents') {
@@ -1086,6 +1114,7 @@ export const ASK_ABOUT: readonly FactProblem[] = [
   'flow_or_balance',
   'total_not_component',
   'already_recorded',
+  'known_debt_payment',
 ];
 
 /**

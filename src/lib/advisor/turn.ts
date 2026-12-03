@@ -19,7 +19,7 @@ import {
 import { scriptedTurn, type NextQuestion } from './script';
 import { TO_INTAKE } from './context';
 import { nextField, PROFILE_FIELDS } from '@/lib/intake/discovery';
-import { HOME_TARGET_QUESTION, questions } from '@/lib/intake/questions';
+import { HOME_TARGET_QUESTION, questionTemplate } from '@/lib/intake/questions';
 import { emptyState, type Field } from '@/lib/intake/contracts';
 import type { FactField } from '@/lib/profile/facts';
 import { locateFact, requestExpression } from '@/lib/intake/money-meaning';
@@ -244,7 +244,7 @@ function nextQuestion(request: TurnRequest): NextQuestion {
       { message: request.message, history: request.history ?? [], state } as IntakeRequest,
       fields,
     );
-    if (f !== 'goals' && !PROFILE_FIELDS.includes(f)) return questions[f];
+    if (f !== 'goals' && !PROFILE_FIELDS.includes(f)) return questionTemplate(f, state);
     const priced = state.goals.some(
       (g) =>
         g.kind === 'home' &&
