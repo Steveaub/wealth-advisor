@@ -439,7 +439,8 @@ describe('safe fallback diagnostics', () => {
     expect(r.reply).not.toContain('guaranteed to work');
   });
   it('matches curly and straight apostrophes but stores the person’s exact words', () => {
-    const message = 'We’re paying $350 a month toward it.';
+    // A payment needs words linking it to a debt (PR #65 evidence audit): "the card".
+    const message = 'We’re paying $350 a month toward the card.';
     const f = proposedFact(
       input(message),
       'monthlyDebtPaymentCents',

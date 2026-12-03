@@ -8,25 +8,19 @@ import {
   labels,
   matchEvidence,
   type FallbackReason,
-  type Field,
   type IntakeRequest,
   type IntakeResponse,
 } from './contracts';
-import { localDiscovery, nextField, proposedFact, proposedGoal, questions } from './discovery';
+import { localDiscovery, proposedFact, proposedGoal, questions, selectedField } from './discovery';
 import { intakeSummary } from './finance';
 import { readText } from './http';
 import { clarifyingQuestion, oneFieldPerAmount } from './money-meaning';
 import { contextForRequest } from '@/lib/advisor/engine-context';
 import {
-  assertsGuarantee,
   boundProse,
   claimsAction,
-  contradictsAnswer,
   fitReply,
   groundingSources,
-  isGrounded,
-  quantities,
-  sentences,
   WITHDRAWAL_ASSUMPTION_PERCENT,
   type ActionState,
   type ProseAdjustment,
@@ -441,42 +435,18 @@ export async function converseIntake(
     answered,
   });
 
-  // One question. Never re-ask something already supplied (confirmed, proposed or estimated).
-  let question = data.question.slice(0, data.question.indexOf('?') + 1).trim();
-  const askedField =
-    data.questionField ??
-    (Object.entries(questions).find(([, text]) => text === question)?.[0] as Field | undefined);
-  if (askedField && askedField !== ('goals' as Field) && hasAnswer(next, askedField)) {
-    adjustments.add('repeated_question');
-    question = '';
-  }
-  // The person asked to look at today first: do not steer the review back to retirement.
+  // The app chooses the one follow-up (PR #65 architectural correction). Gemini interprets the
+  // message; its question text is never shown. Its questionField is only a suggestion, used
+  // when it names a figure the intake asks for that has no answer yet (confirmed, proposed or
+  // estimated); otherwise the app's order decides. The question is that field's template, and
+  // the template in the history is how the next turn knows which field a short answer is for.
+  // A review of today keeps its own question, never steered back to retirement or intake.
   const review = intent === 'current_finances';
-  if (
-    question &&
-    review &&
-    (['monthlyRetirementSpendingCents', 'retirementAge'].includes(askedField ?? '') ||
-      /retir/i.test(question))
-  )
-    question = '';
-  if (
-    question &&
-    (quantities(question).some((q) => !isGrounded(q, sources)) ||
-      assertsGuarantee(question) ||
-      sentences(question).some((s) => claimsAction(s.text, actions)))
-  )
-    question = '';
-  // The app's answer line is the only timeline in the reply: a question restating another
-  // ("Now that your reserve will be full in 12 months, …") or saying it cannot be worked out
-  // is replaced, exactly as such sentences are dropped from the prose (Codex PR #56 P2).
-  if (question && answered && sentences(question).some((s) => contradictsAnswer(s.text))) {
-    adjustments.add('contradicts_answer');
-    question = '';
-  }
-  if (!question) {
-    if (!adjustments.has('repeated_question')) adjustments.add('question_replaced');
-    question = review ? reviewQuestion(next) : questions[nextField(next)];
-  }
+  const suggested = data.questionField;
+  if (suggested && hasAnswer(next, suggested)) adjustments.add('repeated_question');
+  let question = review ? reviewQuestion(next) : questions[selectedField(next, suggested)];
+  if (data.question.trim() && !adjustments.has('repeated_question'))
+    adjustments.add('question_replaced');
   // An amount whose period or tax basis cannot be used is asked about, never converted.
   const clarify = clarifyingQuestion(input, data.facts);
   if (clarify) question = clarify;

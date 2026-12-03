@@ -154,7 +154,12 @@ describe('defect 2: grounding respects units, periods and concepts', () => {
     request('We’d like to retire at 60 and spend about $7,000 a month.', {
       facts: [
         fact('retire at 60', 'retirementAge', '60', 'proposed'),
-        fact('spend $7,000 a month', 'monthlyRetirementSpendingCents', '7000', 'proposed'),
+        fact(
+          'spend $7,000 a month in retirement',
+          'monthlyRetirementSpendingCents',
+          '7000',
+          'proposed',
+        ),
         fact('$27,000 in emergency savings', 'emergencySavingsCents', '27000'),
         fact('The card is at 24%', 'debtRatePercent', '24'),
       ],

@@ -932,12 +932,6 @@ const CATEGORY_INTEGRITY: Conversation[] = [
       runway: null,
       availableToSave: null,
     },
-    // The local parser reads only "necessities"/"essentials": it notes nothing here.
-    local: {
-      facts: { savingsContribution: 150_000 },
-      absent: ['essentialSpending', 'committedSpending'],
-      runway: null,
-    },
   },
   {
     id: 'cat-one-amount-two-categories',
@@ -1044,12 +1038,6 @@ const CATEGORY_INTEGRITY: Conversation[] = [
       runway: 5.7,
       availableToSave: 520_000,
     },
-    local: {
-      facts: {},
-      absent: ['essentialSpending', 'committedSpending'],
-      runway: null,
-      availableToSave: null,
-    },
   },
   {
     id: 'cat-invested-index-fund',
@@ -1065,7 +1053,6 @@ const CATEGORY_INTEGRITY: Conversation[] = [
       },
     ],
     expect: { facts: { eligibleInvestments: 2_000_000 } },
-    local: { facts: {}, absent: ['eligibleInvestments'] },
   },
   {
     id: 'cat-set-aside-for-emergencies',
@@ -1083,7 +1070,6 @@ const CATEGORY_INTEGRITY: Conversation[] = [
     ],
     // $20,000 / the household's $5,000 hard-month budget = 4 months.
     expect: { facts: { emergencySavings: 2_000_000 }, runway: 4 },
-    local: { facts: {}, absent: ['emergencySavings'], runway: null },
   },
   {
     id: 'cat-correction-needs-approval',
@@ -1229,9 +1215,11 @@ const CATEGORY_INTEGRITY: Conversation[] = [
       availableToSave: 520_000,
       coverage: 0.4,
     },
+    // "Our rent bill" names necessities and bills: the local parser does not choose between
+    // them (it asks again); the electricity bill is read on its own (PR #65).
     local: {
-      facts: {},
-      absent: ['essentialSpending', 'committedSpending'],
+      facts: { committedSpending: 80_000 },
+      absent: ['essentialSpending'],
       runway: null,
       availableToSave: null,
       coverage: 0.4,
@@ -1267,13 +1255,6 @@ const CATEGORY_INTEGRITY: Conversation[] = [
       facts: { essentialSpending: 80_000, committedSpending: 80_000 },
       runway: 5.7,
       availableToSave: 520_000,
-      coverage: 0.4,
-    },
-    local: {
-      facts: {},
-      absent: ['essentialSpending', 'committedSpending'],
-      runway: null,
-      availableToSave: null,
       coverage: 0.4,
     },
   },

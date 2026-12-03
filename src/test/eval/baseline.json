@@ -4,7 +4,7 @@
     "gemini": "pass"
   },
   "vague-save-more": {
-    "local": "fail: extraction, plan, recommendation",
+    "local": "fail: plan, recommendation",
     "gemini": "pass"
   },
   "vague-retire-someday": {
@@ -64,7 +64,7 @@
     "gemini": "pass"
   },
   "wording-shorthand": {
-    "local": "fail: extraction, plan, recommendation",
+    "local": "pass",
     "gemini": "pass"
   },
   "wording-a-grand": {
@@ -104,7 +104,7 @@
     "gemini": "pass"
   },
   "contribution-and-balance": {
-    "local": "fail: extraction",
+    "local": "pass",
     "gemini": "pass"
   },
   "contribution-hypothetical": {
