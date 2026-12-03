@@ -402,41 +402,58 @@ export function fieldsNamed(clause: string): Field[] {
 /** What a question sets apart from what it asks ("…, separate from your emergency cash?"). */
 const EXCLUDED =
   /\b(?:separate from|apart from|other than|not counting|excluding|besides)\b(?:\s+[\w'’&-]+,?){0,4}/gi;
-/** Purposes that money set aside, saved or invested for is: never also the monthly set-aside. */
-const PURPOSES: readonly Field[] = [
-  'emergencySavingsCents',
-  'eligibleInvestmentsCents',
-  'monthlyDiscretionaryTravelCents',
-];
+const SAVING = FIELD_WORDS.monthlySavingsCents!.source;
+/** What money can be set aside for, by the words that already name each one. */
+const PURPOSE = [
+  FOR_EMERGENCIES.source,
+  BUCKET_WORDS.investments.source,
+  BUCKET_WORDS.home.source,
+  FIELD_WORDS.monthlyDiscretionaryTravelCents!.source,
+].join('|');
+const WORD = String.raw`[\w'’-]+`;
+/**
+ * Saving attached to what it is for: "set aside just for emergencies", "put away for travel",
+ * "a savings account for emergencies", "emergency savings". Only these name a purpose; saving
+ * elsewhere in the question is the monthly set-aside, however the parts are joined.
+ */
+const BOUND = new RegExp(
+  String.raw`(?:${SAVING})(?:\s+${WORD}){0,2}?\s+(?:for|toward|towards|into|in)\s+(?:${WORD}\s+){0,2}?(?:${PURPOSE})|(?:${PURPOSE})\s+(?:${WORD}\s+)?(?:${SAVING})`,
+  'gi',
+);
+const INVESTING = new RegExp(BUCKET_WORDS.investments.source, 'gi');
+const A_PERIOD = new RegExp(PERIOD.source, 'i');
 
 /**
- * The figures one part of a question asks for, read with the same words that read amounts:
- * emergency cash, investments, take-home pay and each monthly category. Money set aside, saved
- * or invested for a named purpose is that purpose ("set aside for emergencies" is emergency
- * cash, "invested" is investments, "set aside for travel" is travel).
+ * The figures a question asks for, read with the same words that read amounts: emergency cash,
+ * investments, take-home pay, each monthly category and the monthly set-aside. Investing words
+ * are investments; saving attached to a purpose is that purpose; "savings" alone is the
+ * set-aside only with a period ("monthly savings"), never a savings balance.
  */
-function figuresAsked(part: string): Field[] {
+function figuresAsked(question: string): Set<Field> {
   const named = new Set<Field>();
-  if (names(part, FOR_EMERGENCIES)) named.add('emergencySavingsCents');
-  if (names(part, BUCKET_WORDS.investments)) named.add('eligibleInvestmentsCents');
-  if (names(part, NET) || /\bincome\b/i.test(part)) named.add('monthlyIncomeCents');
+  if (names(question, FOR_EMERGENCIES)) named.add('emergencySavingsCents');
+  if (names(question, BUCKET_WORDS.investments)) named.add('eligibleInvestmentsCents');
+  if (names(question, NET) || /\bincome\b/i.test(question)) named.add('monthlyIncomeCents');
   for (const f of Object.keys(FIELD_WORDS) as Field[])
-    if (names(part, FIELD_WORDS[f]!)) named.add(f);
-  if (PURPOSES.some((f) => named.has(f))) named.delete('monthlySavingsCents');
-  return [...named];
+    if (f !== 'monthlySavingsCents' && names(question, FIELD_WORDS[f]!)) named.add(f);
+  const free = question.replace(BOUND, ' ').replace(INVESTING, ' ');
+  const saving = [...free.matchAll(new RegExp(SAVING, 'gi'))].filter(
+    (m) => !NEGATION.test(free.slice(0, m.index)),
+  );
+  if (saving.some((m) => !/^savings$/i.test(m[0])) || (saving.length && A_PERIOD.test(question)))
+    named.add('monthlySavingsCents');
+  return named;
 }
 
 /**
- * Whether a question asks for several figures at once ("How much emergency cash and investments
- * do you have?", "…take home each month and how much do you set aside each month?"), including
- * the monthly set-aside, emergency cash and investments. Examples a question lists ("such as
- * housing, groceries") and what it sets apart ("separate from your emergency cash") are not
- * asked for. Each part between "and", commas and semicolons is read on its own, so one figure
- * with explanatory words stays one question (PR #65 Codex review).
+ * Whether a question asks for several figures at once (PR #65 Codex reviews). The contract:
+ * the whole question is read, so how its parts are joined ("and", "or", "plus", commas, a second
+ * "how much") never matters; examples it lists ("such as housing, groceries") and what it sets
+ * apart ("excluding investments") are not asked for; one figure under alternative names
+ * ("groceries or rent") is one; different figures offered as alternatives are several.
  */
 export function asksSeveral(question: string): boolean {
-  const own = question.replace(INCLUDED, ' ').replace(EXCLUDED, ' ');
-  return new Set(own.split(/\band\b|[,;]/i).flatMap(figuresAsked)).size > 1;
+  return figuresAsked(question.replace(INCLUDED, ' ').replace(EXCLUDED, ' ')).size > 1;
 }
 
 /**

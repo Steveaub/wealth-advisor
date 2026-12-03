@@ -530,3 +530,129 @@ describe('PR #65: asksSeveral reads every category from the existing words', () 
     'What does your household take home each month, after taxes and deductions such as retirement contributions?',
   ])('one: %s', (q) => expect(asksSeveral(q)).toBe(false));
 });
+
+/**
+ * PR #65, second Codex review: the figures a question asks for do not depend on how its parts
+ * are joined ("and", "or", "plus", commas, semicolons, a second "how much"). Money set aside is
+ * a named purpose only when attached to it ("set aside for emergencies", "emergency savings").
+ */
+describe('PR #65: one question whatever joins its parts', () => {
+  it.each([
+    'How much do you save each month plus how much is in your emergency fund?',
+    'How much do you save each month or how much is in your emergency fund?',
+    'How much emergency cash or investments do you have?',
+    'What do you take home each month; what goes to necessities?',
+    'How much is in your emergency fund, and how much is invested?',
+    'What do you spend on necessities each month, plus other bills?',
+    'How much do you set aside each month as well as keep for emergencies?',
+    'How much do you take home each month along with your monthly savings?',
+    'How much income do you bring home, and what are your monthly savings?',
+    'How much do you spend on meals out how much on travel?',
+  ])('several: %s', (q) => expect(asksSeveral(q)).toBe(true));
+
+  it.each([
+    'How much do you set aside for emergencies each month?',
+    'How much emergency cash do you have, excluding investments?',
+    'About how much income do you bring home after taxes and deductions?',
+    'How much do you spend on groceries or rent each month?',
+    'How much is in your emergency savings?',
+    'How much do you put away for travel each month?',
+    'How much cash do you keep for emergencies, not counting your investments?',
+    'How much do you have in a savings account for emergencies?',
+    'How much have you invested in an index fund or a retirement account?',
+    'What do you spend on dining or entertainment each month?',
+  ])('one: %s', (q) => expect(asksSeveral(q)).toBe(false));
+});
+
+describe('PR #65: bundled questions through the advisor route (mocked Gemini)', () => {
+  const PLUS = 'How much do you save each month plus how much is in your emergency fund?';
+  const OR = 'How much do you save each month or how much is in your emergency fund?';
+  const asking = (question: string) =>
+    m({ ...opener.model, question, questionField: 'monthlySavingsCents' });
+  const cases: Conversation[] = [
+    { id: 'plus', turns: [{ say: HOME_OPENER, model: asking(PLUS) }] },
+    { id: 'or', turns: [{ say: HOME_OPENER, model: asking(OR) }] },
+    {
+      id: 'known',
+      start: confirmed([
+        { field: 'takeHomeIncome', value: 850_000, period: 'monthly' },
+        { field: 'emergencySavings', value: 1_200_000 },
+      ]),
+      turns: [{ say: HOME_OPENER, model: asking(OR) }],
+    },
+    {
+      id: 'two-proposals',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        {
+          say: 'We take home $8,500 a month and spend $4,000 on necessities.',
+          model: m({
+            facts: [
+              fact('monthlyIncomeCents', '8500', 'take home $8,500 a month'),
+              fact('monthlyEssentialsCents', '4000', 'spend $4,000 on necessities'),
+            ],
+            question: PLUS,
+          }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { takeHomeIncome: 850_000, essentialSpending: 400_000 } },
+    },
+    {
+      id: 'correction',
+      start: confirmed([
+        { field: 'takeHomeIncome', value: 850_000, period: 'monthly' },
+        { field: 'essentialSpending', value: 400_000, period: 'monthly' },
+      ]),
+      turns: [
+        {
+          say: 'Actually necessities are $4,200.',
+          model: m({
+            facts: [fact('monthlyEssentialsCents', '4200', 'necessities are $4,200')],
+            question: OR,
+          }),
+        },
+      ],
+      // The correction waits for review; the confirmed $4,000 stays in use.
+      expect: { facts: { essentialSpending: 400_000 } },
+    },
+  ].map((c) => ({ category: 'journey', title: c.id, expect: {}, ...c }) as Conversation);
+  const out = new Map<string, Awaited<ReturnType<typeof run>>>();
+
+  beforeAll(async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const c of cases) {
+        out.set(c.id, await run(c, 'gemini', vitestDriver));
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 120_000);
+  const last = (id: string) => {
+    const r = out.get(id)!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    const reply = r.replies.at(-1)!;
+    expect(questionCount(reply)).toBe(1);
+    expect(reply).not.toContain(PLUS);
+    expect(reply).not.toContain(OR);
+    return reply;
+  };
+
+  it.each(['plus', 'or'])('"%s": replaced by take-home pay, the next missing figure', (id) => {
+    expect(last(id)).toMatch(ASK.income);
+  });
+  it('never replaced by a figure already confirmed', () => {
+    const reply = last('known');
+    expect(reply).toMatch(ASK.necessities);
+    expect(reply).not.toMatch(/emergenc|take home/i);
+  });
+  it('both proposals are kept; the replacement is the next figure after them', () => {
+    expect(last('two-proposals')).toMatch(ASK.bills);
+  });
+  it('a correction is noted for review; the replacement is not about necessities', () => {
+    expect(last('correction')).not.toMatch(ASK.necessities);
+  });
+});
