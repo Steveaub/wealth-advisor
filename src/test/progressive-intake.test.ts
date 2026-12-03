@@ -3,6 +3,8 @@ import { GOLDEN_SCRIPT } from '@/lib/advisor/script';
 import { questions } from '@/lib/intake/discovery';
 import type { FactField } from '@/lib/profile/facts';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
+import { snapshotOf } from '@/lib/state/derive';
+import { parseStored } from '@/lib/state/persistence';
 import type { ManualEntry } from '@/lib/state/reducer';
 import { play, run, type Act, type Conversation, type Mode, type ModelReply } from './eval/harness';
 import { vitestDriver } from './eval/vitest-driver';
@@ -1718,5 +1720,183 @@ describe('PR #65: paired evidence for debts, payments and contributions (route �
   it('a repayment with no period is asked about, never assumed monthly', () => {
     const reply = out.get('B repayment ↛ monthly payment (cadence unconfirmed)')!.replies[1];
     expect(reply).toContain('Is $300 a monthly amount, or does it cover some other period?');
+  });
+});
+
+describe('one known debt payment is never also other bills (route → confirmation → save → reload)', () => {
+  const ask = (selected: string) => ({
+    say: 'I want to get my finances in order.',
+    model: m({ questionField: selected }),
+    then: ['confirm'] as Act[],
+  });
+  const say = (text: string, ...facts: ReturnType<typeof fact>[]) => ({
+    say: text,
+    model: m({ facts }),
+    then: ['confirm'] as Act[],
+  });
+  const C = 'monthlyCommittedCents';
+  const bills = (text: string, raw = '450') => say(text, fact(C, raw, text.replace(/\.$/, '')));
+  const PAYMENT = 'I pay $450 a month toward my car loan';
+  const separate = (then: Act[] = ['confirm']) => ({
+    ...say(
+      `${PAYMENT}, and that payment is separate from our other bills.`,
+      fact('monthlyDebtPaymentCents', '450', PAYMENT),
+      fact('debtPaymentTreatment', 'separate', 'that payment is separate from our other bills'),
+    ),
+    then,
+  });
+  const KNOWN = 'Is $450 a month the debt payment you already gave me, or a different bill?';
+  const KEPT = { debtPayment: 45_000, debtPaymentTreatment: 'separate' };
+  type Case = [
+    id: string,
+    turns: Conversation['turns'],
+    expect: Conversation['expect'],
+    asked?: string,
+  ];
+  const I = 'monthlyIncomeCents';
+  const CASES: Case[] = [
+    // The same obligation said again under other bills: asked about, never confirmed.
+    [
+      'car loan payment repeated as bills',
+      [ask(I), separate(), bills('My car loan payment is $450 a month.')],
+      { facts: KEPT, absent: ['committedSpending'] },
+      KNOWN,
+    ],
+    [
+      'car payment repeated as bills',
+      [ask(I), separate(), bills('My car payment is $450 a month.')],
+      { facts: KEPT, absent: ['committedSpending'] },
+      'Is $450 a month the debt payment you already gave me',
+    ],
+    [
+      '"that same" payment offered as bills',
+      [ask(I), separate(), bills('That same $450 car loan payment is one of our must-pay bills.')],
+      { facts: KEPT, absent: ['committedSpending'] },
+    ],
+    [
+      'repayment words repeated as bills',
+      [ask(I), separate(), bills('I pay $450 a month toward my car loan.')],
+      { facts: KEPT, absent: ['committedSpending'] },
+    ],
+    [
+      'payment still waiting for review, repeated as bills',
+      [ask(I), separate([]), bills('My car loan payment is $450 a month.')],
+      { absent: ['committedSpending'] },
+      KNOWN,
+    ],
+    [
+      'another debt payment offered as bills is asked about too',
+      [ask(I), separate(), bills('My student loan payment is $200 a month.', '200')],
+      { facts: KEPT, absent: ['committedSpending'] },
+      'Is $200 a month the debt payment you already gave me, or a different bill?',
+    ],
+    // Controls: an equal amount that is another obligation is still other bills.
+    [
+      'control: other bills of the same amount',
+      [ask(I), separate(), bills('Our other must-pay bills are $450 a month.')],
+      { facts: { ...KEPT, committedSpending: 45_000 } },
+    ],
+    [
+      'control: a $450 daycare bill',
+      [ask(I), separate(), bills('Our daycare bill is $450 a month.')],
+      { facts: { ...KEPT, committedSpending: 45_000 } },
+    ],
+    [
+      'control: a bare answer to the bills question that leaves the payment out',
+      [ask(I), separate(), ask(C), bills('$450.')],
+      { facts: { ...KEPT, committedSpending: 45_000 } },
+      'What other must-pay bills do you have each month, not counting the debt payment you already gave me?',
+    ],
+    [
+      'control: bills first, then the payment',
+      [ask(I), bills('Our other must-pay bills are $900 a month.', '900'), separate()],
+      { facts: { ...KEPT, committedSpending: 90_000 } },
+    ],
+    [
+      'control: payment included in a bills total',
+      [
+        ask(I),
+        say(
+          `${PAYMENT}, and that payment is included in our other bills.`,
+          fact('monthlyDebtPaymentCents', '450', PAYMENT),
+          fact('debtPaymentTreatment', 'included', 'that payment is included in our other bills'),
+        ),
+        bills('Our other must-pay bills are $900 a month, including the car loan payment.', '900'),
+      ],
+      {
+        facts: { debtPayment: 45_000, debtPaymentTreatment: 'included', committedSpending: 90_000 },
+      },
+    ],
+  ];
+  const out = new Map<string, Awaited<ReturnType<typeof run>>>();
+  /** A full fictional profile, so Today and Safety are calculated, with true bills of $200. */
+  const PROFILE = [
+    ask(I),
+    say('We take home $6,000 a month.', fact(I, '6000', 'We take home $6,000 a month')),
+    say(
+      'Necessities are $2,000 a month.',
+      fact('monthlyEssentialsCents', '2000', 'Necessities are $2,000 a month'),
+    ),
+    bills('Our other must-pay bills are $200 a month.', '200'),
+    say(
+      'Meals out and fun are $300 a month.',
+      fact('monthlyDiningEntertainmentCents', '300', 'Meals out and fun are $300 a month'),
+    ),
+    say(
+      'Travel is $100 a month.',
+      fact('monthlyDiscretionaryTravelCents', '100', 'Travel is $100 a month'),
+    ),
+    say(
+      'We have $9,000 set aside for emergencies.',
+      fact('emergencySavingsCents', '9000', 'We have $9,000 set aside for emergencies'),
+    ),
+    separate(),
+    bills('My car loan payment is $450 a month.'),
+  ];
+
+  beforeAll(async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const [id, turns, expect] of [
+        ...CASES,
+        ['full profile', PROFILE, { facts: { committedSpending: 20_000 } }] as Case,
+      ]) {
+        out.set(
+          id,
+          await run({ id, category: 'journey', title: id, turns, expect }, 'gemini', vitestDriver),
+        );
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 300_000);
+
+  it.each(CASES.map(([id]) => id))('%s', (id) => {
+    const r = out.get(id)!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    const asked = CASES.find(([c]) => c === id)![3];
+    if (asked) expect(r.replies.join(' ')).toContain(asked);
+  });
+
+  it('after save and reload, Today and Safety count the $450 payment once', () => {
+    const r = out.get('full profile')!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    const saved = parseStored(JSON.stringify(r.app));
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+    const confirmedFacts = saved.state.ledger.filter((f) => f.status === 'confirmed');
+    expect(
+      confirmedFacts.filter((f) => f.field === 'committedSpending').map((f) => f.value),
+    ).toEqual([20_000]);
+    const { engine } = snapshotOf(saved.state);
+    // $2,000 + $200 + $300 + $100 + the $450 payment once.
+    expect(engine.today).toMatchObject({ status: 'complete', spendingCents: 305_000 });
+    // $2,000 + $200 + $450 once + half of $300.
+    expect(engine.safety).toMatchObject({
+      status: 'ready',
+      input: { monthlyEmergencyBudgetCents: 280_000 },
+    });
   });
 });

@@ -1,4 +1,4 @@
-import type { Field, IntakeRequest } from './contracts';
+import type { Field, IntakeRequest, IntakeState } from './contracts';
 
 /** The advisor's one question for each figure (client-safe: the scripted advisor uses them). */
 export const questions: Record<Field | 'goals', string> = {
@@ -28,6 +28,24 @@ export const questions: Record<Field | 'goals', string> = {
   goals: 'What would you like your money to help you do?',
 };
 
+/**
+ * The bills question once a debt payment is on record outside the bills (Codex review of
+ * 88b269f). The usual question asks for bills "including minimum debt payments", which invites
+ * the same payment a second time; this one leaves it out, so a short answer is another bill.
+ */
+export const BILLS_BESIDE_DEBT_PAYMENT =
+  'What other must-pay bills do you have each month, not counting the debt payment you already gave me?';
+
+/** The question the advisor asks for a field, given what is already on record. */
+export function questionTemplate(field: Field | 'goals', state: IntakeState): string {
+  const live = state.facts.filter((f) => !['discarded', 'superseded'].includes(f.status));
+  const payment = live.some((f) => f.field === 'monthlyDebtPaymentCents');
+  const treatment = live.filter((f) => f.field === 'debtPaymentTreatment').at(-1)?.value;
+  return field === 'monthlyCommittedCents' && payment && treatment === 'separate'
+    ? BILLS_BESIDE_DEBT_PAYMENT
+    : questions[field];
+}
+
 /** The home's cost, asked once the money figures are known (scripted home walkthrough). */
 export const HOME_TARGET_QUESTION = 'How much will the down payment and closing costs come to?';
 
@@ -54,7 +72,11 @@ export const UPCOMING_COSTS_QUESTION = 'What upcoming costs will you need cash f
 export function askedField(input: Pick<IntakeRequest, 'history'>): Field | null {
   const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
   let best: { field: Field; at: number } | null = null;
-  const asking = [...Object.entries(questions), ...Object.entries(reviewQuestions)];
+  const asking = [
+    ...Object.entries(questions),
+    ...Object.entries(reviewQuestions),
+    ['monthlyCommittedCents', BILLS_BESIDE_DEBT_PAYMENT],
+  ];
   for (const [field, text] of asking as [Field | 'goals', string][]) {
     const at = asked.lastIndexOf(text);
     if (field !== 'goals' && at >= 0 && (!best || at > best.at)) best = { field, at };

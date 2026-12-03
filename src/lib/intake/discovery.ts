@@ -27,7 +27,7 @@ import {
   oneFieldPerAmount,
 } from './money-meaning';
 import { statedTreatment } from './debt-treatment';
-import { askedField, questions } from './questions';
+import { askedField, questions, questionTemplate } from './questions';
 
 export { questions };
 /**
@@ -352,7 +352,7 @@ export function localDiscovery(
     mode: 'local',
     ...diagnostic,
     notice: reason,
-    reply: prefix + (clarify ?? questions[nextField(next)]),
+    reply: prefix + (clarify ?? questionTemplate(nextField(next), next.state)),
     facts,
     goals,
   };
