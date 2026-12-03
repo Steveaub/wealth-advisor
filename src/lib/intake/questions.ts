@@ -32,6 +32,19 @@ export const questions: Record<Field | 'goals', string> = {
 export const HOME_TARGET_QUESTION = 'How much will the down payment and closing costs come to?';
 
 /**
+ * The review of today's finances asks these instead of the intake questions. Each one asks for
+ * one field, so a short answer to it is read against that field like any template.
+ */
+export const reviewQuestions = {
+  debtRatePercent: 'What interest rates apply to your credit cards?',
+  monthlyCommittedCents:
+    'What minimum debt payments and other must-pay bills are not already counted?',
+  monthlySavingsCents: 'How much are you already committed to saving each month?',
+} satisfies Partial<Record<Field, string>>;
+/** The review's last question selects no field: it asks about costs, not one figure. */
+export const UPCOMING_COSTS_QUESTION = 'What upcoming costs will you need cash for?';
+
+/**
  * The field the advisor's last question selected, by that field's exact template, or null
  * (PR #65). The app only ever asks its own templates, so the template in the history carries
  * the selected field into the next turn without new state: a short answer ("$500.") is read
@@ -41,7 +54,8 @@ export const HOME_TARGET_QUESTION = 'How much will the down payment and closing 
 export function askedField(input: Pick<IntakeRequest, 'history'>): Field | null {
   const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
   let best: { field: Field; at: number } | null = null;
-  for (const [field, text] of Object.entries(questions) as [Field | 'goals', string][]) {
+  const asking = [...Object.entries(questions), ...Object.entries(reviewQuestions)];
+  for (const [field, text] of asking as [Field | 'goals', string][]) {
     const at = asked.lastIndexOf(text);
     if (field !== 'goals' && at >= 0 && (!best || at > best.at)) best = { field, at };
   }

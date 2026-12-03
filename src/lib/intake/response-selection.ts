@@ -3,6 +3,7 @@ import { money } from '@/components/format';
 import type { AdvisorContext } from '@/lib/advisor/engine-context';
 import { formatFact, labels, type Fact, type Field, type IntakeRequest } from './contracts';
 import { intakeSummary } from './finance';
+import { reviewQuestions, UPCOMING_COSTS_QUESTION } from './questions';
 
 // Topic preferences affect conversation only, never the confirmed financial profile.
 export function currentFinancesRequested(input: IntakeRequest): boolean {
@@ -58,13 +59,10 @@ export function currentFinancesReply(input: IntakeRequest): string {
 
 /** Review-relevant next question: debt cost, required payments, savings, upcoming cash. */
 export function reviewQuestion(input: IntakeRequest): string {
-  return !hasAnswer(input, 'debtRatePercent')
-    ? 'What interest rates apply to your credit cards?'
-    : !hasAnswer(input, 'monthlyCommittedCents')
-      ? 'What minimum debt payments and other must-pay bills are not already counted?'
-      : !hasAnswer(input, 'monthlySavingsCents')
-        ? 'How much are you already committed to saving each month?'
-        : 'What upcoming costs will you need cash for?';
+  const missing = (
+    ['debtRatePercent', 'monthlyCommittedCents', 'monthlySavingsCents'] as const
+  ).find((f) => !hasAnswer(input, f));
+  return missing ? reviewQuestions[missing] : UPCOMING_COSTS_QUESTION;
 }
 
 // Conversation may acknowledge proposals. Calculators still receive confirmed() only.

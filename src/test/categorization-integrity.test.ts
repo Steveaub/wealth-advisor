@@ -169,9 +169,11 @@ describe('PR #62 review 1: the person’s named category wins', () => {
     expect(problem('$800 a month.', 'monthlyEssentialsCents', 800, '$800 a month', advisor)).toBe(
       'wrong_category',
     );
-    expect(
-      problem('$800 a month.', 'monthlySavingsCents', 800, '$800 a month', advisor),
-    ).toBeNull();
+    // PR #65 evidence contract: only the app's own questions select a field. A free-text
+    // question, like this older advisor turn, lends none: the bare amount stays unknown.
+    expect(problem('$800 a month.', 'monthlySavingsCents', 800, '$800 a month', advisor)).toBe(
+      'wrong_category',
+    );
   });
 
   it('emergencies named outside the question do not make a lone balance emergency cash', () => {
@@ -179,7 +181,11 @@ describe('PR #62 review 1: the person’s named category wins', () => {
     expect(problem('$20,000.', 'emergencySavingsCents', 20000, '$20,000', asked)).toBe(
       'unclear_bucket',
     );
-    expect(problem('$20,000.', 'eligibleInvestmentsCents', 20000, '$20,000', asked)).toBeNull();
+    // PR #65 evidence contract: a free-text question selects no field; the app's own
+    // investments question does (route tests in progressive-intake.test.ts).
+    expect(problem('$20,000.', 'eligibleInvestmentsCents', 20000, '$20,000', asked)).toBe(
+      'wrong_category',
+    );
   });
 });
 

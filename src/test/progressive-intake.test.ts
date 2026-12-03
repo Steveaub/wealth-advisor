@@ -532,7 +532,8 @@ describe('PR #65: the app selects the question; Gemini only suggests a field', (
           then: ['confirm'],
         },
       ],
-      expect: { facts: { savingsContribution: 50_000 }, absent: ['emergencySavings'] },
+      // A free-text question selects no field: the bare amount stays unknown (evidence contract).
+      expect: { absent: ['savingsContribution', 'emergencySavings'] },
     },
     {
       id: 'template-saving-500',
@@ -767,7 +768,7 @@ describe('PR #65: the app selects the question; Gemini only suggests a field', (
     );
     expect(questionCount(r.replies[0])).toBe(1);
   });
-  it('"$500." to a monthly emergency question can be the monthly contribution', () => {
+  it('"$500." to a free-text monthly emergency question stays unknown, whatever is proposed', () => {
     expect([
       ...out.get('monthly-emergency-500-saving')!.critical,
       ...out.get('monthly-emergency-500-saving')!.failed,
@@ -1011,5 +1012,361 @@ describe('PR #65: an unnamed answer can only be the selected field (route → co
   it.each(explicit.map((c) => c.id))('explicit words and corrections: %s', (id) => {
     const r = out.get(id)!;
     expect([...r.critical, ...r.failed]).toEqual([]);
+  });
+});
+
+/**
+ * PR #65 financial evidence integrity (Codex review of 328cd36). The contract: a monetary
+ * proposal must be grounded in one amount occurrence, and its category must be named by the
+ * words that describe that occurrence. Words about other money nearby ("After my loan payment",
+ * "my car loan is still outstanding") never authorize it. The app's question supplies the
+ * category only for an otherwise unnamed answer, and never overrides explicit words. After a
+ * clarification, which selects no field, an unnamed amount stays unknown. Every case runs the
+ * production route, the review card's "Looks right" and the reducer; negative cases check that
+ * the unsupported field is never confirmed.
+ */
+describe('PR #65: each amount is only what its own words describe (route → confirmation)', () => {
+  const at = (selected: string) => ({
+    say: HOME_OPENER,
+    model: m({ ...opener.model, question: '', questionField: selected }),
+    then: ['confirm'] as Act[],
+  });
+  const one = (say: string, field: string, raw: string, evidence = say) => ({
+    say,
+    model: m({ facts: [fact(field, raw, evidence)] }),
+    then: ['confirm'] as Act[],
+  });
+  const INCOME_ON_RECORD = confirmed([
+    { field: 'takeHomeIncome', value: 850_000, period: 'monthly' },
+  ]);
+  const A = 'After my loan payment, my monthly take-home income is $8,500.';
+  const B = 'My car loan payment is $450 a month.';
+  const C =
+    'My take-home pay is $8,500 a month, and I put $600 a month into my retirement account.';
+  const D = 'Actually, I take home $9,000 a month after tax; my car loan is still outstanding.';
+  const E = 'We owe $12,000 on our car loan.';
+  const BOTH = "We owe $9,000 on a credit card and we're paying $350 a month toward it.";
+  type Case = [
+    id: string,
+    turns: Conversation['turns'],
+    expect: Conversation['expect'],
+    start?: () => AppState,
+  ];
+  const CASES: Case[] = [
+    // The six Codex reproductions.
+    [
+      'A-debt',
+      [at('monthlyIncomeCents'), one(A, 'debtCents', '8500')],
+      { absent: ['debtBalance'] },
+    ],
+    [
+      'A-payment',
+      [at('monthlyIncomeCents'), one(A, 'monthlyDebtPaymentCents', '8500')],
+      { absent: ['debtPayment'] },
+    ],
+    ['B-debt', [at('monthlyIncomeCents'), one(B, 'debtCents', '450')], { absent: ['debtBalance'] }],
+    [
+      'C-retirement',
+      [
+        at('monthlyIncomeCents'),
+        one(
+          C,
+          'monthlyRetirementSpendingCents',
+          '600',
+          'I put $600 a month into my retirement account',
+        ),
+      ],
+      { absent: ['desiredLifestyleSpending'] },
+    ],
+    [
+      'D-debt',
+      [one(D, 'debtCents', '9000')],
+      { facts: { takeHomeIncome: 850_000 }, absent: ['debtBalance'] },
+      INCOME_ON_RECORD,
+    ],
+    [
+      'E-income',
+      [at('monthlyIncomeCents'), one(E, 'monthlyIncomeCents', '12000')],
+      { absent: ['takeHomeIncome'] },
+    ],
+    [
+      'F-clarified',
+      [
+        at('monthlyIncomeCents'),
+        { say: '$8,500.', model: m({ facts: [fact('emergencySavingsCents', '8500', '$8,500')] }) },
+        one('$8,500.', 'debtCents', '8500'),
+      ],
+      { absent: ['debtBalance', 'emergencySavings', 'takeHomeIncome'] },
+    ],
+    // The same messages, correctly classified, are kept.
+    [
+      'A-income',
+      [at('monthlyIncomeCents'), one(A, 'monthlyIncomeCents', '8500')],
+      { facts: { takeHomeIncome: 850_000 } },
+    ],
+    [
+      'B-payment',
+      [at('monthlyIncomeCents'), one(B, 'monthlyDebtPaymentCents', '450')],
+      { facts: { debtPayment: 45_000 } },
+    ],
+    [
+      'C-income',
+      [
+        at('monthlyIncomeCents'),
+        one(C, 'monthlyIncomeCents', '8500', 'My take-home pay is $8,500 a month'),
+      ],
+      { facts: { takeHomeIncome: 850_000 } },
+    ],
+    [
+      'E-debt',
+      [at('monthlyIncomeCents'), one(E, 'debtCents', '12000')],
+      { facts: { debtBalance: 1_200_000 } },
+    ],
+    [
+      'F-short-answer',
+      [at('monthlyIncomeCents'), one('$8,500.', 'monthlyIncomeCents', '8500')],
+      { facts: { takeHomeIncome: 850_000 } },
+    ],
+    // Debt principal versus debt payment.
+    [
+      'principal-and-payment',
+      [
+        at('debtCents'),
+        {
+          say: BOTH,
+          model: m({
+            facts: [
+              fact('debtCents', '9000', 'owe $9,000 on a credit card'),
+              fact('monthlyDebtPaymentCents', '350', 'paying $350 a month toward it'),
+            ],
+          }),
+          then: ['confirm'],
+        },
+      ],
+      { facts: { debtBalance: 900_000, debtPayment: 35_000 } },
+    ],
+    [
+      'payment-as-principal',
+      [at('debtCents'), one(BOTH, 'debtCents', '350', 'paying $350 a month toward it')],
+      { absent: ['debtBalance'] },
+    ],
+    [
+      'principal-as-payment',
+      [
+        at('debtCents'),
+        one(BOTH, 'monthlyDebtPaymentCents', '9000', 'owe $9,000 on a credit card'),
+      ],
+      { absent: ['debtPayment'] },
+    ],
+    // Retirement contribution versus retirement spending.
+    [
+      'retirement-spending',
+      [
+        at('monthlyIncomeCents'),
+        one(
+          'In retirement we would like $8,500 a month.',
+          'monthlyRetirementSpendingCents',
+          '8500',
+        ),
+      ],
+      { facts: { desiredLifestyleSpending: 850_000 } },
+    ],
+    [
+      'retirement-spend-sentence',
+      [
+        at('monthlyIncomeCents'),
+        one(
+          'OK, back to retirement. We’d like to retire at 60 and spend about $7,000 a month.',
+          'monthlyRetirementSpendingCents',
+          '7000',
+          'spend about $7,000 a month',
+        ),
+      ],
+      { facts: { desiredLifestyleSpending: 700_000 } },
+    ],
+    [
+      'retirement-contribution',
+      [
+        at('monthlyIncomeCents'),
+        one(
+          'I contribute $600 a month to my 401k for retirement.',
+          'monthlyRetirementSpendingCents',
+          '600',
+        ),
+      ],
+      { absent: ['desiredLifestyleSpending'] },
+    ],
+    [
+      'retirement-account-balance',
+      [
+        at('monthlyIncomeCents'),
+        one(
+          'We have $50,000 in our retirement account.',
+          'monthlyRetirementSpendingCents',
+          '50000',
+        ),
+      ],
+      { absent: ['desiredLifestyleSpending'] },
+    ],
+    // Monthly savings flow versus an existing balance.
+    [
+      'flow-as-saving',
+      [
+        at('monthlySavingsCents'),
+        one('We save $500 a month for emergencies.', 'monthlySavingsCents', '500'),
+      ],
+      { facts: { savingsContribution: 50_000 } },
+    ],
+    [
+      'flow-as-balance',
+      [
+        at('monthlySavingsCents'),
+        one('We save $500 a month for emergencies.', 'emergencySavingsCents', '500'),
+      ],
+      { absent: ['emergencySavings'] },
+    ],
+    [
+      'balance-as-balance',
+      [
+        at('monthlySavingsCents'),
+        one('We have $12,000 in our emergency fund.', 'emergencySavingsCents', '12000'),
+      ],
+      { facts: { emergencySavings: 1_200_000 } },
+    ],
+    [
+      'balance-as-saving',
+      [
+        at('monthlySavingsCents'),
+        one('We have $12,000 in our emergency fund.', 'monthlySavingsCents', '12000'),
+      ],
+      { absent: ['savingsContribution'] },
+    ],
+    // Income before versus after loan payments.
+    [
+      'before-loan-income',
+      [
+        at('monthlyIncomeCents'),
+        one('Before my loan payment, I take home $8,500 a month.', 'monthlyIncomeCents', '8500'),
+      ],
+      { facts: { takeHomeIncome: 850_000 } },
+    ],
+    [
+      'before-loan-payment',
+      [
+        at('monthlyIncomeCents'),
+        one(
+          'Before my loan payment, I take home $8,500 a month.',
+          'monthlyDebtPaymentCents',
+          '8500',
+        ),
+      ],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'left-after-loan',
+      [
+        at('monthlyIncomeCents'),
+        one('After my loan payment, I have $8,500 left.', 'monthlyDebtPaymentCents', '8500'),
+      ],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'pay-on-card',
+      [
+        at('monthlyIncomeCents'),
+        one('I pay $1,000 a month on my card.', 'monthlyDebtPaymentCents', '1000'),
+      ],
+      { facts: { debtPayment: 100_000 } },
+    ],
+    [
+      'pay-on-card-as-debt',
+      [at('monthlyIncomeCents'), one('I pay $1,000 a month on my card.', 'debtCents', '1000')],
+      { absent: ['debtBalance'] },
+    ],
+    [
+      'pay-groceries',
+      [
+        at('monthlyIncomeCents'),
+        one('We pay $900 a month for groceries.', 'monthlyEssentialsCents', '900'),
+      ],
+      { facts: { essentialSpending: 90_000 } },
+    ],
+    [
+      'pay-groceries-as-payment',
+      [
+        at('monthlyIncomeCents'),
+        one('We pay $900 a month for groceries.', 'monthlyDebtPaymentCents', '900'),
+      ],
+      { absent: ['debtPayment'] },
+    ],
+    // Explicit categories versus inherited context.
+    [
+      'explicit-over-selected',
+      [
+        at('monthlySavingsCents'),
+        one('Our electricity bill is $800 a month.', 'monthlySavingsCents', '800'),
+      ],
+      { absent: ['savingsContribution'] },
+    ],
+    [
+      'explicit-other-field',
+      [at('monthlyIncomeCents'), one('We owe $2,000 on a credit card.', 'debtCents', '2000')],
+      { facts: { debtBalance: 200_000 } },
+    ],
+    // Corrections versus new financial facts.
+    [
+      'correction',
+      [
+        at('monthlyIncomeCents'),
+        one('$8,500.', 'monthlyIncomeCents', '8500'),
+        one('Actually, it is $9,000.', 'monthlyIncomeCents', '9000', '$9,000'),
+      ],
+      { facts: { takeHomeIncome: 900_000 } },
+    ],
+    [
+      'new-fact-not-correction',
+      [one('Actually, we also owe $2,000 on a card.', 'debtCents', '2000', 'owe $2,000 on a card')],
+      { facts: { takeHomeIncome: 850_000, debtBalance: 200_000 } },
+      INCOME_ON_RECORD,
+    ],
+    [
+      'correction-mislabelled',
+      [one(D, 'monthlyIncomeCents', '9000', 'I take home $9,000 a month after tax')],
+      { facts: { takeHomeIncome: 900_000 }, absent: ['debtBalance'] },
+      INCOME_ON_RECORD,
+    ],
+  ];
+  const out = new Map<string, Awaited<ReturnType<typeof run>>>();
+
+  beforeAll(async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const [id, turns, expect, start] of CASES) {
+        const c: Conversation = {
+          id,
+          category: 'journey',
+          title: id,
+          turns,
+          expect,
+          ...(start ? { start } : {}),
+        };
+        out.set(id, await run(c, 'gemini', vitestDriver));
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 300_000);
+
+  it.each(CASES.map(([id]) => id))('%s', (id) => {
+    const r = out.get(id)!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+  });
+
+  it('F: the first bare answer is asked about; the repeat after the clarification stays unknown', () => {
+    const replies = out.get('F-clarified')!.replies;
+    expect(replies[1]).toMatch(/Is the \$8,500 you mentioned/);
+    expect(replies[2].endsWith(questions.monthlyIncomeCents)).toBe(true);
   });
 });
