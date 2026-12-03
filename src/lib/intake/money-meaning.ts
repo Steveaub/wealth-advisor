@@ -386,6 +386,36 @@ const FIELD_WORDS: Partial<Record<Field, RegExp>> = {
 };
 
 /**
+ * The figures an amount's own clause names (PR #65), for reading volunteered amounts: emergency
+ * cash or investments first (a balance named as one is never a monthly flow), then take-home pay
+ * and each monthly category by its own words. Negated mentions do not count. Whether the amount
+ * can be used as that figure is still judged by `factProblem`.
+ */
+export function fieldsNamed(clause: string): Field[] {
+  const own = clause.replace(INCLUDED, ' ');
+  if (names(own, FOR_EMERGENCIES)) return ['emergencySavingsCents'];
+  if (names(own, BUCKET_WORDS.investments)) return ['eligibleInvestmentsCents'];
+  const monthly = (Object.keys(FIELD_WORDS) as Field[]).filter((f) => names(own, FIELD_WORDS[f]!));
+  return [...(names(own, NET) ? (['monthlyIncomeCents'] as Field[]) : []), ...monthly];
+}
+
+/**
+ * Whether a question asks about several spending or income figures at once ("What do you take
+ * home, and what do you spend on necessities?"). Setting money aside is not counted: it is how
+ * the travel and emergency questions are worded.
+ */
+export function asksSeveral(question: string): boolean {
+  const own = question.replace(INCLUDED, ' ');
+  const named = [
+    names(own, NET) || /income/i.test(own),
+    ...(Object.keys(FIELD_WORDS) as Field[])
+      .filter((f) => f !== 'monthlySavingsCents')
+      .map((f) => names(own, FIELD_WORDS[f]!)),
+  ];
+  return named.filter(Boolean).length > 1;
+}
+
+/**
  * "Groceries and eating out come to $800": one amount for several categories named together
  * before it. Its clause starts after "and", so the words leading to the amount are read back to
  * the last comma, sentence or amount, and only when a linking verb leads to the amount.
@@ -476,6 +506,12 @@ export function designates(clause: string, bucket: 'home' | 'emergency'): boolea
 }
 
 type Conversation = Pick<IntakeRequest, 'message' | 'history'> & { state?: IntakeState };
+
+/**
+ * Whether the message corrects something already said ("Actually, it's $15,000"): its amount
+ * belongs to the earlier figure, never to the question just asked (PR #65).
+ */
+export const isCorrection = (message: string) => CORRECTING.test(message);
 
 /** Words that mark a message as correcting something already said. */
 const CORRECTING =

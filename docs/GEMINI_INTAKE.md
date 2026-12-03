@@ -320,3 +320,15 @@ Removing `requests` alone was not enough: the next connectivity call was still r
 Making `questionField` a plain enum was still rejected, so null was not the cause either. One more probe found the real cause: the same request with no `maxItems` on facts and goals returned 200, and the reply passed the app's validation (income $8,500, home and retirement goals). Google expands a bounded array into one copy of its item per position, so 15 fact positions, each with the 18-value field enum, put the schema at the provider's complexity limit. Adding either `requests` or `questionField` then tipped it over. The schema sent to Gemini now has no `maxItems` anywhere, and the app still enforces at most 15 facts and 8 goals on every reply. The earlier changes are kept because each is safer on its own terms: no model-originated requests, and no nullable enum.
 
 `scripts/verify-gemini.ts --show-provider-error` prints Google's error message, redacted and cut to 500 characters, for the opt-in connectivity check only. One live connectivity call with this schema is still required before the 16-call evaluation.
+
+## Progressive intake: one question at a time (PR #65)
+
+The advisor asks for one missing figure per turn, in every mode.
+
+- **Order** (`nextField` in `src/lib/intake/discovery.ts`): take-home pay, necessities, other bills, meals out and fun, optional travel, emergency cash, the monthly set-aside, investments, debts, then the household profile (who shares the finances, income steadiness, preferred backup months). A figure confirmed or waiting for review is never asked for again. Optional travel is asked with the spending breakdown; nothing but Today waits on it.
+- **Questions** live in `src/lib/intake/questions.ts`, shared by the local parser, the Gemini fallback question and the scripted walkthrough.
+- **Short answers**: the local parser reads a message's only amount as the answer to the question just asked (matched by its exact words), unless the message corrects an earlier figure ("Actually, it's $15,000"). The amount is still judged in the person's own words (period, tax basis, category) by `factProblem`; an amount that names another category ("Our electricity bill is $800 a month" after the set-aside question) never becomes the asked figure.
+- **Volunteered figures**: each amount the labelled patterns did not read is read in its own clause by the figure that clause names (`fieldsNamed`), only for figures not yet confirmed or waiting for review. A clause naming two figures ("our rent bill") is not guessed.
+- **Gemini**: a model question that bundles several figures is replaced by the next missing one; a question for a figure already supplied is replaced as before. The provider schema is unchanged.
+- **Scripted walkthrough**: the home opener and the first three golden replies end with one question chosen from the person's records; once the money figures are known, the home's down payment and closing costs. Negated or hedged home savings are still asked about rather than assumed.
+- Nothing is confirmed without the person's click, and an unknown figure is never read as $0.

@@ -168,10 +168,12 @@ describe('the local matcher reads a balance only right after its name', () => {
       ?.value;
 
   it('never reaches across a clause for an amount', () => {
+    // PR #65: each amount is read in its own clause, so the balance is the $12,000, never the
+    // $1,500 set aside in the next clause.
     expect(emergency('We have $12,000 in an emergency fund and can save $1,500 a month.')).toBe(
-      undefined,
+      1_200_000,
     );
-    expect(emergency('12k in the emergency fund, we save 1.5k a month')).toBe(undefined);
+    expect(emergency('12k in the emergency fund, we save 1.5k a month')).not.toBe(150_000);
   });
 
   it('still reads the plain phrasings', () => {

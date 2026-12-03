@@ -15,7 +15,7 @@ import {
 import { localDiscovery, nextField, proposedFact, proposedGoal, questions } from './discovery';
 import { intakeSummary } from './finance';
 import { readText } from './http';
-import { clarifyingQuestion, oneFieldPerAmount } from './money-meaning';
+import { asksSeveral, clarifyingQuestion, oneFieldPerAmount } from './money-meaning';
 import { contextForRequest } from '@/lib/advisor/engine-context';
 import {
   assertsGuarantee,
@@ -450,6 +450,10 @@ export async function converseIntake(
     adjustments.add('repeated_question');
     question = '';
   }
+  // One focused question (PR #65): a model question bundling several figures is replaced by
+  // the next missing one. The app's own questions name one figure each.
+  if (question && !Object.values(questions).includes(question) && asksSeveral(question))
+    question = '';
   // The person asked to look at today first: do not steer the review back to retirement.
   const review = intent === 'current_finances';
   if (

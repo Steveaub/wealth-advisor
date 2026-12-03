@@ -59,7 +59,8 @@ describe('reviewed fictional intake', () => {
     };
     const r = localDiscovery(request('What are emergency savings?', state));
     expect(r.reply).toContain('cash for unexpected');
-    expect(r.reply).toContain('income stay fairly steady');
+    // PR #65: the money figures come first; necessities is the next one missing.
+    expect(r.reply).toContain('necessities each month');
     expect(r.reply.match(/\?/g)).toHaveLength(1);
   });
   it('retains confirmed values until correction is accepted, supports discard and supersession', () => {
