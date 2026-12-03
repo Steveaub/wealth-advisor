@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { emptyState, review, requestSchema, confirmed, factSchema } from './contracts';
-import { localDiscovery, proposedFact, proposedGoal } from './discovery';
+import { localDiscovery, proposedFact, proposedGoal, questions } from './discovery';
 import { intakeSummary } from './finance';
 import { converseIntake, GEMINI_ENDPOINT } from './gemini';
 const request = (message: string, state = emptyState()) => ({
@@ -214,8 +214,10 @@ describe('server-only Gemini transport', () => {
     const r = await converseIntake(request('I want to buy a home and retire.'));
     expect(r.mode).toBe('gemini');
     expect(r.goals).toHaveLength(2);
-    // The model's own follow-up is kept; retirement is not forced and never a lump sum.
-    expect(r.reply).toContain('Who shares your finances?');
+    // The app chooses the follow-up (PR #65 architectural correction): the model's own text is
+    // never shown. Retirement starts with monthly spending, as locally, and never a lump sum.
+    expect(r.reply).not.toContain('Who shares your finances?');
+    expect(r.reply).toContain(questions.monthlyRetirementSpendingCents);
     expect(r.reply).not.toMatch(/nest egg|lump sum/i);
     expect(fetch.mock.calls[0][0]).toBe(GEMINI_ENDPOINT);
     const config = fetch.mock.calls[0][1];
@@ -335,7 +337,9 @@ it('does not force retirement follow-up after a home-topic interruption', async 
     }),
   );
   expect(r.mode).toBe('gemini');
-  expect(r.reply).toContain('timing');
+  // The app's own next figure is asked, not the model's text, and never retirement spending.
+  expect(r.reply).not.toContain('timing');
+  expect(r.reply).toContain(questions.monthlyIncomeCents);
   expect(r.reply).not.toContain('monthly lifestyle spending');
 });
 it('rejects explicitly nonmonthly evidence for monthly fields', () => {

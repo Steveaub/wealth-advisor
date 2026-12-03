@@ -1,4 +1,4 @@
-import type { Field } from './contracts';
+import type { Field, IntakeRequest } from './contracts';
 
 /** The advisor's one question for each figure (client-safe: the scripted advisor uses them). */
 export const questions: Record<Field | 'goals', string> = {
@@ -30,3 +30,20 @@ export const questions: Record<Field | 'goals', string> = {
 
 /** The home's cost, asked once the money figures are known (scripted home walkthrough). */
 export const HOME_TARGET_QUESTION = 'How much will the down payment and closing costs come to?';
+
+/**
+ * The field the advisor's last question selected, by that field's exact template, or null
+ * (PR #65). The app only ever asks its own templates, so the template in the history carries
+ * the selected field into the next turn without new state: a short answer ("$500.") is read
+ * against it and nothing else. A question that is not a template (a clarification, an older
+ * free-text question) selects no field. The last template in the turn wins.
+ */
+export function askedField(input: Pick<IntakeRequest, 'history'>): Field | null {
+  const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
+  let best: { field: Field; at: number } | null = null;
+  for (const [field, text] of Object.entries(questions) as [Field | 'goals', string][]) {
+    const at = asked.lastIndexOf(text);
+    if (field !== 'goals' && at >= 0 && (!best || at > best.at)) best = { field, at };
+  }
+  return best?.field ?? null;
+}

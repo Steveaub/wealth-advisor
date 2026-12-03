@@ -1,6 +1,7 @@
 import type { Fact, Field, IntakeRequest, IntakeState } from './contracts';
 import { sentences, tokens } from './grounding';
 import { BUCKET_WORDS } from './bucket-words';
+import { askedField } from './questions';
 
 /**
  * What each amount in a message means. This is the one place that reads a monetary expression
@@ -348,6 +349,11 @@ export type FactProblem =
   | 'ambiguous'
   /** A balance proposed as emergency cash whose own words do not say it is for emergencies. */
   | 'unclear_bucket'
+  /**
+   * A bare amount, answering a question about each month, proposed as a balance: it may be the
+   * monthly contribution or the balance, so it is asked about (PR #65 architectural correction).
+   */
+  | 'flow_or_balance'
   /** A total ("$4,000 a month in total") proposed as one spending category. */
   | 'total_not_component'
   /** A monthly amount whose own words do not name this category (dropped, never guessed). */
@@ -399,63 +405,6 @@ export function fieldsNamed(clause: string): Field[] {
   return [...(names(own, NET) ? (['monthlyIncomeCents'] as Field[]) : []), ...monthly];
 }
 
-/** What a question sets apart from what it asks ("…, separate from your emergency cash?"). */
-const EXCLUDED =
-  /\b(?:separate from|apart from|other than|not counting|excluding|besides)\b(?:\s+[\w'’&-]+,?){0,4}/gi;
-const SAVING = FIELD_WORDS.monthlySavingsCents!.source;
-/** What money can be set aside for, by the words that already name each one. */
-const PURPOSE = [
-  FOR_EMERGENCIES.source,
-  BUCKET_WORDS.investments.source,
-  BUCKET_WORDS.home.source,
-  FIELD_WORDS.monthlyDiscretionaryTravelCents!.source,
-].join('|');
-const WORD = String.raw`[\w'’-]+`;
-/**
- * Saving attached to what it is for: "set aside just for emergencies", "put away for travel",
- * "a savings account for emergencies", "emergency savings". Only these name a purpose; saving
- * elsewhere in the question is the monthly set-aside, however the parts are joined.
- */
-const BOUND = new RegExp(
-  String.raw`(?:${SAVING})(?:\s+${WORD}){0,2}?\s+(?:for|toward|towards|into|in)\s+(?:${WORD}\s+){0,2}?(?:${PURPOSE})|(?:${PURPOSE})\s+(?:${WORD}\s+)?(?:${SAVING})`,
-  'gi',
-);
-const INVESTING = new RegExp(BUCKET_WORDS.investments.source, 'gi');
-const A_PERIOD = new RegExp(PERIOD.source, 'i');
-
-/**
- * The figures a question asks for, read with the same words that read amounts: emergency cash,
- * investments, take-home pay, each monthly category and the monthly set-aside. Investing words
- * are investments; saving attached to a purpose is that purpose; "savings" alone is the
- * set-aside only with a period ("monthly savings"), never a savings balance.
- */
-function figuresAsked(question: string): Set<Field> {
-  const named = new Set<Field>();
-  if (names(question, FOR_EMERGENCIES)) named.add('emergencySavingsCents');
-  if (names(question, BUCKET_WORDS.investments)) named.add('eligibleInvestmentsCents');
-  if (names(question, NET) || /\bincome\b/i.test(question)) named.add('monthlyIncomeCents');
-  for (const f of Object.keys(FIELD_WORDS) as Field[])
-    if (f !== 'monthlySavingsCents' && names(question, FIELD_WORDS[f]!)) named.add(f);
-  const free = question.replace(BOUND, ' ').replace(INVESTING, ' ');
-  const saving = [...free.matchAll(new RegExp(SAVING, 'gi'))].filter(
-    (m) => !NEGATION.test(free.slice(0, m.index)),
-  );
-  if (saving.some((m) => !/^savings$/i.test(m[0])) || (saving.length && A_PERIOD.test(question)))
-    named.add('monthlySavingsCents');
-  return named;
-}
-
-/**
- * Whether a question asks for several figures at once (PR #65 Codex reviews). The contract:
- * the whole question is read, so how its parts are joined ("and", "or", "plus", commas, a second
- * "how much") never matters; examples it lists ("such as housing, groceries") and what it sets
- * apart ("excluding investments") are not asked for; one figure under alternative names
- * ("groceries or rent") is one; different figures offered as alternatives are several.
- */
-export function asksSeveral(question: string): boolean {
-  return figuresAsked(question.replace(INCLUDED, ' ').replace(EXCLUDED, ' ')).size > 1;
-}
-
 /**
  * "Groceries and eating out come to $800": one amount for several categories named together
  * before it. Its clause starts after "and", so the words leading to the amount are read back to
@@ -496,9 +445,17 @@ function focusedQuestion(input: Conversation): string {
     .join(' ');
 }
 
-/** Whether this lone amount answers the advisor's question about these words' category. */
-function answersQuestionAbout(input: Conversation, words: RegExp): boolean {
-  return moneyExpressions(input.message).length === 1 && words.test(focusedQuestion(input));
+/**
+ * Whether this lone amount answers the advisor's question about `field` (PR #65 architectural
+ * correction). When the last question was one of the app's templates, only the field that
+ * template selected inherits the amount: "$300." answering the optional-travel question is
+ * travel, never savings, though both are "set aside". Only an older or free-text question,
+ * which selects no field, is still read by its words.
+ */
+function answersQuestionAbout(input: Conversation, field: Field, words: RegExp): boolean {
+  if (moneyExpressions(input.message).length !== 1) return false;
+  const selected = askedField(input);
+  return selected ? selected === field : words.test(focusedQuestion(input));
 }
 
 /**
@@ -565,20 +522,34 @@ const CORRECTING =
  */
 const TAX_TALK = /\btax|\bdeduct|\bwithh[eo]ld|\bgross\b/i;
 
-/** What the question the person is answering already established. */
+/**
+ * What the question the person is answering already established. A template question
+ * establishes exactly its field: a monthly figure's question supplies the month, the take-home
+ * question the after-tax basis, the emergency question the designation, and nothing else
+ * (PR #65 architectural correction). An older or free-text question is read by its words, but
+ * one about each month never designates a balance.
+ */
 function askedFor(input: Conversation) {
+  const selected = askedField(input);
+  const lone = moneyExpressions(input.message).length === 1;
   const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
+  const monthly = selected
+    ? selected.startsWith('monthly')
+    : /\beach month\b|\bper month\b|\ba month\b|\bmonthly\b/i.test(asked);
   return {
-    monthly: /\beach month\b|\bper month\b|\ba month\b|\bmonthly\b/i.test(asked),
+    monthly,
     // A lone amount answering "how much cash is set aside just for emergencies?" is for them.
     // Only a question asks: emergencies named in another sentence are not (Codex PR #62).
     emergency:
-      moneyExpressions(input.message).length === 1 && FOR_EMERGENCIES.test(focusedQuestion(input)),
+      lone &&
+      (selected
+        ? selected === 'emergencySavingsCents'
+        : FOR_EMERGENCIES.test(focusedQuestion(input)) && !monthly),
     // Only a lone amount can be the answer to "what do you take home?".
     net:
-      moneyExpressions(input.message).length === 1 &&
+      lone &&
       !TAX_TALK.test(input.message) &&
-      NET.test(asked),
+      (selected ? selected === 'monthlyIncomeCents' : NET.test(asked)),
   };
 }
 
@@ -768,6 +739,17 @@ export function factProblem(
     if (e.period === 'month' || e.period === 'other') return result('flow_as_balance');
     const other: Bucket = bucket === 'emergency' ? 'investments' : 'emergency';
     const own = names(e.clause, bucket === 'emergency' ? FOR_EMERGENCIES : BUCKET_WORDS[bucket]);
+    // A bare amount answering a question about putting money aside each month ("How much do
+    // you set aside for emergencies each month?" → "$500.") is never a balance by inheritance:
+    // it may be the contribution, so it is asked about. The person's own words still decide.
+    // A template selects this only for the monthly set-aside; any other monthly template keeps
+    // the designation question below (PR #65 architectural correction).
+    const selected = askedField(input);
+    const askedMonthlySaving = selected
+      ? selected === 'monthlySavingsCents'
+      : askedFor(input).monthly;
+    if (e.period === null && !own && askedMonthlySaving && !corrects(input, field))
+      return result('flow_or_balance');
     // Money earmarked for a home is never emergency cash or eligible investments, whatever
     // account holds it ("$20,000 in investments earmarked for a home"), Codex PR #55 P1.
     if (names(e.clause, HOME_EARMARK)) return result('wrong_bucket');
@@ -784,7 +766,7 @@ export function factProblem(
     if (
       bucket === 'investments' &&
       !own &&
-      !answersQuestionAbout(input, BUCKET_WORDS.investments) &&
+      !answersQuestionAbout(input, 'eligibleInvestmentsCents', BUCKET_WORDS.investments) &&
       !corrects(input, field)
     )
       return result('unclear_bucket');
@@ -808,7 +790,7 @@ export function factProblem(
     if (
       words &&
       !names(e.clause, words) &&
-      !(answersQuestionAbout(input, words) && !namesAnotherCategory(e.clause, field)) &&
+      !(answersQuestionAbout(input, field, words) && !namesAnotherCategory(e.clause, field)) &&
       !corrects(input, field)
     )
       return result('wrong_category');
@@ -874,6 +856,10 @@ export function questionFor(
   const stated = adjacent ? `${e.text} ${e.periodText}` : e.text;
   if (problem === 'ambiguous')
     return `You mentioned ${e.text} more than once, for different things. Could you tell me each amount with what it is for and how often it comes up?`;
+  if (problem === 'flow_or_balance')
+    return field === 'eligibleInvestmentsCents'
+      ? `Is ${e.text} what you invest each month, or the total you have invested now?`
+      : `Is ${e.text} what you set aside each month, or the total you have set aside for emergencies now?`;
   if (problem === 'unclear_bucket' && field === 'eligibleInvestmentsCents')
     return `Is the ${e.text} you mentioned emergency savings, investments, home savings, or something else?`;
   if (problem === 'unclear_bucket')
@@ -902,6 +888,7 @@ export const ASK_ABOUT: readonly FactProblem[] = [
   'unclear_basis',
   'ambiguous',
   'unclear_bucket',
+  'flow_or_balance',
   'total_not_component',
   'already_recorded',
 ];

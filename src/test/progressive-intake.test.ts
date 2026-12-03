@@ -1,7 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GOLDEN_SCRIPT } from '@/lib/advisor/script';
 import { questions } from '@/lib/intake/discovery';
-import { asksSeveral } from '@/lib/intake/money-meaning';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import type { ManualEntry } from '@/lib/state/reducer';
 import { play, run, type Act, type Conversation, type Mode, type ModelReply } from './eval/harness';
@@ -412,192 +411,224 @@ describe('PR #65: the guided home walkthrough (scripted)', () => {
 });
 
 /**
- * PR #65 Codex remediation: a Gemini question asking for several figures at once is replaced by
- * the next missing one, whichever categories it names (savings set aside each month, emergency
- * cash, investments included). A question for one figure is kept, even with explanatory words.
+ * PR #65 architectural correction: the app chooses the follow-up question. Gemini's question text
+ * is never shown; its `questionField` is a suggestion the app accepts only for a supported field
+ * still missing. The question asked is always the app's template for one field, and that exact
+ * template, in the history, is what a short answer is read against on the next turn.
+ * Every reproduction below comes from the Codex reviews of 6341dda; all run through the route.
  */
-describe('PR #65: a model question asking for several figures is replaced by one', () => {
-  const CASE_A = 'How much emergency cash and investments do you have?';
-  const CASE_B =
+describe('PR #65: the app selects the question; Gemini only suggests a field', () => {
+  const asking = (
+    question: string,
+    questionField: string | null,
+    extra: Partial<ModelReply> = {},
+  ) => m({ ...opener.model, question, questionField, ...extra });
+  const CARD_AND_CASH =
+    'How much do you owe on your credit cards, how much emergency cash do you have?';
+  const SAVE_AND_BALANCE =
+    'How much do you put aside each month, what is already in your savings account?';
+  const CASH_AND_INVESTED = 'How much emergency cash and investments do you have?';
+  const INCOME_AND_SAVING =
     'How much does your household take home each month and how much do you set aside each month?';
-  const asking = (question: string, questionField: string, extra: Partial<ModelReply> = {}) =>
-    m({ ...opener.model, question, questionField, ...extra });
-  const SINGLE = {
-    emergency: 'How much do you have set aside for emergencies?',
-    investments:
-      'How much do you have invested for the long term, separate from your emergency cash?',
-    setAside: 'How much do you set aside each month?',
-    income:
-      'What does your household take home each month, after taxes and deductions such as retirement contributions?',
+  const JOINED = {
+    and: 'How much do you save each month and how much is in your emergency fund?',
+    or: 'How much do you save each month or how much is in your emergency fund?',
+    plus: 'How much do you save each month plus how much is in your emergency fund?',
   };
+  const TAKE_HOME_SAVE = 'How much of your take-home pay do you save each month?';
+  const MONTHLY_EMERGENCY = 'How much do you set aside for emergencies each month?';
+  /** A conversation whose last advisor turn asked `question` (an older, free-text question). */
+  const after =
+    (question: string, entries: ManualEntry[] = []) =>
+    () =>
+      play(
+        emptyAppState(),
+        ...(entries.length ? [{ type: 'recordManual' as const, entries }] : []),
+        { type: 'addTurn', role: 'user', text: 'I want to work on my financial plan.' },
+        { type: 'addTurn', role: 'advisor', text: `Thanks. ${question}`, mode: 'gemini' },
+      );
   const cases: Conversation[] = [
-    { id: 'case-a', turns: [{ say: HOME_OPENER, model: asking(CASE_A, 'emergencySavingsCents') }] },
-    { id: 'case-b', turns: [{ say: HOME_OPENER, model: asking(CASE_B, 'monthlyIncomeCents') }] },
-    ...Object.entries(SINGLE).map(([id, q]) => ({
-      id: `single-${id}`,
-      turns: [{ say: HOME_OPENER, model: asking(q, null as unknown as string) }],
-    })),
+    // Multi-figure model questions, with and without a suggested field.
+    { id: 'card-cash', turns: [{ say: HOME_OPENER, model: asking(CARD_AND_CASH, null) }] },
     {
-      id: 'already-known',
-      start: confirmed([
-        { field: 'emergencySavings', value: 1_200_000 },
-        { field: 'eligibleInvestments', value: 9_000_000 },
-      ]),
-      turns: [{ say: HOME_OPENER, model: asking(CASE_A, 'emergencySavingsCents') }],
+      id: 'card-cash-debt',
+      turns: [{ say: HOME_OPENER, model: asking(CARD_AND_CASH, 'debtCents') }],
     },
     {
-      id: 'with-proposal',
+      id: 'save-balance',
+      turns: [{ say: HOME_OPENER, model: asking(SAVE_AND_BALANCE, 'monthlySavingsCents') }],
+    },
+    {
+      id: 'cash-invested',
+      turns: [{ say: HOME_OPENER, model: asking(CASH_AND_INVESTED, 'emergencySavingsCents') }],
+    },
+    {
+      id: 'income-saving',
+      turns: [{ say: HOME_OPENER, model: asking(INCOME_AND_SAVING, 'monthlyIncomeCents') }],
+    },
+    ...Object.entries(JOINED).map(([id, q]) => ({
+      id: `joined-${id}`,
+      turns: [{ say: HOME_OPENER, model: asking(q, null) }],
+    })),
+    // One figure, in the model's words: the app's template for that field is asked instead.
+    {
+      id: 'take-home-save',
+      turns: [{ say: HOME_OPENER, model: asking(TAKE_HOME_SAVE, 'monthlySavingsCents') }],
+    },
+    // Unsupported suggestions fall back to the app's own order.
+    {
+      id: 'unsupported',
+      turns: [{ say: HOME_OPENER, model: asking('Which goal matters most?', 'goals') }],
+    },
+    {
+      id: 'debt-rate-no-debt',
+      turns: [{ say: HOME_OPENER, model: asking('What rate is it?', 'debtRatePercent') }],
+    },
+    // No repeat: a confirmed figure is never asked again, whatever the model's text or field.
+    {
+      id: 'no-repeat-text',
+      start: confirmed([{ field: 'emergencySavings', value: 1_200_000 }]),
       turns: [
-        { ...opener, then: ['confirm'] },
         {
-          say: 'We take home $8,500 a month.',
-          model: m({
-            facts: [fact('monthlyIncomeCents', '8500', 'take home $8,500 a month')],
-            question: CASE_A,
-            questionField: 'emergencySavingsCents',
-          }),
-          then: ['confirm'],
+          say: HOME_OPENER,
+          model: asking('How much emergency cash do you have?', 'monthlySavingsCents'),
         },
       ],
     },
-  ].map((c) => ({ category: 'journey', title: c.id, expect: {}, ...c }) as Conversation);
-  const replies = new Map<string, string[]>();
-  const failed = new Map<string, unknown[]>();
-
-  beforeAll(async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      for (const c of cases) {
-        const r = await run(c, 'gemini', vitestDriver);
-        replies.set(c.id, r.replies);
-        failed.set(c.id, [...r.critical, ...r.failed]);
-        vi.unstubAllEnvs();
-        vi.unstubAllGlobals();
-      }
-    } finally {
-      vi.restoreAllMocks();
-    }
-  }, 120_000);
-  const last = (id: string) => {
-    expect(failed.get(id)).toEqual([]);
-    const reply = replies.get(id)!.at(-1)!;
-    expect(questionCount(reply)).toBe(1);
-    return reply;
-  };
-
-  it('case A: emergency cash and investments together → take-home pay, the next missing', () => {
-    const reply = last('case-a');
-    expect(reply).toMatch(ASK.income);
-    expect(reply).not.toMatch(/investments/i);
-  });
-
-  it('case B: take-home pay and the monthly set-aside together → take-home pay alone', () => {
-    const reply = last('case-b');
-    expect(reply).toMatch(ASK.income);
-    expect(reply).not.toMatch(/set aside/i);
-  });
-
-  it.each(Object.entries(SINGLE))('a question for one figure is kept: %s', (id, question) => {
-    expect(last(`single-${id}`)).toContain(question);
-  });
-
-  it('the replacement never asks for a figure already confirmed', () => {
-    const reply = last('already-known');
-    expect(reply).toMatch(ASK.income);
-    expect(reply).not.toMatch(/emergenc|invest/i);
-  });
-
-  it('the figures in the message are kept; the replacement skips the one just noted', () => {
-    const reply = last('with-proposal');
-    expect(reply).toMatch(ASK.necessities);
-    expect(reply).not.toMatch(ASK.income);
-  });
-});
-
-describe('PR #65: asksSeveral reads every category from the existing words', () => {
-  it.each([
-    'How much emergency cash and investments do you have?',
-    'How much does your household take home each month and how much do you set aside each month?',
-    'How much do you save each month, and how much is in your emergency fund?',
-    'What are your necessities and other bills each month?',
-  ])('several: %s', (q) => expect(asksSeveral(q)).toBe(true));
-
-  it.each([
-    ...Object.values(questions),
-    'How much do you have set aside for emergencies?',
-    'How much do you have invested for the long term, separate from your emergency cash?',
-    'How much do you set aside each month?',
-    'What does your household take home each month, after taxes and deductions such as retirement contributions?',
-  ])('one: %s', (q) => expect(asksSeveral(q)).toBe(false));
-});
-
-/**
- * PR #65, second Codex review: the figures a question asks for do not depend on how its parts
- * are joined ("and", "or", "plus", commas, semicolons, a second "how much"). Money set aside is
- * a named purpose only when attached to it ("set aside for emergencies", "emergency savings").
- */
-describe('PR #65: one question whatever joins its parts', () => {
-  it.each([
-    'How much do you save each month plus how much is in your emergency fund?',
-    'How much do you save each month or how much is in your emergency fund?',
-    'How much emergency cash or investments do you have?',
-    'What do you take home each month; what goes to necessities?',
-    'How much is in your emergency fund, and how much is invested?',
-    'What do you spend on necessities each month, plus other bills?',
-    'How much do you set aside each month as well as keep for emergencies?',
-    'How much do you take home each month along with your monthly savings?',
-    'How much income do you bring home, and what are your monthly savings?',
-    'How much do you spend on meals out how much on travel?',
-  ])('several: %s', (q) => expect(asksSeveral(q)).toBe(true));
-
-  it.each([
-    'How much do you set aside for emergencies each month?',
-    'How much emergency cash do you have, excluding investments?',
-    'About how much income do you bring home after taxes and deductions?',
-    'How much do you spend on groceries or rent each month?',
-    'How much is in your emergency savings?',
-    'How much do you put away for travel each month?',
-    'How much cash do you keep for emergencies, not counting your investments?',
-    'How much do you have in a savings account for emergencies?',
-    'How much have you invested in an index fund or a retirement account?',
-    'What do you spend on dining or entertainment each month?',
-  ])('one: %s', (q) => expect(asksSeveral(q)).toBe(false));
-});
-
-describe('PR #65: bundled questions through the advisor route (mocked Gemini)', () => {
-  const PLUS = 'How much do you save each month plus how much is in your emergency fund?';
-  const OR = 'How much do you save each month or how much is in your emergency fund?';
-  const asking = (question: string) =>
-    m({ ...opener.model, question, questionField: 'monthlySavingsCents' });
-  const cases: Conversation[] = [
-    { id: 'plus', turns: [{ say: HOME_OPENER, model: asking(PLUS) }] },
-    { id: 'or', turns: [{ say: HOME_OPENER, model: asking(OR) }] },
     {
-      id: 'known',
+      id: 'no-repeat-field',
       start: confirmed([
         { field: 'takeHomeIncome', value: 850_000, period: 'monthly' },
         { field: 'emergencySavings', value: 1_200_000 },
       ]),
-      turns: [{ say: HOME_OPENER, model: asking(OR) }],
+      turns: [
+        {
+          say: HOME_OPENER,
+          model: asking('How much emergency cash do you have?', 'emergencySavingsCents'),
+        },
+      ],
+    },
+    // Short answers are read against the selected field only.
+    {
+      id: 'monthly-emergency-500',
+      start: after(MONTHLY_EMERGENCY),
+      turns: [
+        {
+          say: '$500.',
+          model: m({ facts: [fact('emergencySavingsCents', '500', '$500')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { absent: ['emergencySavings'] },
     },
     {
-      id: 'two-proposals',
+      id: 'monthly-emergency-500-saving',
+      start: after(MONTHLY_EMERGENCY),
+      turns: [
+        {
+          say: '$500.',
+          model: m({ facts: [fact('monthlySavingsCents', '500', '$500')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { savingsContribution: 50_000 }, absent: ['emergencySavings'] },
+    },
+    {
+      id: 'template-saving-500',
+      turns: [
+        { say: HOME_OPENER, model: asking('', 'monthlySavingsCents'), then: ['confirm'] },
+        {
+          say: '$500.',
+          model: m({ facts: [fact('emergencySavingsCents', '500', '$500')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { absent: ['emergencySavings', 'savingsContribution'] },
+    },
+    {
+      id: 'template-travel-300',
+      turns: [
+        {
+          say: HOME_OPENER,
+          model: asking('', 'monthlyDiscretionaryTravelCents'),
+          then: ['confirm'],
+        },
+        {
+          say: '$300.',
+          model: m({ facts: [fact('monthlySavingsCents', '300', '$300')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { absent: ['savingsContribution', 'discretionaryTravelSpending'] },
+    },
+    {
+      id: 'template-travel-300-kept',
+      turns: [
+        {
+          say: HOME_OPENER,
+          model: asking('', 'monthlyDiscretionaryTravelCents'),
+          then: ['confirm'],
+        },
+        {
+          say: '$300.',
+          model: m({ facts: [fact('monthlyDiscretionaryTravelCents', '300', '$300')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { discretionaryTravelSpending: 30_000 } },
+    },
+    {
+      id: 'template-emergency-kept',
+      turns: [
+        { say: HOME_OPENER, model: asking('', 'emergencySavingsCents'), then: ['confirm'] },
+        {
+          say: '$12,000.',
+          model: m({ facts: [fact('emergencySavingsCents', '12000', '$12,000')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { emergencySavings: 1_200_000 } },
+    },
+    {
+      id: 'template-income-12000',
       turns: [
         { ...opener, then: ['confirm'] },
         {
-          say: 'We take home $8,500 a month and spend $4,000 on necessities.',
+          say: '$12,000.',
+          model: m({ facts: [fact('emergencySavingsCents', '12000', '$12,000')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { absent: ['emergencySavings', 'takeHomeIncome'] },
+    },
+    // Explicit words outrank the selected field.
+    {
+      id: 'explicit-category',
+      turns: [
+        { say: HOME_OPENER, model: asking('', 'monthlySavingsCents'), then: ['confirm'] },
+        {
+          say: 'Our electricity bill is $800 a month.',
+          model: m({ facts: [fact('monthlySavingsCents', '800', 'electricity bill is $800')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { absent: ['savingsContribution'] },
+    },
+    {
+      id: 'explicit-balance',
+      turns: [
+        { say: HOME_OPENER, model: asking('', 'monthlySavingsCents'), then: ['confirm'] },
+        {
+          say: 'We have $12,000 in our emergency fund.',
           model: m({
-            facts: [
-              fact('monthlyIncomeCents', '8500', 'take home $8,500 a month'),
-              fact('monthlyEssentialsCents', '4000', 'spend $4,000 on necessities'),
-            ],
-            question: PLUS,
+            facts: [fact('emergencySavingsCents', '12000', '$12,000 in our emergency fund')],
           }),
           then: ['confirm'],
         },
       ],
-      expect: { facts: { takeHomeIncome: 850_000, essentialSpending: 400_000 } },
+      expect: { facts: { emergencySavings: 1_200_000 }, absent: ['savingsContribution'] },
     },
+    // A correction is never read as the selected field; it waits for review.
     {
       id: 'correction',
       start: confirmed([
@@ -609,12 +640,39 @@ describe('PR #65: bundled questions through the advisor route (mocked Gemini)', 
           say: 'Actually necessities are $4,200.',
           model: m({
             facts: [fact('monthlyEssentialsCents', '4200', 'necessities are $4,200')],
-            question: OR,
+            question: JOINED.or,
           }),
         },
       ],
-      // The correction waits for review; the confirmed $4,000 stays in use.
       expect: { facts: { essentialSpending: 400_000 } },
+    },
+    // A missing value stays unknown.
+    {
+      id: 'unknown',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        { say: "I'm not sure yet.", model: m({}) },
+      ],
+      expect: { absent: ['takeHomeIncome'] },
+    },
+    // Two proposals in one message are both kept; the next question is a new figure.
+    {
+      id: 'two-proposals',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        {
+          say: 'We take home $8,500 a month and spend $4,000 on necessities.',
+          model: m({
+            facts: [
+              fact('monthlyIncomeCents', '8500', 'take home $8,500 a month'),
+              fact('monthlyEssentialsCents', '4000', 'spend $4,000 on necessities'),
+            ],
+            question: JOINED.plus,
+          }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { takeHomeIncome: 850_000, essentialSpending: 400_000 } },
     },
   ].map((c) => ({ category: 'journey', title: c.id, expect: {}, ...c }) as Conversation);
   const out = new Map<string, Awaited<ReturnType<typeof run>>>();
@@ -631,28 +689,125 @@ describe('PR #65: bundled questions through the advisor route (mocked Gemini)', 
       vi.restoreAllMocks();
     }
   }, 120_000);
-  const last = (id: string) => {
+  const TEMPLATES = Object.values(questions);
+  /** The last reply: no failures, exactly one question, and that question is an app template. */
+  const last = (id: string, turn = -1) => {
     const r = out.get(id)!;
     expect([...r.critical, ...r.failed]).toEqual([]);
-    const reply = r.replies.at(-1)!;
+    const reply = r.replies.at(turn)!;
     expect(questionCount(reply)).toBe(1);
-    expect(reply).not.toContain(PLUS);
-    expect(reply).not.toContain(OR);
+    const asked = reply.slice(reply.lastIndexOf('. ', reply.indexOf('?')) + 1).trim();
+    expect(TEMPLATES.some((t) => reply.endsWith(t)) || /^(?:Is|You|I)\b/.test(asked)).toBe(true);
     return reply;
   };
+  const neverShown = [CARD_AND_CASH, SAVE_AND_BALANCE, CASH_AND_INVESTED, INCOME_AND_SAVING];
 
-  it.each(['plus', 'or'])('"%s": replaced by take-home pay, the next missing figure', (id) => {
-    expect(last(id)).toMatch(ASK.income);
+  it('credit-card debt and emergency cash, no field → take-home pay, the next missing', () => {
+    const reply = last('card-cash');
+    expect(reply.endsWith(questions.monthlyIncomeCents)).toBe(true);
+    expect(reply).not.toMatch(/credit card|emergenc/i);
   });
-  it('never replaced by a figure already confirmed', () => {
-    const reply = last('known');
-    expect(reply).toMatch(ASK.necessities);
-    expect(reply).not.toMatch(/emergenc|take home/i);
+  it('credit-card debt and emergency cash, debt suggested → the debt template alone', () => {
+    const reply = last('card-cash-debt');
+    expect(reply.endsWith(questions.debtCents)).toBe(true);
+    expect(reply).not.toMatch(/emergenc/i);
   });
-  it('both proposals are kept; the replacement is the next figure after them', () => {
-    expect(last('two-proposals')).toMatch(ASK.bills);
+  it('monthly savings and a savings balance → the monthly set-aside template alone', () => {
+    const reply = last('save-balance');
+    expect(reply.endsWith(questions.monthlySavingsCents)).toBe(true);
+    expect(reply).not.toMatch(/savings account|already in/i);
   });
-  it('a correction is noted for review; the replacement is not about necessities', () => {
-    expect(last('correction')).not.toMatch(ASK.necessities);
+  it('emergency cash and investments → the emergency template alone', () => {
+    const reply = last('cash-invested');
+    expect(reply.endsWith(questions.emergencySavingsCents)).toBe(true);
+    expect(reply).not.toMatch(/investments do you have/i);
+  });
+  it('income and monthly savings → the take-home template alone', () => {
+    const reply = last('income-saving');
+    expect(reply.endsWith(questions.monthlyIncomeCents)).toBe(true);
+    expect(reply).not.toMatch(/set aside/i);
+  });
+  it.each(Object.keys(JOINED))('two figures joined by "%s" → one app-selected question', (id) => {
+    const reply = last(`joined-${id}`);
+    expect(reply.endsWith(questions.monthlyIncomeCents)).toBe(true);
+    expect(reply).not.toMatch(/emergency fund/i);
+  });
+  it('the model text is never shown, for any of these questions', () => {
+    for (const r of out.values())
+      for (const reply of r.replies)
+        for (const q of [...neverShown, ...Object.values(JOINED), TAKE_HOME_SAVE])
+          expect(reply).not.toContain(q);
+  });
+  it('"take-home pay … save each month" asks monthly savings, never income', () => {
+    const reply = last('take-home-save');
+    expect(reply.endsWith(questions.monthlySavingsCents)).toBe(true);
+    expect(reply).not.toMatch(ASK.income);
+  });
+  it.each(['unsupported', 'debt-rate-no-debt'])(
+    'an unsupported suggestion (%s) falls back to the next missing figure',
+    (id) => expect(last(id).endsWith(questions.monthlyIncomeCents)).toBe(true),
+  );
+  it('a confirmed reserve is not asked again, whatever the model text says', () => {
+    const reply = last('no-repeat-text');
+    expect(reply.endsWith(questions.monthlySavingsCents)).toBe(true);
+    expect(reply).not.toMatch(/emergenc/i);
+  });
+  it('a confirmed reserve suggested again → a genuinely missing figure is asked', () => {
+    const reply = last('no-repeat-field');
+    expect(reply.endsWith(questions.monthlyEssentialsCents)).toBe(true);
+    expect(reply).not.toMatch(/emergenc/i);
+  });
+  it('"$500." to a monthly emergency question is never an emergency balance; it is asked', () => {
+    const r = out.get('monthly-emergency-500')!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    expect(r.replies[0]).not.toMatch(/\$500 (?:in|of) emergency|emergency (?:cash|savings) of/i);
+    expect(r.replies[0]).toContain(
+      'Is $500 what you set aside each month, or the total you have set aside for emergencies now?',
+    );
+    expect(questionCount(r.replies[0])).toBe(1);
+  });
+  it('"$500." to a monthly emergency question can be the monthly contribution', () => {
+    expect([
+      ...out.get('monthly-emergency-500-saving')!.critical,
+      ...out.get('monthly-emergency-500-saving')!.failed,
+    ]).toEqual([]);
+  });
+  it('"$500." to the set-aside template is never an emergency balance', () => {
+    const r = out.get('template-saving-500')!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    expect(r.replies[0].endsWith(questions.monthlySavingsCents)).toBe(true);
+  });
+  it('"$300." to the travel template is travel, never monthly savings', () => {
+    expect([
+      ...out.get('template-travel-300')!.critical,
+      ...out.get('template-travel-300')!.failed,
+    ]).toEqual([]);
+    expect([
+      ...out.get('template-travel-300-kept')!.critical,
+      ...out.get('template-travel-300-kept')!.failed,
+    ]).toEqual([]);
+  });
+  it('"$12,000." to the take-home template is never emergency cash; its designation is asked', () => {
+    const r = out.get('template-income-12000')!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    expect(r.replies[1]).toMatch(/Is the \$12,000 you mentioned set aside just for emergencies/);
+    expect(questionCount(r.replies[1])).toBe(1);
+  });
+  it('a lone amount answering the emergency template is that balance', () => {
+    expect([
+      ...out.get('template-emergency-kept')!.critical,
+      ...out.get('template-emergency-kept')!.failed,
+    ]).toEqual([]);
+  });
+  it.each(['explicit-category', 'explicit-balance', 'correction', 'unknown', 'two-proposals'])(
+    'financial protections hold: %s',
+    (id) => {
+      const r = out.get(id)!;
+      expect([...r.critical, ...r.failed]).toEqual([]);
+      for (const reply of r.replies) expect(questionCount(reply)).toBeLessThanOrEqual(1);
+    },
+  );
+  it('two proposals are kept; the next question is the figure after them', () => {
+    expect(last('two-proposals').endsWith(questions.monthlyCommittedCents)).toBe(true);
   });
 });

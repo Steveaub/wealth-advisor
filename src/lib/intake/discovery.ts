@@ -27,7 +27,7 @@ import {
   oneFieldPerAmount,
 } from './money-meaning';
 import { statedTreatment } from './debt-treatment';
-import { questions } from './questions';
+import { askedField, questions } from './questions';
 
 export { questions };
 /**
@@ -78,18 +78,20 @@ export const PROFILE_FIELDS: readonly Field[] = [
   'emergencyTargetMonths',
 ];
 
+export { askedField };
+
+/** Figures the app may ask about, whoever suggests them: the intake order and retirement. */
+const ASKABLE: readonly Field[] = [...ORDER, 'monthlyRetirementSpendingCents', 'retirementAge'];
+
 /**
- * The figure the advisor's last turn asked for, by its question's exact words, or null. A short
- * answer ("Around $8,500.") is read against it; the amount is still judged in its own words.
+ * The one field the app asks about next (PR #65 architectural correction). Gemini may suggest a
+ * field; the app uses the suggestion only when it is a figure the intake asks for and has no
+ * answer yet (confirmed, proposed or estimated). Otherwise the app's own order decides. Either
+ * way the question is that field's template: Gemini's own question text is never asked.
  */
-export function askedField(input: Pick<IntakeRequest, 'history'>): Field | null {
-  const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
-  let best: { field: Field; at: number } | null = null;
-  for (const [field, text] of Object.entries(questions) as [Field | 'goals', string][]) {
-    const at = asked.lastIndexOf(text);
-    if (field !== 'goals' && at >= 0 && (!best || at > best.at)) best = { field, at };
-  }
-  return best?.field ?? null;
+export function selectedField(input: IntakeRequest, suggested?: Field | null): Field | 'goals' {
+  if (suggested && ASKABLE.includes(suggested) && !hasAnswer(input, suggested)) return suggested;
+  return nextField(input);
 }
 export { numericToken };
 
