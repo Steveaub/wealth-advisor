@@ -730,5 +730,29 @@
   "stale-retried-choice-no-duplicates": {
     "local": "pass",
     "gemini": "pass"
+  },
+  "proj-education-first-home-timing": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "proj-education-after-home-timing": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "proj-zero-owner-cost": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "proj-education-saved-unknown-first": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "proj-education-saved-unknown-after-home": {
+    "local": "pass",
+    "gemini": "pass"
+  },
+  "proj-education-fully-saved-first": {
+    "local": "pass",
+    "gemini": "pass"
   }
 }

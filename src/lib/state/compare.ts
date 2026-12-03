@@ -2,11 +2,12 @@ import type { Action } from '@/lib/actions/contracts';
 import { bucketBalanceCents } from '@/lib/actions/lifecycle';
 import type { Finding } from '@/lib/advice/contracts';
 import type { EngineSnapshot } from '@/lib/finance/snapshot';
-import type { PlanningInputs } from '@/lib/profile/planning';
+import type { IncompleteGoal, PlanningInputs } from '@/lib/profile/planning';
 import type { Goal } from '@/lib/profile/goals';
 import type { Scenario, ScenarioOutcome, ScenarioResult } from '@/lib/scenarios/contracts';
 import { calculateEmergency } from '@/lib/finance/emergency';
 import { calculateFreedom } from '@/lib/finance/freedom';
+import { goalOrder, incompleteBefore } from '@/lib/finance/snapshot';
 import { homeScenarios } from '@/lib/scenarios/home';
 import {
   RESERVE_ALL,
@@ -70,6 +71,17 @@ export interface HomeComparison {
   rows: ScenarioRow[];
   /** Scenario C's travel-cut sensitivity; empty when C is not offered. */
   sensitivity: SensitivityRow[];
+  /**
+   * Set when another goal comes before the home on the current path (PR #64): option A, which
+   * funds only the reserve and the home, is withheld, and the current path is read from the
+   * engine timeline Picture shows. null when option A is the current path.
+   */
+  currentPath: {
+    homeMonth: number | null;
+    savesFirst: string[];
+    /** Earlier goals missing a figure, so the home cannot be timed yet (homeMonth is null). */
+    waitingOn: { name: string; missing: IncompleteGoal['missing'] }[];
+  } | null;
 }
 
 export function homeGoalId(goals: readonly Goal[], inputs: PlanningInputs): string | null {
@@ -111,6 +123,10 @@ function summarize(
     windows: result.spendingChangeWindows,
   };
 }
+
+/** "Months vs the current path" is measured against option A, so it is dropped while A is withheld. */
+const withCurrent = (s: ScenarioSummary | undefined, withheld: number) =>
+  s && withheld ? { ...s, monthsVsCurrent: null } : s;
 
 function sensitivity(
   inputs: PlanningInputs,
@@ -157,13 +173,29 @@ export function compareHome(
   if (!goalId) return null;
   const input = inputs.goals.find((g) => g.status === 'ready' && g.input.goalId === goalId);
   const deadline = input?.status === 'ready' ? input.input.deadlineMonth : null;
+  const order = goalOrder(inputs);
+  const ahead = order.slice(
+    0,
+    order.findIndex((g) => g.goalId === goalId),
+  );
+  const nameOf = (id: string) => goals.find((x) => x.id === id)?.name ?? 'Another goal';
+  const savesFirst = ahead.map((g) => nameOf(g.goalId));
+  const waitingOn = incompleteBefore(inputs, goalId).map((g) => ({
+    name: nameOf(g.goalId),
+    missing: g.missing,
+  }));
   const rows = homeScenarios(inputs, goalId).map((scenario): ScenarioRow => {
-    const outcome = runHomeScenario(inputs, scenario, goalId);
+    const outcome: ScenarioOutcome =
+      scenario.id === 'A' && ahead.length
+        ? { status: 'unavailable', reason: 'goal_order' }
+        : runHomeScenario(inputs, scenario, goalId);
     return {
       scenario,
       outcome,
       ...(outcome.status === 'ready'
-        ? { summary: summarize(outcome.result, goalId, deadline, engine) }
+        ? {
+            summary: withCurrent(summarize(outcome.result, goalId, deadline, engine), ahead.length),
+          }
         : {}),
     };
   });
@@ -174,6 +206,13 @@ export function compareHome(
     deadlineMonth: deadline,
     rows,
     sensitivity: c?.summary ? sensitivity(inputs, c.scenario, goalId, c.summary.reserveMonth) : [],
+    currentPath: ahead.length
+      ? {
+          homeMonth: waitingOn.length ? null : (engine.goals?.reachedMonth[goalId] ?? null),
+          savesFirst,
+          waitingOn,
+        }
+      : null,
   };
 }
 

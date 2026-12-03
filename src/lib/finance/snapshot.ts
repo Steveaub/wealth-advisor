@@ -32,6 +32,45 @@ export interface EngineSnapshot {
   traces: Record<string, Trace>;
 }
 
+/**
+ * Every confirmed goal in current-path order: priority (1 first), ties by id. A goal missing a
+ * figure keeps its place with `input: null`. Shared by the timeline, Picture and the home
+ * comparison (PR #64).
+ */
+export function goalOrder(inputs: PlanningInputs) {
+  const ready = inputs.goals.flatMap((g) =>
+    g.status === 'ready'
+      ? [{ goalId: g.input.goalId, priority: g.input.priority, input: g.input }]
+      : [],
+  );
+  const incomplete = inputs.incompleteGoals.map((g) => ({ ...g, input: null }));
+  return [...ready, ...incomplete].sort(
+    (a, b) => a.priority - b.priority || (a.goalId < b.goalId ? -1 : 1),
+  );
+}
+
+/**
+ * The goals the current path funds after the reserve, in order. It stops at the first goal
+ * missing a figure: what comes after cannot be timed until that figure is known, and an unknown
+ * amount is never treated as $0.
+ */
+export function currentPathGoals(inputs: PlanningInputs) {
+  const order = goalOrder(inputs);
+  const stop = order.findIndex((g) => g.input === null);
+  return (stop < 0 ? order : order.slice(0, stop)).map((g) => g.input!);
+}
+
+/** Goals before `goalId` on the current path that are missing a figure; [] when none. */
+export function incompleteBefore(inputs: PlanningInputs, goalId: string) {
+  const order = goalOrder(inputs);
+  const at = order.findIndex((g) => g.goalId === goalId);
+  return order
+    .slice(0, at < 0 ? 0 : at)
+    .flatMap((g) =>
+      g.input === null ? inputs.incompleteGoals.filter((x) => x.goalId === g.goalId) : [],
+    );
+}
+
 /** Runs a prepared input through its calculation, keeping the readiness envelope. */
 function run<I, O>(prepared: Prepared<I>, calc: (input: I) => O): Prepared<O> {
   return prepared.status === 'ready' ? { ...prepared, input: calc(prepared.input) } : prepared;
@@ -95,9 +134,7 @@ export function engineSnapshot(inputs: PlanningInputs): EngineSnapshot {
       ? { status: 'blocked', missing: [], conflicts: [] }
       : { status: 'ready', input: today, basis: todayBasis, fieldsUsed: [], assumptionsUsed: [] };
   // Current path: the set-aside fills the reserve, then goals by priority.
-  const goals = inputs.goals
-    .flatMap((g) => (g.status === 'ready' ? [g.input] : []))
-    .sort((a, b) => a.priority - b.priority || (a.goalId < b.goalId ? -1 : 1));
+  const goals = currentPathGoals(inputs);
   const setAside = inputs.setAsideCents;
   const feasibility: EngineSnapshot['feasibility'] =
     setAside === null || today.roomCents === null
@@ -110,7 +147,10 @@ export function engineSnapshot(inputs: PlanningInputs): EngineSnapshot {
     balances.reserve = inputs.emergency.input.emergencySavingsCents;
   if (inputs.freedom.status === 'ready')
     balances.investments = inputs.freedom.input.eligibleInvestmentsCents;
-  for (const g of goals) balances[g.goalId] = g.savedCents;
+  // Today's balances come from every goal whose figures are known. The current path above may
+  // stop at an earlier goal missing a figure; that limits the forecast, never what is saved now.
+  for (const g of inputs.goals)
+    if (g.status === 'ready') balances[g.input.goalId] = g.input.savedCents;
   const goalsBasis: Basis =
     todayBasis === 'confirmed' && safety.status === 'ready' && safety.basis === 'confirmed'
       ? 'confirmed'

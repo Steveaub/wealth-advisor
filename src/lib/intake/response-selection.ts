@@ -340,15 +340,39 @@ function namedOption(message: string): string | null {
   return named.size === 1 ? [...named][0] : null;
 }
 
+/** Why a home option cannot be calculated (PR #64), in the Plan view's words. */
+export const POST_PURCHASE_BUDGET_LINE =
+  'The home options can’t be calculated with these housing costs: after the purchase nothing would be left in necessities, so there is no monthly budget to measure emergency cash against. You can check the housing cost after the purchase in Edit goal details.';
+const unavailableLine = (x: HomeOption, savesFirst: readonly string[]) =>
+  x.unavailableReason === 'post_purchase_budget'
+    ? POST_PURCHASE_BUDGET_LINE
+    : `Option ${x.id} isn’t shown because your current path saves for ${list(savesFirst)} before the home, and the home options plan for the home alone.`;
+
+/**
+ * An earlier goal is missing a figure (PR #64): the home is not timed, and the first missing
+ * figure is asked for, one question at a time. Options B to D remain, for the home alone.
+ */
+function waitingLine(first: string, waiting: { name: string; missing: string[] }[]): string {
+  const gaps = waiting.flatMap((w) => w.missing.map((m) => `the ${m} for the ${w.name}`));
+  const [w] = waiting;
+  const ask =
+    w.missing[0] === 'amount already saved'
+      ? `How much have you already saved for the ${w.name}?`
+      : `What is the ${w.missing[0]} for the ${w.name}?`;
+  return `I can’t time the home purchase on your current path yet: it saves for ${first} first, and I don’t have ${list(gaps)}. ${ask} Options B to D in the Plan view plan for the home alone in the meantime.`;
+}
+
 function homeTimeline(message: string, c: AdvisorContext): string {
   const o = c.options;
   if (o?.kind !== 'home') return homeMissing(c);
+  const savesFirst = o.currentPath?.savesFirst ?? [];
   // A named option is the one answered; it is never silently replaced by the current path.
   const named = namedOption(message);
   if (named) {
     const x = o.options.find((r) => r.id === named);
     if (!x)
       return `Option ${named} isn’t one of your current options. The Plan view lists the ones that apply.`;
+    if (x.unavailableReason) return unavailableLine(x, savesFirst);
     if (x.status !== 'ready' || x.homeCashReadyMonth === null) {
       const name = optionName(x);
       return `${name[0].toUpperCase()}${name.slice(1)} isn’t available yet; the Plan view shows what it needs.`;
@@ -358,7 +382,20 @@ function homeTimeline(message: string, c: AdvisorContext): string {
       basisLine([x.basis]),
     );
   }
+  // Another goal first: the current path is Picture's timeline, never the home-only option A.
+  if (o.currentPath) {
+    const first = list(o.currentPath.savesFirst);
+    const waiting = o.currentPath.waitingOn;
+    if (waiting.length) return waitingLine(first, waiting);
+    return o.currentPath.homeCashReadyMonth === null
+      ? `I can’t time the home purchase on your current path yet: it saves for ${first} first, and the Picture shows what it still needs.`
+      : join(
+          `On your current path, which saves for ${first} first, the home cash is ready in month ${o.currentPath.homeCashReadyMonth}.`,
+          basisLine([o.currentPath.basis]),
+        );
+  }
   const a = o.options.find((x) => x.id === 'A') ?? o.options[0];
+  if (a?.unavailableReason) return unavailableLine(a, savesFirst);
   if (!a || a.status !== 'ready' || a.homeCashReadyMonth === null)
     return 'I can’t time the home purchase yet: the current path needs more information, shown in the Plan view.';
   return join(
@@ -382,6 +419,7 @@ function homeCompare(message: string, c: AdvisorContext): string {
   const said = rows.map((x) => {
     const name = optionName(x);
     const Name = `${name[0].toUpperCase()}${name.slice(1)}`;
+    if (x.unavailableReason) return unavailableLine(x, o.currentPath?.savesFirst ?? []);
     if (x.status !== 'ready' || x.homeCashReadyMonth === null)
       return `${Name} isn’t available yet; the Plan view shows what it needs.`;
     const reserve =
@@ -397,7 +435,7 @@ function homeCompare(message: string, c: AdvisorContext): string {
     return `${Name}: home cash ready in month ${x.homeCashReadyMonth}${vsTarget(x.monthsVsTarget)}, ${reserve}${after}.`;
   });
   return join(
-    ...said,
+    ...new Set(said),
     'Which matters more is your decision; nothing changes until you choose an option in the Plan view.',
     basisLine(rows.map((x) => x.basis)),
   );

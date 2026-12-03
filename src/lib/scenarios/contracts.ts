@@ -88,4 +88,10 @@ export interface ScenarioResult {
 export type ScenarioOutcome =
   | { status: 'ready'; result: ScenarioResult }
   | { status: 'blocked'; missing: FactField[] }
-  | { status: 'invalid'; month: number; limitCents: number };
+  | { status: 'invalid'; month: number; limitCents: number }
+  /**
+   * Cannot be calculated honestly (PR #64): 'goal_order' when another goal comes before the
+   * home on the current path, which these home options do not model; 'post_purchase_budget'
+   * when the housing costs leave no necessities after the purchase to budget from.
+   */
+  | { status: 'unavailable'; reason: 'goal_order' | 'post_purchase_budget' };

@@ -1,8 +1,10 @@
 import { money } from '@/components/format';
 import { RESERVE_BUCKET, bucketBalanceCents } from '@/lib/actions/lifecycle';
+import { incompleteBefore } from '@/lib/finance/snapshot';
 import type { Trace } from '@/lib/finance/trace';
 import type { FactField } from '@/lib/profile/facts';
 import type { Goal } from '@/lib/profile/goals';
+import { GOAL_FIGURE_LABEL } from '@/lib/profile/planning';
 import type { GoalChange } from '@/lib/state/contracts';
 import type { Derived } from '@/lib/state/derive';
 import { fieldLabel, needs, oneDecimal } from './labels';
@@ -191,6 +193,17 @@ function goals(d: Derived, all: readonly Goal[], changes: readonly GoalChange[])
       }
       const own = goalNeeds(g);
       if (own.length) return { ...base, verdict: null, needs: `Needs: ${own.join(', ')}` };
+      // An earlier goal missing a figure stops the current path before this one (PR #64).
+      const earlier = incompleteBefore(d.inputs, g.id).flatMap((x) => {
+        const name = all.find((o) => o.id === x.goalId)?.name ?? 'an earlier goal';
+        return x.missing.map((m) => `${GOAL_FIGURE_LABEL[m]} for ${name}`);
+      });
+      if (earlier.length)
+        return {
+          ...base,
+          verdict: null,
+          needs: `Needs: ${earlier.join(', ')} (earlier on your current path)`,
+        };
       const f = d.engine.feasibility;
       if (f.status === 'infeasible')
         return {

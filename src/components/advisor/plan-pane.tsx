@@ -33,6 +33,8 @@ function compareNeeds(c: Comparison | null, goalKinds: readonly string[]): strin
         : 'Needs: your income, spending and emergency savings, confirmed';
   if (c.kind === 'retirement') return 'No comparison is available yet';
   for (const r of c.rows) if (r.outcome.status === 'blocked') return needs(r.outcome.missing);
+  if (c.rows.some((r) => r.outcome.status === 'unavailable'))
+    return 'The home options can’t be calculated with these housing costs: after the purchase nothing would be left in necessities, so there is no monthly budget to measure emergency cash against. You can check the housing cost after the purchase in Edit goal details.';
   return 'No comparison is available yet';
 }
 

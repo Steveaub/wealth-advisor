@@ -22,6 +22,21 @@ export interface GoalInput {
   home?: { currentHousingCents: number; ownerHousingCents: number };
 }
 
+/** A confirmed goal missing a figure: kept in the priority order so it can stop the path. */
+export interface IncompleteGoal {
+  goalId: string;
+  priority: number;
+  missing: ('target' | 'saved' | 'currentHousing' | 'ownerHousing')[];
+}
+
+/** The person's words for a goal's missing figure. */
+export const GOAL_FIGURE_LABEL: Record<IncompleteGoal['missing'][number], string> = {
+  target: 'target',
+  saved: 'amount already saved',
+  currentHousing: 'current rent',
+  ownerHousing: 'housing cost after purchase',
+};
+
 /** One adapter replaces the three profile shapes; every downstream call receives `assumptions`. */
 export interface PlanningInputs {
   assumptions: AssumptionSet;
@@ -35,6 +50,8 @@ export interface PlanningInputs {
   setAsideCents: number | null;
   setAsideBasis: Basis | null;
   goals: Prepared<GoalInput>[];
+  /** Confirmed goals missing a figure; never funded with a guessed value (PR #64). */
+  incompleteGoals: IncompleteGoal[];
   debts: { balanceCents: number; ratePercent: number | null; paymentTreatment: string | null }[];
   needsConfirmation: NeedsConfirmation[];
   /** Fact ids and provenance behind each resolved field, for traces. */
@@ -127,6 +144,17 @@ export function toPlanningInputs(
       };
     });
 
+  const incompleteGoals = goals
+    .filter((g) => g.status === 'confirmed' || g.status === 'cash_ready')
+    .flatMap((g): IncompleteGoal[] => {
+      const missing: IncompleteGoal['missing'] = [];
+      if (g.targetCents === null) missing.push('target');
+      if (g.savedCents === null) missing.push('saved');
+      if (g.home?.currentHousingCents === null) missing.push('currentHousing');
+      if (g.home?.ownerHousingCents === null) missing.push('ownerHousing');
+      return missing.length ? [{ goalId: g.id, priority: g.priority, missing }] : [];
+    });
+
   const balance = cents('debtBalance');
   return {
     assumptions,
@@ -153,6 +181,7 @@ export function toPlanningInputs(
     setAsideBasis:
       resolution.fields.savingsContribution === undefined ? null : basisOf(['savingsContribution']),
     goals: goalInputs,
+    incompleteGoals,
     debts:
       balance === null || balance === 0
         ? []

@@ -108,8 +108,8 @@ export function runHomeScenario(
     inputs.cashflow,
     inputs.assumptions,
   );
-  if (after.status !== 'ready')
-    return { status: 'blocked', missing: after.status === 'blocked' ? after.missing : [] };
+  if (after.status === 'invalid') return { status: 'unavailable', reason: 'post_purchase_budget' };
+  if (after.status !== 'ready') return { status: 'blocked', missing: after.missing };
   const postRoom0 = after.input.roomCents!;
   const postRoom = (m: number, windows: readonly Window[]) => postRoom0 - sumActive(m, windows);
   const afterPurchase = resolve(purchase, Infinity);

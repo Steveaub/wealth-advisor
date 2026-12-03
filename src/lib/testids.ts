@@ -55,6 +55,7 @@ export const TEST_IDS = {
   sensitivityTable: 'sensitivity-table',
   // Steps 8–9 · plan and progress
   planAction: 'plan-action',
+  scenarioUnavailable: 'scenario-unavailable',
   actionAccept: 'action-accept',
   actionStarted: 'action-started',
   actionReport: 'action-report',
