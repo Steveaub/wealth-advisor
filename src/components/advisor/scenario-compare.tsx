@@ -9,6 +9,20 @@ import { HowCalculated } from './how-calculated';
 import { fieldLabel, needs, oneDecimal } from './labels';
 import { tradeoffLines } from './plan-model';
 
+/** Option A withheld because another goal comes first (PR #64): the current path, from Picture. */
+function currentPathText(p: HomeComparison['currentPath']): string {
+  const first = p?.savesFirst.length
+    ? p.savesFirst.length < 2
+      ? p.savesFirst[0]
+      : `${p.savesFirst.slice(0, -1).join(', ')} and ${p.savesFirst.at(-1)}`
+    : 'another goal';
+  const when =
+    p?.homeMonth == null
+      ? 'The Picture shows what it still needs.'
+      : `On it, the home cash is ready in month ${p.homeMonth}, as the Picture shows.`;
+  return `Not shown: your current path saves for ${first} before the home, and this option plans for the home alone. ${when} The other options are alternatives that plan for the home alone.`;
+}
+
 const late = (n: number | null) =>
   n === null ? '' : n === 0 ? ' (on target)' : n > 0 ? ` (${n} late)` : ` (${-n} early)`;
 
@@ -81,6 +95,13 @@ function ScenarioCard({
         {scenario.id}. {scenario.label}
       </h3>
       {outcome.status === 'blocked' && <p className={styles.needs}>{needs(outcome.missing)}</p>}
+      {outcome.status === 'unavailable' && (
+        <p className={styles.reason} data-testid={TEST_IDS.scenarioUnavailable}>
+          {outcome.reason === 'post_purchase_budget'
+            ? 'Can’t be calculated with these housing costs: after the purchase nothing would be left in necessities, so there is no monthly budget to measure emergency cash against. You can check the housing cost after the purchase in Edit goal details.'
+            : currentPathText(comparison.currentPath)}
+        </p>
+      )}
       {outcome.status === 'invalid' && (
         <p className={styles.reason}>
           Month {outcome.month} would need more than you have: you have {money(outcome.limitCents)}{' '}

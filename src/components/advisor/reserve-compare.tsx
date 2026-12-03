@@ -155,7 +155,7 @@ function OptionCard({
         <p className={styles.reason}>
           That is more than the {money(available)} you have available to save each month.
         </p>
-      ) : outcome.status === 'blocked' ? (
+      ) : outcome.status === 'blocked' || outcome.status === 'unavailable' ? (
         <p className={styles.reason}>This amount would not reach the target.</p>
       ) : (
         <>

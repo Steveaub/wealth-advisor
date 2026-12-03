@@ -32,6 +32,16 @@ export interface EngineSnapshot {
   traces: Record<string, Trace>;
 }
 
+/**
+ * The goals the current path funds after the reserve, in order: every ready goal by priority
+ * (1 first), ties by id. Shared by the timeline and the home comparison (PR #64).
+ */
+export function currentPathGoals(inputs: PlanningInputs) {
+  return inputs.goals
+    .flatMap((g) => (g.status === 'ready' ? [g.input] : []))
+    .sort((a, b) => a.priority - b.priority || (a.goalId < b.goalId ? -1 : 1));
+}
+
 /** Runs a prepared input through its calculation, keeping the readiness envelope. */
 function run<I, O>(prepared: Prepared<I>, calc: (input: I) => O): Prepared<O> {
   return prepared.status === 'ready' ? { ...prepared, input: calc(prepared.input) } : prepared;
@@ -95,9 +105,7 @@ export function engineSnapshot(inputs: PlanningInputs): EngineSnapshot {
       ? { status: 'blocked', missing: [], conflicts: [] }
       : { status: 'ready', input: today, basis: todayBasis, fieldsUsed: [], assumptionsUsed: [] };
   // Current path: the set-aside fills the reserve, then goals by priority.
-  const goals = inputs.goals
-    .flatMap((g) => (g.status === 'ready' ? [g.input] : []))
-    .sort((a, b) => a.priority - b.priority || (a.goalId < b.goalId ? -1 : 1));
+  const goals = currentPathGoals(inputs);
   const setAside = inputs.setAsideCents;
   const feasibility: EngineSnapshot['feasibility'] =
     setAside === null || today.roomCents === null

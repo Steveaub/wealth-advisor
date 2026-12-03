@@ -146,6 +146,14 @@ export function postPurchase(
       issues: ['Current housing cost is larger than necessities'],
     };
   const necessities = monthlyEssentialsCents - home.currentHousingCents + home.ownerHousingCents;
+  // Rent equal to all necessities and a $0 owner cost are valid inputs, but leave no budget to
+  // measure emergency cash against: not calculable, never a crash or an invented cost (PR #64).
+  if (necessities <= 0)
+    return {
+      status: 'invalid',
+      fields: ['essentialSpending'],
+      issues: ['Necessities after the purchase would be $0'],
+    };
   const emergency = calculateEmergency({
     ...base.input,
     monthlyEssentialsCents: necessities,

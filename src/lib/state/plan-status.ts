@@ -165,6 +165,14 @@ function expectedPlan(
       status: 'infeasible',
       text: `This plan no longer fits your numbers: in month ${o.month} only ${money(o.limitCents)} a month is available to save, less than this plan sets aside. Your accepted steps are kept until you choose a plan that fits.`,
     };
+  if (o.status === 'unavailable')
+    return {
+      status: 'unavailable',
+      text:
+        o.reason === 'goal_order'
+          ? 'Another goal now comes before the home on your current path, so this plan can no longer be checked against it. Your accepted steps are kept; Picture shows the current path.'
+          : 'With your housing costs, this plan can no longer be calculated. Your accepted steps are kept; check the housing cost after the purchase in Edit goal details.',
+    };
   if (o.status === 'blocked')
     return {
       status: 'unavailable',

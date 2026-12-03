@@ -89,7 +89,18 @@ type ContextOptions =
         reserveFullMonth: number | null;
         monthsCoveredAfterPurchase: number | null;
         topUpCents: number | null;
+        /** Why a row cannot be calculated (PR #64); null otherwise. */
+        unavailableReason: 'goal_order' | 'post_purchase_budget' | null;
       }[];
+      /**
+       * When another goal comes before the home, option A is withheld and the current path is
+       * the engine timeline Picture shows (PR #64); null when option A is the current path.
+       */
+      currentPath: {
+        homeCashReadyMonth: number | null;
+        savesFirst: string[];
+        basis: 'confirmed' | 'preliminary';
+      } | null;
     }
   | {
       kind: 'emergency';
@@ -132,7 +143,10 @@ const needs = <T>(p: Prepared<T>): { status: 'needs'; missing: string[] } => ({
 const rowBasis = (r: ScenarioRow) =>
   r.outcome.status === 'ready' ? r.outcome.result.inputsBasis : null;
 
-function options(c: Comparison | null): ContextOptions | null {
+function options(
+  c: Comparison | null,
+  goalsBasis: 'confirmed' | 'preliminary',
+): ContextOptions | null {
   if (!c) return null;
   if (c.kind === 'home')
     return {
@@ -148,7 +162,13 @@ function options(c: Comparison | null): ContextOptions | null {
         reserveFullMonth: r.summary?.reserveMonth ?? null,
         monthsCoveredAfterPurchase: r.summary ? oneDecimal(r.summary.post.runwayMonths) : null,
         topUpCents: r.summary?.post.topUpCents ?? null,
+        unavailableReason: r.outcome.status === 'unavailable' ? r.outcome.reason : null,
       })),
+      currentPath: c.currentPath && {
+        homeCashReadyMonth: c.currentPath.homeMonth,
+        savesFirst: c.currentPath.savesFirst,
+        basis: goalsBasis,
+      },
     };
   if (c.kind === 'reserve')
     return {
@@ -245,7 +265,7 @@ export function contextFromApp(
         savedCents: g.savedCents,
         targetMonth: g.targetMonth,
       })),
-    options: options(comparison),
+    options: options(comparison, engine.goalsBasis),
     plan: app.actions.length
       ? {
           chosenOptionId: app.selectedScenarioId ?? null,
