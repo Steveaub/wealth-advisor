@@ -1,4 +1,5 @@
 import { bucketBalanceCents } from '@/lib/actions/lifecycle';
+import { GOAL_FIGURE_LABEL } from '@/lib/profile/planning';
 import type { Prepared } from '@/lib/profile/resolve';
 import { activeComparison, type Comparison, type ScenarioRow } from '@/lib/state/compare';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
@@ -99,6 +100,8 @@ type ContextOptions =
       currentPath: {
         homeCashReadyMonth: number | null;
         savesFirst: string[];
+        /** Earlier goals missing a figure; the home cannot be timed until they are known. */
+        waitingOn: { name: string; missing: string[] }[];
         basis: 'confirmed' | 'preliminary';
       } | null;
     }
@@ -167,6 +170,10 @@ function options(
       currentPath: c.currentPath && {
         homeCashReadyMonth: c.currentPath.homeMonth,
         savesFirst: c.currentPath.savesFirst,
+        waitingOn: c.currentPath.waitingOn.map((w) => ({
+          name: w.name,
+          missing: w.missing.map((m) => GOAL_FIGURE_LABEL[m]),
+        })),
         basis: goalsBasis,
       },
     };

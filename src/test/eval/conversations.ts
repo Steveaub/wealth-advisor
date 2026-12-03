@@ -804,28 +804,30 @@ const STALE_PLANS: Conversation[] = [
  * education goal first takes 6 more (month 18); the home's remaining $45,000 takes 30 more
  * (month 48). Home alone after the reserve: month 42.
  */
-const withEducation = (priority: number) => () => {
-  const app = homeConfirmed();
-  return {
-    ...app,
-    goals: [
-      ...app.goals.map((g) => ({ ...g, priority: 2 })),
-      {
-        id: 'goal_education',
-        kind: 'education' as const,
-        name: 'Education fund',
-        targetCents: 900_000,
-        savedCents: 0,
-        targetMonth: null,
-        priority,
-        status: 'confirmed' as const,
-        proposedBy: 'user' as const,
-        confirmedAt: '2026-11-01T12:00:00.000Z',
-        recordedAt: '2026-11-01T12:00:00.000Z',
-      },
-    ],
+const withEducation =
+  (priority: number, savedCents: number | null = 0) =>
+  () => {
+    const app = homeConfirmed();
+    return {
+      ...app,
+      goals: [
+        ...app.goals.map((g) => ({ ...g, priority: 2 })),
+        {
+          id: 'goal_education',
+          kind: 'education' as const,
+          name: 'Education fund',
+          targetCents: 900_000,
+          savedCents,
+          targetMonth: null,
+          priority,
+          status: 'confirmed' as const,
+          proposedBy: 'user' as const,
+          confirmedAt: '2026-11-01T12:00:00.000Z',
+          recordedAt: '2026-11-01T12:00:00.000Z',
+        },
+      ],
+    };
   };
-};
 /** Necessities $2,000, all of it rent that ends at purchase, and a $0 owner cost. */
 const zeroOwnerCost = () => {
   const app = play(homeConfirmed(), {
@@ -867,6 +869,34 @@ const PROJECTIONS: Conversation[] = [
     start: zeroOwnerCost,
     turns: [askHome],
     expect: { replyIncludes: /no monthly budget/, replyExcludes: /month \d/ },
+  },
+  // PR #64 remediation: an unknown saved amount is asked for, never treated as $0.
+  {
+    id: 'proj-education-saved-unknown-first',
+    category: 'journey',
+    title: 'Education first with its saved amount unknown: no home month; Chat asks for it',
+    start: withEducation(1, null),
+    turns: [askHome],
+    expect: {
+      replyIncludes: /already saved for the Education fund\?/,
+      replyExcludes: /month \d/,
+    },
+  },
+  {
+    id: 'proj-education-saved-unknown-after-home',
+    category: 'journey',
+    title: 'Education after the home with its saved amount unknown: the home is still month 42',
+    start: withEducation(3, null),
+    turns: [askHome],
+    expect: { replyIncludes: /month 42/, replyExcludes: /Education fund/ },
+  },
+  {
+    id: 'proj-education-fully-saved-first',
+    category: 'journey',
+    title: 'Education first and fully saved: no delay, the home is month 42',
+    start: withEducation(1, 900_000),
+    turns: [askHome],
+    expect: { replyIncludes: /month 42/, replyExcludes: /month 48/ },
   },
 ];
 

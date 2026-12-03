@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { money } from '@/components/format';
 import type { FinancialFact } from '@/lib/profile/facts';
+import { GOAL_FIGURE_LABEL } from '@/lib/profile/planning';
 import type { HomeComparison, ScenarioRow } from '@/lib/state/compare';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
@@ -16,8 +17,12 @@ function currentPathText(p: HomeComparison['currentPath']): string {
       ? p.savesFirst[0]
       : `${p.savesFirst.slice(0, -1).join(', ')} and ${p.savesFirst.at(-1)}`
     : 'another goal';
-  const when =
-    p?.homeMonth == null
+  const gaps = (p?.waitingOn ?? []).flatMap((w) =>
+    w.missing.map((m) => `the ${GOAL_FIGURE_LABEL[m]} for the ${w.name}`),
+  );
+  const when = gaps.length
+    ? `The home can’t be timed on it until you add ${gaps.join(' and ')}.`
+    : p?.homeMonth == null
       ? 'The Picture shows what it still needs.'
       : `On it, the home cash is ready in month ${p.homeMonth}, as the Picture shows.`;
   return `Not shown: your current path saves for ${first} before the home, and this option plans for the home alone. ${when} The other options are alternatives that plan for the home alone.`;

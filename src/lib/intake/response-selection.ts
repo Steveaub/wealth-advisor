@@ -348,6 +348,20 @@ const unavailableLine = (x: HomeOption, savesFirst: readonly string[]) =>
     ? POST_PURCHASE_BUDGET_LINE
     : `Option ${x.id} isn’t shown because your current path saves for ${list(savesFirst)} before the home, and the home options plan for the home alone.`;
 
+/**
+ * An earlier goal is missing a figure (PR #64): the home is not timed, and the first missing
+ * figure is asked for, one question at a time. Options B to D remain, for the home alone.
+ */
+function waitingLine(first: string, waiting: { name: string; missing: string[] }[]): string {
+  const gaps = waiting.flatMap((w) => w.missing.map((m) => `the ${m} for the ${w.name}`));
+  const [w] = waiting;
+  const ask =
+    w.missing[0] === 'amount already saved'
+      ? `How much have you already saved for the ${w.name}?`
+      : `What is the ${w.missing[0]} for the ${w.name}?`;
+  return `I can’t time the home purchase on your current path yet: it saves for ${first} first, and I don’t have ${list(gaps)}. ${ask} Options B to D in the Plan view plan for the home alone in the meantime.`;
+}
+
 function homeTimeline(message: string, c: AdvisorContext): string {
   const o = c.options;
   if (o?.kind !== 'home') return homeMissing(c);
@@ -371,6 +385,8 @@ function homeTimeline(message: string, c: AdvisorContext): string {
   // Another goal first: the current path is Picture's timeline, never the home-only option A.
   if (o.currentPath) {
     const first = list(o.currentPath.savesFirst);
+    const waiting = o.currentPath.waitingOn;
+    if (waiting.length) return waitingLine(first, waiting);
     return o.currentPath.homeCashReadyMonth === null
       ? `I can’t time the home purchase on your current path yet: it saves for ${first} first, and the Picture shows what it still needs.`
       : join(

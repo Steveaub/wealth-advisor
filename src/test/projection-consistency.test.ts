@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { proposeScenario } from '@/lib/advisor/intent-effects';
 import { contextFromApp } from '@/lib/advisor/engine-context';
 import { answerLine } from '@/lib/intake/response-selection';
+import { pictureModel } from '@/components/advisor/picture-model';
 import type { Goal } from '@/lib/profile/goals';
 import { activeComparison, type HomeComparison } from '@/lib/state/compare';
 import type { AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
-import type { AppAction } from '@/lib/state/reducer';
+import { createAppReducer, defaultDeps, type AppAction } from '@/lib/state/reducer';
 import { play } from './eval/harness';
 import { homeConfirmed } from './eval/starts';
 
@@ -52,7 +53,11 @@ describe('PR #64: Chat, Picture and Plan agree on the current path with several 
     const a = row(v.comparison, 'A');
     expect(a.outcome).toEqual({ status: 'unavailable', reason: 'goal_order' });
     expect(a.summary).toBeUndefined();
-    expect(v.comparison.currentPath).toEqual({ homeMonth: 48, savesFirst: ['Education fund'] });
+    expect(v.comparison.currentPath).toEqual({
+      homeMonth: 48,
+      savesFirst: ['Education fund'],
+      waitingOn: [],
+    });
     expect(v.chat).toMatch(/month 48/);
     expect(v.chat).not.toMatch(/month 42/);
     expect(v.chat).toMatch(/Education fund/);
@@ -140,5 +145,124 @@ describe('PR #64: housing costs that leave $0 necessities after the purchase', (
   it('an ordinary positive owner cost still compares normally', () => {
     const c = views(homeConfirmed()).comparison;
     expect(c.rows.every((r) => r.outcome.status === 'ready')).toBe(true);
+  });
+});
+
+/**
+ * PR #64 remediation. A confirmed goal that comes before the home but is missing a figure (here,
+ * the amount already saved) stops the current path there: no home month is shown or offered as
+ * option A until it is known, and the unknown amount is never treated as $0. Figures worked by
+ * hand: saved $0 gives reserve month 12, education month 18 (+6), home month 48 (+30); education
+ * fully saved ($9,000 of $9,000) adds no months, so the home stays at month 42.
+ */
+const educationWith = (
+  savedCents: number | null,
+  priority = 1,
+  id = 'goal_education',
+  name = 'Education fund',
+): Goal => ({ ...EDUCATION(priority), id, name, savedCents });
+function household(...extra: Goal[]): AppState {
+  const app = homeConfirmed();
+  return { ...app, goals: [...app.goals.map((g) => ({ ...g, priority: 2 })), ...extra] };
+}
+const card = (app: AppState, name: string) =>
+  pictureModel(derive(app), app.goals).goals.find((g) =>
+    name === 'home' ? g.id === HOME_ID : g.name === name,
+  )!;
+
+describe('PR #64 remediation: an incomplete goal before the home', () => {
+  it('saved amount unknown: no home month anywhere, option A withheld, Chat asks for it', () => {
+    const app = household(educationWith(null));
+    const v = views(app);
+    expect(v.picture).toBeNull();
+    expect(card(app, 'Education fund').needs).toBe('Needs: amount already saved');
+    const home = card(app, 'home');
+    expect(home.verdict).toBeNull();
+    expect(home.needs).toMatch(/Education fund/);
+    expect(home.needs).not.toMatch(/month/i);
+    expect(row(v.comparison, 'A').outcome).toEqual({ status: 'unavailable', reason: 'goal_order' });
+    expect(v.comparison.currentPath?.homeMonth).toBeNull();
+    expect(v.chat).not.toMatch(/month \d/);
+    expect(v.chat).toMatch(/already saved for the Education fund\?/);
+    // Nothing the person confirmed changes.
+    expect(app.goals.find((g) => g.id === 'goal_education')?.savedCents).toBeNull();
+  });
+
+  it('saved amount confirmed at $0: reserve 12, education 18, home 48 in every view', () => {
+    const app = household(educationWith(0));
+    const d = derive(app);
+    expect(d.engine.goals?.reachedMonth).toMatchObject({ goal_education: 18, [HOME_ID]: 48 });
+    expect(d.engine.goals?.reachedMonth.reserve ?? 12).toBe(12);
+    const v = views(app);
+    expect(card(app, 'home').verdict).toMatch(/month 48/);
+    expect(v.comparison.currentPath?.homeMonth).toBe(48);
+    expect(v.chat).toMatch(/month 48/);
+  });
+
+  it('education fully saved: no delay, the home stays at month 42', () => {
+    const v = views(household(educationWith(900_000)));
+    expect(v.picture).toBe(42);
+    expect(v.comparison.currentPath?.homeMonth).toBe(42);
+    expect(v.chat).toMatch(/month 42/);
+  });
+
+  it('education after the home with its saved amount unknown: home month 42, A offered', () => {
+    const app = household(educationWith(null, 3));
+    const v = views(app);
+    expect(v.picture).toBe(42);
+    expect(row(v.comparison, 'A').summary?.homeMonth).toBe(42);
+    expect(v.comparison.currentPath).toBeNull();
+    expect(v.chat).toMatch(/month 42/);
+    expect(card(app, 'home').verdict).toMatch(/month 42/);
+  });
+
+  it('two incomplete goals before the home: both named, one question at a time', () => {
+    const app = household(
+      educationWith(null),
+      educationWith(null, 1, 'goal_wedding', 'Wedding fund'),
+    );
+    const v = views(app);
+    expect(v.picture).toBeNull();
+    expect(row(v.comparison, 'A').outcome.status).toBe('unavailable');
+    expect(v.comparison.currentPath?.homeMonth).toBeNull();
+    expect(v.chat).toMatch(/Education fund/);
+    expect(v.chat).toMatch(/Wedding fund/);
+    expect(v.chat.match(/\?/g)).toHaveLength(1);
+    expect(card(app, 'home').needs).toMatch(/Education fund.*Wedding fund/);
+  });
+
+  it('an option A step proposed before education was added cannot be accepted after', () => {
+    const reducer = createAppReducer(defaultDeps);
+    const start = homeConfirmed();
+    const d0 = derive(start);
+    const chosen: AppAction[] = [];
+    expect(
+      proposeScenario(activeComparison(start, d0)!, 'A', d0.findings, (a) => chosen.push(a)),
+    ).toBe(true);
+    const proposed = chosen.reduce(reducer, { app: start, notices: [], hydrated: true }).app;
+    const later = { ...proposed, goals: household(educationWith(null)).goals };
+    const after = reducer(
+      { app: later, notices: [], hydrated: true },
+      {
+        type: 'decide',
+        id: 'A:reserve',
+        decision: 'accepted',
+      },
+    );
+    expect(after.app.actions.find((a) => a.id === 'A:reserve')?.decision).toBe('proposed');
+    expect(after.notices.join(' ')).toMatch(/numbers changed/i);
+    // And it cannot be proposed fresh.
+    const d = derive(later);
+    expect(proposeScenario(activeComparison(later, d)!, 'A', d.findings, () => {})).toBe(false);
+  });
+
+  it('options B to D stay as alternatives for the home alone, never the current path', () => {
+    const v = views(household(educationWith(null)));
+    for (const id of ['B', 'C', 'D']) {
+      expect(row(v.comparison, id).outcome.status).toBe('ready');
+      expect(row(v.comparison, id).scenario.label).not.toMatch(/current path/i);
+    }
+    const ctx = contextFromApp(household(educationWith(null)), null);
+    expect(answerLine('When is the home cash ready on option B?', ctx)).toMatch(/option B/i);
   });
 });

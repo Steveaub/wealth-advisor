@@ -33,13 +33,42 @@ export interface EngineSnapshot {
 }
 
 /**
- * The goals the current path funds after the reserve, in order: every ready goal by priority
- * (1 first), ties by id. Shared by the timeline and the home comparison (PR #64).
+ * Every confirmed goal in current-path order: priority (1 first), ties by id. A goal missing a
+ * figure keeps its place with `input: null`. Shared by the timeline, Picture and the home
+ * comparison (PR #64).
+ */
+export function goalOrder(inputs: PlanningInputs) {
+  const ready = inputs.goals.flatMap((g) =>
+    g.status === 'ready'
+      ? [{ goalId: g.input.goalId, priority: g.input.priority, input: g.input }]
+      : [],
+  );
+  const incomplete = inputs.incompleteGoals.map((g) => ({ ...g, input: null }));
+  return [...ready, ...incomplete].sort(
+    (a, b) => a.priority - b.priority || (a.goalId < b.goalId ? -1 : 1),
+  );
+}
+
+/**
+ * The goals the current path funds after the reserve, in order. It stops at the first goal
+ * missing a figure: what comes after cannot be timed until that figure is known, and an unknown
+ * amount is never treated as $0.
  */
 export function currentPathGoals(inputs: PlanningInputs) {
-  return inputs.goals
-    .flatMap((g) => (g.status === 'ready' ? [g.input] : []))
-    .sort((a, b) => a.priority - b.priority || (a.goalId < b.goalId ? -1 : 1));
+  const order = goalOrder(inputs);
+  const stop = order.findIndex((g) => g.input === null);
+  return (stop < 0 ? order : order.slice(0, stop)).map((g) => g.input!);
+}
+
+/** Goals before `goalId` on the current path that are missing a figure; [] when none. */
+export function incompleteBefore(inputs: PlanningInputs, goalId: string) {
+  const order = goalOrder(inputs);
+  const at = order.findIndex((g) => g.goalId === goalId);
+  return order
+    .slice(0, at < 0 ? 0 : at)
+    .flatMap((g) =>
+      g.input === null ? inputs.incompleteGoals.filter((x) => x.goalId === g.goalId) : [],
+    );
 }
 
 /** Runs a prepared input through its calculation, keeping the readiness envelope. */
