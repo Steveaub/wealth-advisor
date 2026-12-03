@@ -1401,6 +1401,8 @@ describe('PR #65: paired evidence for debts, payments and contributions (route �
   const SAVINGS = 'I put $500 a month into savings.';
   const K401 = 'I put $600 a month into my 401(k).';
   const SAME_DOLLARS = 'My rent payment is $800 a month and my card payment is $800 a month.';
+  const CLUB = 'My club membership payment is $350 monthly, and I still owe on my car loan.';
+  const CLUB_QUOTE = 'My club membership payment is $350 monthly';
   type Case = [id: string, turns: Conversation['turns'], expect: Conversation['expect']];
   const I = 'monthlyIncomeCents';
   const CASES: Case[] = [
@@ -1612,6 +1614,69 @@ describe('PR #65: paired evidence for debts, payments and contributions (route �
         say(LEFT, fact('debtCents', '12000', LEFT), fact('monthlyDebtPaymentCents', '12000', LEFT)),
       ],
       { facts: { debtBalance: 1_200_000 }, absent: ['debtPayment'] },
+    ],
+    // What a payment is for comes from its own words, never from a debt elsewhere (Codex 88b269f).
+    [
+      'club membership payment beside a car loan ↛ debt payment',
+      [ask(I), say(CLUB, fact('monthlyDebtPaymentCents', '350', CLUB_QUOTE))],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'paying for the club beside a car loan ↛ debt payment',
+      [
+        ask(I),
+        say(
+          'I pay $350 a month for my club, and I still owe on my car loan.',
+          fact('monthlyDebtPaymentCents', '350', 'I pay $350 a month for my club'),
+        ),
+      ],
+      { absent: ['debtPayment'] },
+    ],
+    [
+      'gym membership payment beside a card balance → balance only',
+      [
+        ask(I),
+        say(
+          'My gym membership payment is $60 a month and I owe $2,000 on a card.',
+          fact('monthlyDebtPaymentCents', '60', 'gym membership payment is $60 a month'),
+          fact('debtCents', '2000', 'I owe $2,000 on a card'),
+        ),
+      ],
+      { facts: { debtBalance: 200_000 }, absent: ['debtPayment'] },
+    ],
+    [
+      'control: car payment → debt payment',
+      [
+        ask(I),
+        say(
+          'My car payment is $450 a month.',
+          fact('monthlyDebtPaymentCents', '450', 'My car payment is $450 a month'),
+        ),
+      ],
+      { facts: { debtPayment: 45_000 } },
+    ],
+    [
+      'control: paying for a student loan → debt payment',
+      [
+        ask(I),
+        say(
+          'I pay $300 a month for my student loan.',
+          fact('monthlyDebtPaymentCents', '300', 'I pay $300 a month for my student loan'),
+        ),
+      ],
+      { facts: { debtPayment: 30_000 } },
+    ],
+    [
+      'control: unnamed payment after a card balance → debt payment',
+      [
+        ask(I),
+        say(
+          'I owe $9,000 on a credit card and pay $350 a month.',
+          fact('debtCents', '9000', 'I owe $9,000 on a credit card'),
+          fact('monthlyDebtPaymentCents', '350', 'pay $350 a month'),
+        ),
+      ],
+      { facts: { debtBalance: 900_000, debtPayment: 35_000 } },
     ],
     // A correction keeps its target.
     [

@@ -886,6 +886,45 @@ const LIVING = new RegExp(
   'i',
 );
 
+/** The debts a payment can be for: a closed list (a payment for anything else is that thing). */
+const DEBT_KIND =
+  /^(?:car|auto|vehicle|student|loans?|debts?|cards?|credit|mortgages?|personal|minimum)$/i;
+/** Words between "payment" and what it is for that do not say what it is for. */
+const PAYMENT_ADJECTIVE = /^(?:monthly|regular|usual|current|required|total|\$[\d,.]+k?)$/i;
+/** Words before "payment" that leave it unnamed ("make a payment", "the payment"). */
+const UNNAMED =
+  /^(?:the|my|our|your|their|his|her|its|this|that|these|those|a|an|each|every|one|any|no|make|makes|made|making|is|are|was|were|be|been|and|or|of|for|in|on|with|to)$/i;
+/** "For" followed by what is paid for; a time or a pronoun ("for the next year", "for it") is not one. */
+const PAID_FOR =
+  /\bfor\s+(?:(?:the|my|our|a|an|his|her|their|your)\s+)?([\w'’-]+)(?:\s+([\w'’-]+))?/gi;
+const NOT_A_THING =
+  /^(?:next|another|now|it|that|them|this|each|every|years?|months?|weeks?|days?|\d[\d,.]*|\$[\d,.]+k?)$/i;
+
+/**
+ * What the payment in this clause is for, by the words attached to it, or null when they do not
+ * say (Codex review of 88b269f). "My club membership payment", "paying $350 for the club" are
+ * for something other than a debt, whatever debt the rest of the sentence mentions; "my car loan
+ * payment" and "paying $300 for my student loan" are debt payments. Debts are a closed list,
+ * so anything else named as the thing paid for is not a debt.
+ */
+function paymentFor(clause: string): 'debt' | 'other' | null {
+  const kinds = new Set<'debt' | 'other'>();
+  const word = (w: string) => w.replace(/[’']s$/i, '').replace(/[^\w$,.-]/g, '');
+  for (const m of clause.matchAll(/\b(?:re)?payments?\b/gi)) {
+    const before = clause.slice(0, m.index).trim().split(/\s+/).map(word).reverse();
+    const named = before.find((w) => w && !PAYMENT_ADJECTIVE.test(w));
+    if (!named || UNNAMED.test(named)) continue;
+    kinds.add(DEBT_KIND.test(named) ? 'debt' : 'other');
+  }
+  if (/\b(?:pay(?:s|ing)?|paid|repa(?:y|ys|id|ying))\b/i.test(clause))
+    for (const m of clause.matchAll(PAID_FOR)) {
+      const [first, second] = [word(m[1]), m[2] ? word(m[2]) : ''];
+      if (NOT_A_THING.test(first)) continue;
+      kinds.add(DEBT_KIND.test(first) || DEBT_KIND.test(second) ? 'debt' : 'other');
+    }
+  return kinds.has('debt') ? 'debt' : kinds.has('other') ? 'other' : null;
+}
+
 /** The sentence of the message that holds this amount. */
 function sentenceOf(message: string, e: MoneyExpression): string {
   const before = message.slice(0, e.start);
@@ -930,15 +969,22 @@ function describedFields(message: string, e: MoneyExpression): Field[] {
  * ("my car loan payment", "paying $300 a month on a student loan", "we're paying $350 a month
  * toward it" after the card it pays), and never when they name a living expense: a rent or
  * insurance payment is that expense, whatever the word "payment" suggests. The sentence may
- * supply the debt only when the amount's own clause names nothing else.
+ * supply the debt only when the amount's own clause names nothing else and the payment is not
+ * named as being for something else (`paymentFor`): "My club membership payment is $350
+ * monthly, and I still owe on my car loan" is a membership, not the car loan.
  */
 function paymentReading(clause: string, sentence: string, fields: Field[]): Field[] {
   if (!names(clause, PAYING)) return fields;
   const flows = fields.filter((f) => f !== 'debtCents');
   const otherwiseUnnamed = flows.every((f) => f === 'monthlyCommittedCents');
+  // What the payment's own words say it is for decides; only an unnamed payment ("we pay $350
+  // a month", "toward it") may take its debt from the rest of the sentence.
+  const paidFor = paymentFor(clause);
   const linked =
-    !names(clause, LIVING) &&
-    (names(clause, A_DEBT) || (otherwiseUnnamed && names(sentence, A_DEBT)));
+    paidFor === 'debt' ||
+    (paidFor === null &&
+      !names(clause, LIVING) &&
+      (names(clause, A_DEBT) || (otherwiseUnnamed && names(sentence, A_DEBT))));
   return linked ? [...new Set([...flows, 'monthlyDebtPaymentCents' as Field])] : flows;
 }
 
