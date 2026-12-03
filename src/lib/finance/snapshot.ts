@@ -147,7 +147,10 @@ export function engineSnapshot(inputs: PlanningInputs): EngineSnapshot {
     balances.reserve = inputs.emergency.input.emergencySavingsCents;
   if (inputs.freedom.status === 'ready')
     balances.investments = inputs.freedom.input.eligibleInvestmentsCents;
-  for (const g of goals) balances[g.goalId] = g.savedCents;
+  // Today's balances come from every goal whose figures are known. The current path above may
+  // stop at an earlier goal missing a figure; that limits the forecast, never what is saved now.
+  for (const g of inputs.goals)
+    if (g.status === 'ready') balances[g.input.goalId] = g.input.savedCents;
   const goalsBasis: Basis =
     todayBasis === 'confirmed' && safety.status === 'ready' && safety.basis === 'confirmed'
       ? 'confirmed'

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { actionView } from '@/lib/actions/contracts';
 import { proposeScenario } from '@/lib/advisor/intent-effects';
 import { contextFromApp } from '@/lib/advisor/engine-context';
 import { answerLine } from '@/lib/intake/response-selection';
@@ -264,5 +265,118 @@ describe('PR #64 remediation: an incomplete goal before the home', () => {
     }
     const ctx = contextFromApp(household(educationWith(null)), null);
     expect(answerLine('When is the home cash ready on option B?', ctx)).toMatch(/option B/i);
+  });
+});
+
+/**
+ * PR #64, second remediation. Known balances are today's facts; the current-path timeline is a
+ * forecast. An earlier goal missing its saved amount stops the forecast, never the balances.
+ * Figures worked by hand: the home has $15,000 of $60,000; option B (home first, reserve
+ * unchanged) reaches the home in month 30 ($45,000 at $1,500 a month); a reported $45,000
+ * contribution brings the home to $60,000, its target, which the top-up waits on.
+ */
+describe('PR #64: balances stay known when the current path cannot be timed', () => {
+  const reducer = createAppReducer(defaultDeps);
+  const HOME_STEP = 'B:goal:goal:home';
+  const TOPUP = 'B:topup';
+  function acceptedB(app: AppState) {
+    const d = derive(app);
+    const chosen: AppAction[] = [];
+    expect(proposeScenario(activeComparison(app, d)!, 'B', d.findings, (a) => chosen.push(a))).toBe(
+      true,
+    );
+    const proposed = chosen.reduce(reducer, { app, notices: [], hydrated: true });
+    return proposed.app.actions
+      .map((a): AppAction => ({ type: 'decide', id: a.id, decision: 'accepted' }))
+      .reduce(reducer, proposed);
+  }
+  const report = (s: ReturnType<typeof acceptedB>, cents: number, expected: number) =>
+    reducer(s, {
+      type: 'reportContribution',
+      id: HOME_STEP,
+      amountCents: cents,
+      operationId: 'report_home_45000',
+      expectedBalanceCents: expected,
+    });
+  function stepViews(app: AppState) {
+    const ctx = { actions: app.actions, engine: derive(app).engine, planMonth: 1 };
+    return Object.fromEntries(app.actions.map((a) => [a.id, actionView(a, ctx)]));
+  }
+
+  it('education saved unknown: a reported $45,000 brings the home to target; the top-up is ready', () => {
+    const start = household(educationWith(null));
+    // Option B plans for the home alone and works without the education figure.
+    expect(row(views(start).comparison, 'B').summary?.homeMonth).toBe(30);
+    expect(derive(start).engine.balances[HOME_ID]).toBe(1_500_000);
+
+    const accepted = acceptedB(start);
+    expect(accepted.notices).toEqual([]);
+    expect(stepViews(accepted.app)[TOPUP].readiness).toBe('waiting');
+
+    const after = report(accepted, 4_500_000, 1_500_000);
+    expect(after.app.goals.find((g) => g.id === HOME_ID)?.savedCents).toBe(6_000_000);
+    expect(derive(after.app).engine.balances[HOME_ID]).toBe(6_000_000);
+    const v = stepViews(after.app);
+    expect(v[HOME_STEP].progress).toBe('target_reached_reported');
+    expect(v[TOPUP]).toMatchObject({ readiness: 'ready', progress: 'not_started' });
+
+    // The forecast still waits on education; nothing treats its unknown amount as $0.
+    const now = views(after.app);
+    expect(now.picture).toBeNull();
+    expect(row(now.comparison, 'A').outcome.status).toBe('unavailable');
+    expect(now.comparison.currentPath?.homeMonth).toBeNull();
+    expect(now.chat).toMatch(/already saved for the Education fund\?/);
+    expect(after.app.goals.find((g) => g.id === 'goal_education')?.savedCents).toBeNull();
+
+    // Accepted steps and the report are kept as they were; only the progress record is added.
+    const strip = (app: AppState) =>
+      app.actions.map(({ id, decision, kind, amountCents, targetCents, targetBucket }) => ({
+        id,
+        decision,
+        kind,
+        amountCents,
+        targetCents,
+        targetBucket,
+      }));
+    expect(strip(after.app)).toEqual(strip(accepted.app));
+    expect(after.app.progress.slice(accepted.app.progress.length)).toHaveLength(1);
+    // Reporting the same operation again changes nothing.
+    expect(report(after, 4_500_000, 1_500_000).app.progress).toEqual(after.app.progress);
+  });
+
+  it('two incomplete earlier goals: the home balance is still known, the forecast still waits', () => {
+    const app = household(
+      educationWith(null),
+      educationWith(null, 1, 'goal_wedding', 'Wedding fund'),
+    );
+    const d = derive(app);
+    expect(d.engine.balances[HOME_ID]).toBe(1_500_000);
+    expect(d.engine.goals).toBeNull();
+    expect(views(app).comparison.currentPath?.homeMonth).toBeNull();
+  });
+
+  it('entering education saved as $0 through the reducer restores month 48 everywhere', () => {
+    const s = reducer(
+      { app: household(educationWith(null)), notices: [], hydrated: true },
+      { type: 'updateGoal', id: 'goal_education', patch: { savedCents: 0 } },
+    );
+    const v = views(s.app);
+    expect(v.picture).toBe(48);
+    expect(v.comparison.currentPath?.homeMonth).toBe(48);
+    expect(v.chat).toMatch(/month 48/);
+    expect(derive(s.app).engine.balances).toMatchObject({
+      goal_education: 0,
+      [HOME_ID]: 1_500_000,
+    });
+  });
+
+  it('entering education as fully saved through the reducer gives month 42', () => {
+    const s = reducer(
+      { app: household(educationWith(null)), notices: [], hydrated: true },
+      { type: 'updateGoal', id: 'goal_education', patch: { savedCents: 900_000 } },
+    );
+    const v = views(s.app);
+    expect(v.picture).toBe(42);
+    expect(v.comparison.currentPath?.homeMonth).toBe(42);
   });
 });
