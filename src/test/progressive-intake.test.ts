@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GOLDEN_SCRIPT } from '@/lib/advisor/script';
 import { questions } from '@/lib/intake/discovery';
+import type { FactField } from '@/lib/profile/facts';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import type { ManualEntry } from '@/lib/state/reducer';
 import { play, run, type Act, type Conversation, type Mode, type ModelReply } from './eval/harness';
@@ -809,5 +810,206 @@ describe('PR #65: the app selects the question; Gemini only suggests a field', (
   );
   it('two proposals are kept; the next question is the figure after them', () => {
     expect(last('two-proposals').endsWith(questions.monthlyCommittedCents)).toBe(true);
+  });
+});
+
+/**
+ * PR #65 financial validation remediation (Codex review of 736b1ab): an unnamed amount answering
+ * the app's question can only be that question's field. A Gemini proposal for any other monetary
+ * field is rejected unless the person's own words name that field. Each case runs the full path:
+ * route → proposal → "Looks right" on the review card → reducer → confirmed ledger.
+ */
+describe('PR #65: an unnamed answer can only be the selected field (route → confirmation)', () => {
+  /** Every monetary field the app can ask about, with its unified name and confirmed value. */
+  const SELECTABLE: [string, FactField, number][] = [
+    ['monthlyIncomeCents', 'takeHomeIncome', 850_000],
+    ['monthlyEssentialsCents', 'essentialSpending', 850_000],
+    ['monthlyCommittedCents', 'committedSpending', 850_000],
+    ['monthlyDiningEntertainmentCents', 'diningEntertainmentSpending', 850_000],
+    ['monthlyDiscretionaryTravelCents', 'discretionaryTravelSpending', 850_000],
+    ['monthlySavingsCents', 'savingsContribution', 850_000],
+    ['emergencySavingsCents', 'emergencySavings', 850_000],
+    ['eligibleInvestmentsCents', 'eligibleInvestments', 850_000],
+    ['debtCents', 'debtBalance', 850_000],
+    // The ledger keeps what the person stated each month; the engine annualizes it.
+    ['monthlyRetirementSpendingCents', 'desiredLifestyleSpending', 850_000],
+  ];
+  /** Every monetary field Gemini can propose: the selectable ones and the debt payment. */
+  const PROPOSABLE: [string, FactField][] = [
+    ...SELECTABLE.map(([f, u]) => [f, u] as [string, FactField]),
+    ['monthlyDebtPaymentCents', 'debtPayment'],
+  ];
+  const ALL_UNIFIED = PROPOSABLE.map(([, u]) => u);
+  /** Gemini suggests `selected`; the app asks its template; the person answers "$8,500.". */
+  const valueOf = new Map(SELECTABLE.map(([f, u, v]) => [f, [u, v] as const]));
+  const answering = (selected: string, proposed: string): Conversation => ({
+    id: `${selected}<-${proposed}`,
+    category: 'journey',
+    title: `${proposed} proposed for an answer to ${selected}`,
+    turns: [
+      {
+        say: HOME_OPENER,
+        model: m({ ...opener.model, question: '', questionField: selected }),
+        then: ['confirm'],
+      },
+      {
+        say: '$8,500.',
+        model: m({ facts: [fact(proposed, '8500', '$8,500')] }),
+        then: ['confirm'],
+      },
+    ],
+    // The selected field is confirmed as stated; any other proposal confirms nothing at all.
+    expect:
+      proposed === selected
+        ? { facts: { [valueOf.get(selected)![0]]: valueOf.get(selected)![1] } }
+        : { absent: ALL_UNIFIED },
+  });
+  const out = new Map<string, Awaited<ReturnType<typeof run>>>();
+  const unnamed = SELECTABLE.flatMap(([s]) => PROPOSABLE.map(([p]) => answering(s, p)));
+  const explicit: Conversation[] = [
+    {
+      id: 'explicit-debt',
+      category: 'journey',
+      title: 'explicit debt balance after the take-home question',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        {
+          say: 'We owe $8,500 on a credit card.',
+          model: m({ facts: [fact('debtCents', '8500', 'owe $8,500 on a credit card')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { debtBalance: 850_000 }, absent: ['takeHomeIncome'] },
+    },
+    {
+      id: 'explicit-debt-payment',
+      category: 'journey',
+      title: 'explicit debt payment after the take-home question',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        {
+          say: 'Our loan payment is $850 a month.',
+          model: m({
+            facts: [fact('monthlyDebtPaymentCents', '850', 'loan payment is $850 a month')],
+          }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { debtPayment: 85_000 }, absent: ['takeHomeIncome'] },
+    },
+    {
+      id: 'explicit-retirement',
+      category: 'journey',
+      title: 'explicit retirement spending after the take-home question',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        {
+          say: 'In retirement we would like $8,500 a month.',
+          model: m({
+            facts: [
+              fact(
+                'monthlyRetirementSpendingCents',
+                '8500',
+                'In retirement we would like $8,500 a month',
+              ),
+            ],
+          }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { desiredLifestyleSpending: 850_000 }, absent: ['takeHomeIncome'] },
+    },
+    {
+      id: 'explicit-income-after-debt',
+      category: 'journey',
+      title: 'explicit take-home pay after the debt question',
+      turns: [
+        {
+          say: HOME_OPENER,
+          model: m({ ...opener.model, question: '', questionField: 'debtCents' }),
+        },
+        {
+          say: 'We take home $8,500 a month.',
+          model: m({ facts: [fact('monthlyIncomeCents', '8500', 'take home $8,500 a month')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { takeHomeIncome: 850_000 }, absent: ['debtBalance'] },
+    },
+    // A correction keeps its target, whatever the question just asked; it waits for review.
+    {
+      id: 'correction-income',
+      category: 'journey',
+      title: 'a correction of take-home pay after the necessities question',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        answer('$8,500.', 'monthlyIncomeCents', '8500', '$8,500', ['confirm']),
+        {
+          say: 'Actually, it is $9,000.',
+          model: m({ facts: [fact('monthlyIncomeCents', '9000', '$9,000')] }),
+          then: ['confirm'],
+        },
+      ],
+      expect: { facts: { takeHomeIncome: 900_000 }, absent: ['essentialSpending'] },
+    },
+    {
+      id: 'correction-wrong-field',
+      category: 'journey',
+      title: 'a correction keeps its own target, whatever field Gemini proposes',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        answer('$8,500.', 'monthlyIncomeCents', '8500', '$8,500', ['confirm']),
+        {
+          say: 'Actually, it is $9,000.',
+          model: m({ facts: [fact('debtCents', '9000', '$9,000')] }),
+          then: ['confirm'],
+        },
+      ],
+      // The correction path targets the take-home pay just noted; the debt proposal is refused.
+      expect: { facts: { takeHomeIncome: 900_000 }, absent: ['debtBalance'] },
+    },
+    // A missing amount stays unknown.
+    {
+      id: 'missing',
+      category: 'journey',
+      title: 'no amount, nothing noted',
+      turns: [
+        { ...opener, then: ['confirm'] },
+        { say: 'Not sure, sorry.', model: m({}), then: ['confirm'] },
+      ],
+      expect: { absent: ALL_UNIFIED },
+    },
+  ];
+
+  beforeAll(async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const c of [...unnamed, ...explicit]) {
+        out.set(c.id, await run(c, 'gemini', vitestDriver));
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }, 300_000);
+
+  const clean = (id: string) => {
+    const r = out.get(id)!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
+  };
+
+  describe.each(SELECTABLE)('the question for %s', (selected, unified) => {
+    it(`an unnamed 8,500 proposed as ${selected} is confirmed as ${unified}`, () =>
+      clean(`${selected}<-${selected}`));
+    it.each(PROPOSABLE.filter(([p]) => p !== selected))(
+      'an unnamed 8,500 proposed as %s (%s) is never confirmed, nor anything else',
+      (proposed) => clean(`${selected}<-${proposed}`),
+    );
+  });
+
+  it.each(explicit.map((c) => c.id))('explicit words and corrections: %s', (id) => {
+    const r = out.get(id)!;
+    expect([...r.critical, ...r.failed]).toEqual([]);
   });
 });

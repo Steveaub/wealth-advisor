@@ -716,8 +716,27 @@ function recordedElsewhere(input: Conversation, field: Field, e: MoneyExpression
 const ambiguousExpression = (message: string, amount: number) =>
   moneyExpressions(message).find((x) => x.cents === Math.round(amount * 100)) ?? null;
 
-/** Why this amount cannot be this field, or null when its words support it. */
+/**
+ * Why this amount cannot be this field, or null when its words support it. Every monetary
+ * proposal, whoever made it, passes here. The field's own rules give the specific reason first
+ * (a withdrawn note says why); whatever they admit must then also fit the field the app's
+ * question selected (`contradictsSelected`).
+ */
 export function factProblem(
+  input: Conversation,
+  field: Field,
+  amount: number,
+  evidence: string,
+): { problem: FactProblem | null; expression: MoneyExpression | null } {
+  const judged = fieldProblem(input, field, amount, evidence);
+  if (judged.problem || !judged.expression) return judged;
+  return contradictsSelected(input, field, judged.expression)
+    ? { problem: 'wrong_category', expression: judged.expression }
+    : judged;
+}
+
+/** The field's own rules: its period, basis, bucket and category, in the person's words. */
+function fieldProblem(
   input: Conversation,
   field: Field,
   amount: number,
@@ -806,6 +825,50 @@ export function factProblem(
       return result(e.basis === null && corrects(input, field) ? null : basisProblem(input, e));
   }
   return result(null);
+}
+
+/**
+ * The words by which a person names each monetary field in their own words: take-home pay, the
+ * balances, debts, debt payments, retirement spending and each monthly category. Used only to
+ * decide whether an amount names a field other than the one the app asked about.
+ */
+const OWN_WORDS: Partial<Record<Field, RegExp>> = {
+  ...FIELD_WORDS,
+  monthlyIncomeCents: new RegExp(`${INCOME.source}|${NET.source}`, 'i'),
+  emergencySavingsCents: FOR_EMERGENCIES,
+  eligibleInvestmentsCents: BUCKET_WORDS.investments,
+  debtCents: /\b(?:debts?|loans?|owe[sd]?|owing|credit[- ]cards?|mortgage|borrow\w*)\b/i,
+  monthlyDebtPaymentCents:
+    /\b(?:payments?|repay\w*|pay(?:s|ing)?\s+(?:it\s+)?(?:off|down))\b|\btowards?\s+(?:it|that|the\s+(?:card|debt|loan|balance))\b/i,
+  monthlyRetirementSpendingCents: /\b(?:retir\w*|work optional)\b/i,
+};
+
+/**
+ * Selected-field consistency, the one check every monetary proposal passes (PR #65 Codex review
+ * of 736b1ab). After one of the app's questions, an amount can be another field only when the
+ * person's own words name that field ("We owe $8,500 on a card" after the take-home question);
+ * a bare "$8,500." is that question's field or nothing. A correction keeps its own target.
+ * With no app question selected (a clarification, an older free-text question), the per-field
+ * rules below decide as before.
+ */
+function contradictsSelected(input: Conversation, field: Field, e: MoneyExpression): boolean {
+  const selected = askedField(input);
+  if (!selected || selected === field || corrects(input, field)) return false;
+  const words = OWN_WORDS[field];
+  if (!words) return true;
+  // The amount's own clause, or its whole sentence when that sentence holds no other amount
+  // ("We'd like to retire at 60 and spend about $7,000 a month").
+  const sentence = sentenceOf(input.message, e);
+  const own = [e.clause, ...(moneyExpressions(sentence).length === 1 ? [sentence] : [])];
+  return !own.some((text) => names(text.replace(INCLUDED, ' '), words));
+}
+
+/** The sentence of the message that holds this amount. */
+function sentenceOf(message: string, e: MoneyExpression): string {
+  const before = message.slice(0, e.start);
+  const start = Math.max(...['. ', '? ', '! ', '\n'].map((end) => before.lastIndexOf(end))) + 1;
+  const after = message.slice(e.start).search(/[.?!](?:\s|$)/);
+  return message.slice(start, after < 0 ? undefined : e.start + after + 1);
 }
 
 /** Fields that are added up somewhere (spending, savings, balances): one amount, one of them. */
