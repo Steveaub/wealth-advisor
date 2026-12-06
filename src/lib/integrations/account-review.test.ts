@@ -5,6 +5,7 @@ import { derive } from '@/lib/state/derive';
 import { createAppReducer, type AppAction } from '@/lib/state/reducer';
 import { handBuiltPlan, testDeps } from '@/lib/state/test-helpers';
 import {
+  accountRole,
   applyAccountReview,
   proposeImportedFacts,
   suggestClassification,
@@ -110,30 +111,73 @@ describe('Plaid account review (Sandbox shapes)', () => {
     expect(odd.accounts[1]).not.toHaveProperty('providerSubtype');
   });
 
-  it('suggests a role from type/subtype and leaves checking, HSA and unknowns to the person', async () => {
+  it('suggests conservative roles: operating cash, CDs, retirement and HSA stay out of the buckets', async () => {
     const { accounts } = await importSandbox();
-    const suggested = Object.fromEntries(accounts.map((a) => [a.name, suggestClassification(a)]));
-    expect(suggested).toEqual({
-      'Plaid Checking': 'unreviewed',
-      'Plaid Saving': 'emergency',
-      'Plaid CD': 'emergency',
-      'Plaid Credit Card': 'liability',
-      'Plaid Money Market': 'emergency',
-      'Plaid IRA': 'investment',
-      'Plaid 401k': 'investment',
-      'Plaid Student Loan': 'liability',
-      'Plaid Mortgage': 'liability',
-      'Plaid HSA': 'unreviewed',
-      'Plaid Cash Management': 'emergency',
-      'Plaid Auto Loan': 'liability',
-      'Plaid Home Equity Line of Credit': 'liability',
-      'Plaid Business Credit Card': 'liability',
-    });
-    expect(suggestClassification({})).toBe('unreviewed');
-    expect(suggestClassification({ providerType: 'depository' })).toBe('unreviewed');
-    expect(suggestClassification({ providerType: 'other', providerSubtype: 'savings' })).toBe(
-      'unreviewed',
+    const view = Object.fromEntries(
+      accounts.map((a) => [a.name, [accountRole(a), suggestClassification(a)]]),
     );
+    expect(view).toEqual({
+      'Plaid Checking': ['operating_cash', 'excluded'],
+      'Plaid Saving': ['liquid_reserve', 'emergency'],
+      'Plaid CD': ['term_deposit', 'excluded'],
+      'Plaid Credit Card': ['liability', 'liability'],
+      'Plaid Money Market': ['liquid_reserve', 'emergency'],
+      'Plaid IRA': ['retirement', 'excluded'],
+      'Plaid 401k': ['retirement', 'excluded'],
+      'Plaid Student Loan': ['liability', 'liability'],
+      'Plaid Mortgage': ['liability', 'liability'],
+      'Plaid HSA': ['healthcare_restricted', 'excluded'],
+      'Plaid Cash Management': ['liquid_reserve', 'emergency'],
+      'Plaid Auto Loan': ['liability', 'liability'],
+      'Plaid Home Equity Line of Credit': ['liability', 'liability'],
+      'Plaid Business Credit Card': ['liability', 'liability'],
+    });
+    expect(accountRole({ providerType: 'investment', providerSubtype: 'brokerage' })).toBe(
+      'taxable_investment',
+    );
+    expect(accountRole({ providerType: 'investment', providerSubtype: 'hsa' })).toBe(
+      'healthcare_restricted',
+    );
+    expect(accountRole({ providerType: 'investment', providerSubtype: 'roth 401k' })).toBe(
+      'retirement',
+    );
+    // Missing, partial or unrecognised provider types can only be left out.
+    for (const hint of [
+      {},
+      { providerType: 'depository' },
+      { providerType: 'other', providerSubtype: 'savings' },
+      { providerType: 'investment', providerSubtype: '529' },
+    ])
+      expect([accountRole(hint), suggestClassification(hint)]).toEqual(['unknown', 'excluded']);
+  });
+
+  it('refuses classifications that would count restricted or illiquid money as available', async () => {
+    const { accounts } = await importSandbox();
+    const refused: [string, ReviewDecision['classification']][] = [
+      ['Plaid Checking', 'emergency'],
+      ['Plaid CD', 'emergency'],
+      ['Plaid IRA', 'investment'],
+      ['Plaid 401k', 'investment'],
+      ['Plaid 401k', 'emergency'],
+      ['Plaid HSA', 'emergency'],
+      ['Plaid HSA', 'investment'],
+      ['Plaid Saving', 'investment'],
+      ['Plaid Saving', 'liability'],
+      ['Plaid Mortgage', 'emergency'],
+      ['Plaid Credit Card', 'investment'],
+    ];
+    for (const [name, classification] of refused)
+      expect(() =>
+        applyAccountReview(userId, [connection], accounts, [
+          { accountId: byName(accounts, name).id, classification },
+        ]),
+      ).toThrow('not allowed for this account type');
+    // Every role can be excluded or sent back to review.
+    for (const a of accounts)
+      for (const classification of ['excluded', 'unreviewed'] as const)
+        expect(() =>
+          applyAccountReview(userId, [connection], accounts, [{ accountId: a.id, classification }]),
+        ).not.toThrow();
   });
 
   it('a suggestion alone changes nothing: totals stay empty until the person decides', async () => {
@@ -204,14 +248,16 @@ describe('Plaid account review (Sandbox shapes)', () => {
       userId,
       [connection],
       batch.accounts,
-      decide(batch.accounts, { 'Plaid Checking': 'excluded', 'Plaid HSA': 'excluded' }),
+      decide(batch.accounts, {}),
     );
     const rec = reconcile(userId, [connection], { ...batch, accounts }, now);
     expect(rec.requiresReview).toBe(false);
     expect(byRow(rec, 'Plaid Checking')).toEqual({ included: false, reason: EXCLUDED });
-    // Saving + CD + Money Market + Cash Management.
-    expect(rec.emergencyCashCents).toBe(21_000 + 100_000 + 4_320_000 + 1_206_000);
-    expect(rec.eligiblePortfolioCents).toBe(32_076 + 2_363_198);
+    // Saving + Money Market + Cash Management. The CD, retirement accounts and HSA are excluded.
+    expect(rec.emergencyCashCents).toBe(21_000 + 4_320_000 + 1_206_000);
+    for (const name of ['Plaid CD', 'Plaid IRA', 'Plaid 401k', 'Plaid HSA'])
+      expect(byRow(rec, name)).toEqual({ included: false, reason: EXCLUDED });
+    expect(rec.eligiblePortfolioCents).toBe(0);
     expect(rec.liabilityCents).toBe(
       41_000 + 6_526_200 + 5_630_206 + 2_321_133 + 1_350_050 + 502_000,
     );
@@ -219,12 +265,11 @@ describe('Plaid account review (Sandbox shapes)', () => {
     const proposal = proposeImportedFacts(rec, { connectionId: connection.id, now });
     expect(proposal.blocked).toBeUndefined();
     expect(proposal.liabilityCents).toBe(rec.liabilityCents);
+    // Retirement money is not proposed as readily accessible investments; liabilities never
+    // become a debt fact until there is a debt model.
     expect(proposal.facts.map((f) => [f.field, f.value])).toEqual([
       ['emergencySavings', rec.emergencyCashCents],
-      ['eligibleInvestments', rec.eligiblePortfolioCents],
     ]);
-    // No debt fact until debt treatment is decided (gap 4).
-    expect(proposal.facts.some((f) => f.field === 'debtBalance')).toBe(false);
     for (const f of proposal.facts)
       expect(f).toMatchObject({
         proposedBy: 'provider',
@@ -237,7 +282,7 @@ describe('Plaid account review (Sandbox shapes)', () => {
     const step = (app: AppState, ...actions: AppAction[]) =>
       actions.reduce(reducer, { app, notices: [], hydrated: true }).app;
     const proposed = step(emptyAppState(), { type: 'proposeFacts', facts: proposal.facts });
-    expect(proposed.ledger.map((f) => f.status)).toEqual(['provisional', 'provisional']);
+    expect(proposed.ledger.map((f) => f.status)).toEqual(['provisional']);
     expect(derive(proposed).resolution.fields.emergencySavings).toMatchObject({
       state: 'provisional',
     });
@@ -245,36 +290,43 @@ describe('Plaid account review (Sandbox shapes)', () => {
       type: 'confirmFacts',
       ids: proposal.facts.map((f) => f.id),
     });
-    expect(confirmed.ledger.map((f) => f.status)).toEqual(['confirmed', 'confirmed']);
+    expect(confirmed.ledger.map((f) => f.status)).toEqual(['confirmed']);
     const fields = derive(confirmed).resolution.fields;
     expect(fields.emergencySavings).toMatchObject({
       state: 'confirmed',
       value: rec.emergencyCashCents,
       sources: ['provider_import'],
     });
-    expect(fields.eligibleInvestments).toMatchObject({
-      state: 'confirmed',
-      value: rec.eligiblePortfolioCents,
-    });
+    expect(fields.eligibleInvestments).toBeUndefined();
+    expect(fields.debtBalance).toBeUndefined();
     // The hosted advisor still refuses provider imports until the real-account gates are met.
     expect(toAdvisorState(confirmed)).toBeNull();
   });
 
-  it('proposes nothing for a bucket no reviewed account contributed to', async () => {
-    const batch = await importSandbox();
+  it('a taxable brokerage account is the only route to eligible investments', async () => {
+    const batch = await importSandbox([
+      ...sandboxBody(),
+      {
+        account_id: 'brokerage',
+        name: 'Fictional Brokerage',
+        type: 'investment',
+        subtype: 'brokerage',
+        balances: { current: 15000.25, iso_currency_code: 'USD' },
+      },
+    ]);
     const accounts = applyAccountReview(
       userId,
       [connection],
       batch.accounts,
-      batch.accounts.map((a) => ({
-        accountId: a.id,
-        classification:
-          a.providerType === 'investment' ? ('investment' as const) : ('excluded' as const),
-      })),
+      decide(batch.accounts, {}),
     );
     const rec = reconcile(userId, [connection], { ...batch, accounts }, now);
+    expect(rec.eligiblePortfolioCents).toBe(1_500_025);
     const proposal = proposeImportedFacts(rec, { connectionId: connection.id, now });
-    expect(proposal.facts.map((f) => f.field)).toEqual(['eligibleInvestments']);
+    expect(proposal.facts.map((f) => [f.field, f.value])).toEqual([
+      ['emergencySavings', 5_547_000],
+      ['eligibleInvestments', 1_500_025],
+    ]);
 
     const none = applyAccountReview(
       userId,
@@ -283,7 +335,54 @@ describe('Plaid account review (Sandbox shapes)', () => {
       batch.accounts.map((a) => ({ accountId: a.id, classification: 'excluded' as const })),
     );
     const empty = reconcile(userId, [connection], { ...batch, accounts: none }, now);
-    expect(proposeImportedFacts(empty, { connectionId: connection.id, now }).facts).toEqual([]);
+    expect(proposeImportedFacts(empty, { connectionId: connection.id, now })).toMatchObject({
+      facts: [],
+      blocked: 'No reviewed savings or investment accounts.',
+    });
+  });
+
+  it('an imported total replaces a confirmed manual balance; the two are never added', async () => {
+    const batch = await importSandbox();
+    const accounts = applyAccountReview(
+      userId,
+      [connection],
+      batch.accounts,
+      decide(batch.accounts, {}),
+    );
+    const rec = reconcile(userId, [connection], { ...batch, accounts }, now);
+    const { facts } = proposeImportedFacts(rec, { connectionId: connection.id, now });
+    const reducer = createAppReducer(testDeps(handBuiltPlan));
+    const step = (app: AppState, ...actions: AppAction[]) =>
+      actions.reduce(reducer, { app, notices: [], hydrated: true }).app;
+    const manual = step(emptyAppState(), {
+      type: 'recordManual',
+      entries: [
+        { field: 'emergencySavings', value: 1_000_000 },
+        { field: 'eligibleInvestments', value: 4_000_000 },
+      ],
+    });
+    // While the import is pending, the person's confirmed value stands alone: no sum.
+    const pending = step(manual, { type: 'proposeFacts', facts });
+    const before = derive(pending).resolution;
+    expect(before.fields.emergencySavings).toMatchObject({ state: 'confirmed', value: 1_000_000 });
+    expect(before.conflicts.map((c) => [c.field, c.kind])).toEqual([
+      ['emergencySavings', 'pending_change'],
+    ]);
+    // Confirming the import supersedes the manual value instead of adding to it.
+    const imported = facts[0].id;
+    const after = step(pending, { type: 'confirmFacts', ids: [imported] });
+    const fields = derive(after).resolution.fields;
+    expect(fields.emergencySavings).toMatchObject({
+      state: 'confirmed',
+      value: rec.emergencyCashCents,
+      factIds: [imported],
+      sources: ['provider_import'],
+    });
+    expect(after.ledger.filter((f) => f.field === 'emergencySavings').map((f) => f.status)).toEqual(
+      ['superseded', 'confirmed'],
+    );
+    // A field the import does not cover keeps the person's own value.
+    expect(fields.eligibleInvestments).toMatchObject({ state: 'confirmed', value: 4_000_000 });
   });
 
   it('stale balances block the proposal instead of producing a partial total', async () => {
@@ -292,7 +391,7 @@ describe('Plaid account review (Sandbox shapes)', () => {
       userId,
       [connection],
       batch.accounts,
-      decide(batch.accounts, { 'Plaid Checking': 'excluded', 'Plaid HSA': 'excluded' }),
+      decide(batch.accounts, {}),
     );
     const later = new Date(now.getTime() + 8 * 86_400_000);
     const rec = reconcile(userId, [connection], { ...batch, accounts }, later);
