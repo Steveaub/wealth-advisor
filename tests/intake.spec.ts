@@ -6,11 +6,10 @@ async function send(page: Page, text: string) {
   await page.getByLabel('Your fictional message').fill(text);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
 }
-async function consent(page: Page, google = false) {
+async function consent(page: Page) {
   await page.getByRole('checkbox', { name: /I will use fictional/ }).check();
-  if (google) await page.getByRole('checkbox', { name: /I understand Google/ }).check();
 }
-test('five-minute household, income, home and retirement conversation with review and corrections (mocked Gemini)', async ({
+test('five-minute household, income, home and retirement conversation with review and corrections (mocked responses)', async ({
   page,
 }) => {
   await page.route('**/api/intake', async (route) => {
@@ -19,14 +18,13 @@ test('five-minute household, income, home and retirement conversation with revie
     await route.fulfill({
       json: {
         ...result,
-        mode: 'gemini',
-        notice: 'Mocked Gemini response for browser validation; no provider request.',
+        notice: 'Mocked response for browser validation; no provider request.',
       },
     });
   });
   await page.goto('/intake');
   await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
-  await consent(page, true);
+  await consent(page);
   await send(
     page,
     'I am married with 2 kids. I take home $8500 a month. I want to buy a home and retire.',
@@ -76,7 +74,9 @@ test('five-minute household, income, home and retirement conversation with revie
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Clear conversation and profile' }).click();
   await expect(page.getByTestId('monthly-income')).toHaveText('Not confirmed');
-  await expect(page.getByRole('checkbox', { name: /I understand Google/ })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /I will use fictional/ })).not.toBeChecked();
+  // Gemini retired: this page offers no AI provider at all.
+  await expect(page.getByText(/Gemini|Google/)).toHaveCount(0);
 });
 test('local fallback works without a key and supports estimated notes without hidden confirmation', async ({
   page,
@@ -93,7 +93,7 @@ test('local fallback works without a key and supports estimated notes without hi
   await page.reload();
   await expect(page.getByTestId('monthly-income')).toHaveText('Not confirmed');
 });
-test('clearing and withdrawing provider consent prevent late responses from restoring notes', async ({
+test('clearing and withdrawing consent prevent late responses from restoring notes', async ({
   page,
 }) => {
   let release: () => void = () => {};
@@ -103,16 +103,16 @@ test('clearing and withdrawing provider consent prevent late responses from rest
       release = r;
     });
     try {
-      await route.fulfill({ json: { ...localDiscovery(input), mode: 'gemini' } });
+      await route.fulfill({ json: localDiscovery(input) });
     } catch {
       /* canceled request */
     }
   });
   await page.goto('/intake');
-  await consent(page, true);
+  await consent(page);
   await send(page, 'I take home $8500 a month.');
   await expect(page.getByRole('button', { name: 'Cancel response' })).toBeVisible();
-  await page.getByRole('checkbox', { name: /I understand Google/ }).uncheck();
+  await page.getByRole('checkbox', { name: /I will use fictional/ }).uncheck();
   release();
   await expect(page.getByRole('button', { name: 'Confirm Monthly take-home income' })).toHaveCount(
     0,
@@ -126,7 +126,7 @@ test('HTTP rate limits preserve the profile and allow retry', async ({ page }) =
     route.fulfill({ status: 429, json: { error: 'busy' } }),
   );
   await page.goto('/intake');
-  await consent(page, true);
+  await consent(page);
   await send(page, 'Hello');
   await expect(page.getByRole('alert').filter({ hasText: 'wait a minute' })).toContainText(
     'wait a minute',

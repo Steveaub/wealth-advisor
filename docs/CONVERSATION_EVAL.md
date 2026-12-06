@@ -1,5 +1,7 @@
 # Conversation evaluation
 
+> **Since the Gemini retirement (DECISIONS F-23)** the AI mode replays the same recorded replies through the OpenAI route; outcomes were unchanged. References to "Gemini mode" below describe that history. The live Gemini evaluation script was removed.
+
 Natural Conversations PR 3. This is a repeatable check that unscripted conversations lead to correct, actionable plans, and that nothing changes without the person's click. Every household, figure and phrasing in it is fictional.
 
 - Conversations: [`src/test/eval/conversations.ts`](../src/test/eval/conversations.ts)

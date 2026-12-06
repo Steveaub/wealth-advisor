@@ -6,7 +6,7 @@ export const runtime = 'nodejs';
 
 /**
  * The advisor endpoint. Every guard (same origin, JSON, size, rate limit, consent, credential
- * patterns, Gemini enablement and call cap) runs in the intake route unchanged; this route only
+ * patterns, OpenAI enablement and call cap) runs in the intake route unchanged; this route only
  * decides which answer the person sees and labels it truthfully.
  */
 export async function POST(request: Request) {

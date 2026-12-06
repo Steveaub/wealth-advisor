@@ -65,7 +65,7 @@ export const appStateSchema = z
           .object({
             role: z.enum(['user', 'advisor']),
             text: z.string().max(1800),
-            mode: z.enum(['gemini', 'scripted', 'local']).optional(),
+            mode: z.enum(['gemini', 'openai', 'scripted', 'local']).optional(),
           })
           .strict(),
       )
@@ -74,7 +74,10 @@ export const appStateSchema = z
     consent: z
       .object({
         fictionalOnly: z.boolean(),
+        /** Retired Gemini opt-in: kept so older saved sessions load; always false, never read. */
         provider: z.boolean(),
+        /** Separate OpenAI opt-in; absent in sessions saved before it existed, which means no. */
+        openai: z.boolean().optional(),
         at: z.iso.datetime({ offset: true }).optional(),
       })
       .strict(),

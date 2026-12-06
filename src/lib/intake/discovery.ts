@@ -17,36 +17,26 @@ import {
   debtGoalTradeoff,
   hasAnswer,
 } from './response-selection';
-import { clarifyingQuestion, factProblem, numericToken, oneFieldPerAmount } from './money-meaning';
+import {
+  clarifyingQuestion,
+  factProblem,
+  fieldsNamed,
+  isCorrection,
+  moneyExpressions,
+  numericToken,
+  oneFieldPerAmount,
+} from './money-meaning';
 import { statedTreatment } from './debt-treatment';
+import { askedField, questions, questionTemplate } from './questions';
 
-export const questions: Record<Field | 'goals', string> = {
-  householdNote: 'Who shares your finances or relies on your income?',
-  dependents: 'How many people rely on your income?',
-  incomeType: 'Does your income stay fairly steady, or does it change month to month?',
-  monthlyIncomeCents: 'About how much does your household take home each month, after tax?',
-  monthlyEssentialsCents:
-    'About how much goes to necessities each month, such as housing, groceries and necessary travel?',
-  monthlyCommittedCents:
-    'What other must-pay bills, including minimum debt payments, are not in that amount?',
-  monthlyDiningEntertainmentCents: 'About how much goes to meals out and fun each month?',
-  monthlyDiscretionaryTravelCents: 'How much do you set aside for optional travel each month?',
-  monthlySavingsCents: 'How much do you usually set aside each month?',
-  emergencySavingsCents: 'How much cash is set aside just for emergencies?',
-  eligibleInvestmentsCents:
-    'How much is invested and usable for your future, separate from emergency cash?',
-  debtCents:
-    'What debts would you like us to account for, including a zero balance if there are none?',
-  debtRatePercent: 'What interest rate applies to that debt?',
-  monthlyDebtPaymentCents: 'How much are you paying toward that debt each month?',
-  debtPaymentTreatment: 'Is that debt payment already included in your other bills?',
-  monthlyRetirementSpendingCents:
-    'What monthly lifestyle spending would you like retirement to cover, in today’s dollars?',
-  retirementAge: 'At what age would you like work to become optional?',
-  emergencyTargetMonths: 'How many months of backup cash would feel right for your household?',
-  goals: 'What would you like your money to help you do?',
-};
-export function nextField(input: IntakeRequest): Field | 'goals' {
+export { questions };
+/**
+ * The one figure to ask for next (PR #65): the first in decision order that is neither confirmed
+ * nor waiting for review. Take-home pay and the spending breakdown come first (Today), then
+ * emergency cash and the monthly set-aside (Safety and goal timing), then the rest. `pending`
+ * names figures noted this turn that are not in `input.state` yet.
+ */
+export function nextField(input: IntakeRequest, pending: readonly Field[] = []): Field | 'goals' {
   const c = confirmed(input.state);
   // Retirement goes first only when THIS message is about retirement and it is still unanswered.
   if (
@@ -55,28 +45,53 @@ export function nextField(input: IntakeRequest): Field | 'goals' {
     !hasAnswer(input, 'monthlyRetirementSpendingCents')
   )
     return 'monthlyRetirementSpendingCents';
-  const order: Field[] = [
-    'householdNote',
-    'monthlyIncomeCents',
-    'incomeType',
-    'monthlyEssentialsCents',
-    'monthlyCommittedCents',
-    'monthlyDiningEntertainmentCents',
-    'emergencySavingsCents',
-    'eligibleInvestmentsCents',
-    'debtCents',
-    'monthlySavingsCents',
-    'emergencyTargetMonths',
-  ];
   return (
-    order.find(
+    ORDER.find(
       (f) =>
         c[f] === undefined &&
+        !pending.includes(f) &&
         !input.state.facts.some(
           (p) => p.field === f && ['proposed', 'estimated'].includes(p.status),
         ),
     ) ?? 'goals'
   );
+}
+const ORDER: Field[] = [
+  'monthlyIncomeCents',
+  'monthlyEssentialsCents',
+  'monthlyCommittedCents',
+  'monthlyDiningEntertainmentCents',
+  // Optional travel is asked with the rest of the breakdown; nothing waits on it but Today.
+  'monthlyDiscretionaryTravelCents',
+  'emergencySavingsCents',
+  'monthlySavingsCents',
+  'eligibleInvestmentsCents',
+  'debtCents',
+  'householdNote',
+  'incomeType',
+  'emergencyTargetMonths',
+];
+/** Figures that describe the household rather than its money; asked after the money. */
+export const PROFILE_FIELDS: readonly Field[] = [
+  'householdNote',
+  'incomeType',
+  'emergencyTargetMonths',
+];
+
+export { askedField };
+
+/** Figures the app may ask about, whoever suggests them: the intake order and retirement. */
+const ASKABLE: readonly Field[] = [...ORDER, 'monthlyRetirementSpendingCents', 'retirementAge'];
+
+/**
+ * The one field the app asks about next (PR #65 architectural correction). Gemini may suggest a
+ * field; the app uses the suggestion only when it is a figure the intake asks for and has no
+ * answer yet (confirmed, proposed or estimated). Otherwise the app's own order decides. Either
+ * way the question is that field's template: Gemini's own question text is never asked.
+ */
+export function selectedField(input: IntakeRequest, suggested?: Field | null): Field | 'goals' {
+  if (suggested && ASKABLE.includes(suggested) && !hasAnswer(input, suggested)) return suggested;
+  return nextField(input);
 }
 export { numericToken };
 
@@ -128,6 +143,22 @@ export function proposedFact(
     source: 'user_report',
   };
 }
+/** The app's own goal labels; a model's goal name is never shown (Codex PR #67 finding 2). */
+export const GOAL_LABELS: Record<IntakeGoal['kind'], string> = {
+  home: 'Home purchase',
+  retirement: 'Retirement',
+  education: 'Education',
+  travel: 'Travel',
+  vehicle: 'Vehicle',
+  custom: 'Personal goal',
+};
+/**
+ * A goal's target needs its own evidence: the amount must sit in the same single clause as the
+ * goal's quote. A quote that spans sentences or joined clauses ("I want a home. I have $80,000
+ * invested.") can carry figures that belong to something else, so the goal is kept with its
+ * target unknown, to be asked about, rather than guessed. Structural, not a vocabulary list.
+ */
+const MULTI_CLAUSE = /[.!?;]\s|,\s*(?:and|but|while)\s|\s(?:and|but|while)\s+(?:i|we|my|our)\b/i;
 export function proposedGoal(
   input: IntakeRequest,
   kind: IntakeGoal['kind'],
@@ -153,8 +184,13 @@ export function proposedGoal(
   if (target !== null && kind !== 'retirement') {
     const n = numericToken(target);
     const tokens = evidence.match(/\$?\d[\d,]*(?:\.\d{1,2})?[kKmM]?\b/g) ?? [];
-    if (n === undefined || !tokens.some((t) => numericToken(t) === n)) return null;
-    targetCents = Math.round(n * 100);
+    // An unsupported target leaves the goal itself standing, with the target unknown.
+    if (
+      n !== undefined &&
+      !MULTI_CLAUSE.test(evidence.trim()) &&
+      tokens.some((t) => numericToken(t) === n)
+    )
+      targetCents = Math.round(n * 100);
   }
   return {
     id: randomUUID(),
@@ -173,7 +209,7 @@ const BALANCE_GAP = String.raw`\s*(?:(?:is|are|was|of|at|has|have|holds?|now|cur
 
 export function localDiscovery(
   input: IntakeRequest,
-  reason = 'Gemini is off or unavailable. No new message was sent to Google.',
+  reason = 'AI replies are off or unavailable. No new message was sent to any provider.',
   fallbackReason?: FallbackReason,
 ): IntakeResponse {
   const diagnostic = fallbackReason ? { fallbackReason } : {};
@@ -224,6 +260,35 @@ export function localDiscovery(
       const fact = proposedFact(input, field as Field, raw, m[0]);
       if (fact) facts.push(fact);
     }
+  }
+  // Amounts the labelled patterns did not read (PR #65): each is read by the figure its own
+  // clause names, or, when it is the message's only amount and names none, as the answer to the
+  // question just asked. Only figures not yet confirmed or waiting for review are filled this
+  // way; a change to one goes through a correction. Every amount is still judged by proposedFact.
+  const amounts = moneyExpressions(input.message);
+  const asked = askedField(input);
+  for (const e of amounts) {
+    // Only an amount a pattern turned into a note is taken; a pattern can reach across a
+    // clause ("necessities and have $12,000") and be refused.
+    const covered = facts.some((f) => {
+      const at = input.message.indexOf(f.evidence);
+      return at >= 0 && at <= e.start && e.end <= at + f.evidence.length;
+    });
+    if (covered) continue;
+    const refused = attempts.findIndex((a) => a.evidence.endsWith(e.text));
+    const named = fieldsNamed(e.clause);
+    const lone =
+      amounts.length === 1 && asked?.endsWith('Cents') && !isCorrection(input.message)
+        ? [asked]
+        : [];
+    const candidates = (named.length ? named : lone).filter((f) => !hasAnswer(input, f));
+    if (candidates.length !== 1) continue;
+    // The amount is read in its own clause now: a pattern's refused reading is not asked about.
+    if (refused >= 0) attempts.splice(refused, 1);
+    const evidence = e.clause.trim();
+    attempts.push({ field: candidates[0], raw: e.text, evidence });
+    const fact = proposedFact(input, candidates[0], e.text, evidence);
+    if (fact) facts.push(fact);
   }
   // One occurrence of an amount is one note: never two additive categories (shared with Gemini).
   facts.splice(0, facts.length, ...oneFieldPerAmount(input, facts));
@@ -303,12 +368,12 @@ export function localDiscovery(
       ? 'I’ve made notes for you to review. Until you confirm them, they’re used only in figures marked preliminary. '
       : clarify
         ? ''
-        : 'This local fallback has limited language understanding. You can rephrase or return to this topic when Gemini is available. ';
+        : 'This local fallback has limited language understanding. You can rephrase or return to this topic when AI replies are available. ';
   return {
     mode: 'local',
     ...diagnostic,
     notice: reason,
-    reply: prefix + (clarify ?? questions[nextField(next)]),
+    reply: prefix + (clarify ?? questionTemplate(nextField(next), next.state)),
     facts,
     goals,
   };

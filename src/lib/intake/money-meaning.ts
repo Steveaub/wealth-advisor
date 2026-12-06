@@ -1,6 +1,7 @@
 import type { Fact, Field, IntakeRequest, IntakeState } from './contracts';
 import { sentences, tokens } from './grounding';
 import { BUCKET_WORDS } from './bucket-words';
+import { askedField } from './questions';
 
 /**
  * What each amount in a message means. This is the one place that reads a monetary expression
@@ -348,12 +349,22 @@ export type FactProblem =
   | 'ambiguous'
   /** A balance proposed as emergency cash whose own words do not say it is for emergencies. */
   | 'unclear_bucket'
+  /**
+   * A bare amount, answering a question about each month, proposed as a balance: it may be the
+   * monthly contribution or the balance, so it is asked about (PR #65 architectural correction).
+   */
+  | 'flow_or_balance'
   /** A total ("$4,000 a month in total") proposed as one spending category. */
   | 'total_not_component'
   /** A monthly amount whose own words do not name this category (dropped, never guessed). */
   | 'wrong_category'
   /** An expense the person points back at, already recorded under another category. */
-  | 'already_recorded';
+  | 'already_recorded'
+  /**
+   * Other bills described as a debt payment while a debt payment is already on record: it may be
+   * that same obligation or another one, so the person says which (never matched by amount).
+   */
+  | 'known_debt_payment';
 
 /** The spending categories that are parts of a total, never the total itself. */
 const COMPONENT_FIELDS: readonly string[] = [
@@ -384,6 +395,20 @@ const FIELD_WORDS: Partial<Record<Field, RegExp>> = {
   monthlySavingsCents:
     /\b(?:sav(?:e|es|ed|ing|ings)|set(?:ting)? aside|put (?:aside|away)|invest\w*|contribut\w*)\b/i,
 };
+
+/**
+ * The figures an amount's own clause names (PR #65), for reading volunteered amounts: emergency
+ * cash or investments first (a balance named as one is never a monthly flow), then take-home pay
+ * and each monthly category by its own words. Negated mentions do not count. Whether the amount
+ * can be used as that figure is still judged by `factProblem`.
+ */
+export function fieldsNamed(clause: string): Field[] {
+  const own = clause.replace(INCLUDED, ' ');
+  if (names(own, FOR_EMERGENCIES)) return ['emergencySavingsCents'];
+  if (names(own, BUCKET_WORDS.investments)) return ['eligibleInvestmentsCents'];
+  const monthly = (Object.keys(FIELD_WORDS) as Field[]).filter((f) => names(own, FIELD_WORDS[f]!));
+  return [...(names(own, NET) ? (['monthlyIncomeCents'] as Field[]) : []), ...monthly];
+}
 
 /**
  * "Groceries and eating out come to $800": one amount for several categories named together
@@ -425,9 +450,17 @@ function focusedQuestion(input: Conversation): string {
     .join(' ');
 }
 
-/** Whether this lone amount answers the advisor's question about these words' category. */
-function answersQuestionAbout(input: Conversation, words: RegExp): boolean {
-  return moneyExpressions(input.message).length === 1 && words.test(focusedQuestion(input));
+/**
+ * Whether this lone amount answers the advisor's question about `field` (PR #65 architectural
+ * correction). When the last question was one of the app's templates, only the field that
+ * template selected inherits the amount: "$300." answering the optional-travel question is
+ * travel, never savings, though both are "set aside". Only an older or free-text question,
+ * which selects no field, is still read by its words.
+ */
+function answersQuestionAbout(input: Conversation, field: Field, words: RegExp): boolean {
+  if (moneyExpressions(input.message).length !== 1) return false;
+  const selected = askedField(input);
+  return selected ? selected === field : words.test(focusedQuestion(input));
 }
 
 /**
@@ -477,6 +510,12 @@ export function designates(clause: string, bucket: 'home' | 'emergency'): boolea
 
 type Conversation = Pick<IntakeRequest, 'message' | 'history'> & { state?: IntakeState };
 
+/**
+ * Whether the message corrects something already said ("Actually, it's $15,000"): its amount
+ * belongs to the earlier figure, never to the question just asked (PR #65).
+ */
+export const isCorrection = (message: string) => CORRECTING.test(message);
+
 /** Words that mark a message as correcting something already said. */
 const CORRECTING =
   /\b(?:actually|correction|sorry|i meant|update|instead|rather|changed|went (?:up|down)|is now|now)\b/i;
@@ -488,20 +527,34 @@ const CORRECTING =
  */
 const TAX_TALK = /\btax|\bdeduct|\bwithh[eo]ld|\bgross\b/i;
 
-/** What the question the person is answering already established. */
+/**
+ * What the question the person is answering already established. A template question
+ * establishes exactly its field: a monthly figure's question supplies the month, the take-home
+ * question the after-tax basis, the emergency question the designation, and nothing else
+ * (PR #65 architectural correction). An older or free-text question is read by its words, but
+ * one about each month never designates a balance.
+ */
 function askedFor(input: Conversation) {
+  const selected = askedField(input);
+  const lone = moneyExpressions(input.message).length === 1;
   const asked = input.history.filter((t) => t.role === 'model').at(-1)?.text ?? '';
+  const monthly = selected
+    ? selected.startsWith('monthly')
+    : /\beach month\b|\bper month\b|\ba month\b|\bmonthly\b/i.test(asked);
   return {
-    monthly: /\beach month\b|\bper month\b|\ba month\b|\bmonthly\b/i.test(asked),
+    monthly,
     // A lone amount answering "how much cash is set aside just for emergencies?" is for them.
     // Only a question asks: emergencies named in another sentence are not (Codex PR #62).
     emergency:
-      moneyExpressions(input.message).length === 1 && FOR_EMERGENCIES.test(focusedQuestion(input)),
+      lone &&
+      (selected
+        ? selected === 'emergencySavingsCents'
+        : FOR_EMERGENCIES.test(focusedQuestion(input)) && !monthly),
     // Only a lone amount can be the answer to "what do you take home?".
     net:
-      moneyExpressions(input.message).length === 1 &&
+      lone &&
       !TAX_TALK.test(input.message) &&
-      NET.test(asked),
+      (selected ? selected === 'monthlyIncomeCents' : NET.test(asked)),
   };
 }
 
@@ -664,12 +717,41 @@ function recordedElsewhere(input: Conversation, field: Field, e: MoneyExpression
   );
 }
 
+/** Whether a debt payment is on record, waiting for review or confirmed. */
+function debtPaymentOnRecord(input: Conversation): boolean {
+  return (input.state?.facts ?? []).some(
+    (f) =>
+      f.field === 'monthlyDebtPaymentCents' &&
+      typeof f.value === 'number' &&
+      !['discarded', 'superseded'].includes(f.status),
+  );
+}
+
 /** The first occurrence of an ambiguous amount, to quote back in the question. */
 const ambiguousExpression = (message: string, amount: number) =>
   moneyExpressions(message).find((x) => x.cents === Math.round(amount * 100)) ?? null;
 
-/** Why this amount cannot be this field, or null when its words support it. */
+/**
+ * Why this amount cannot be this field, or null when its words support it. Every monetary
+ * proposal, whoever made it, passes here. The field's own rules give the specific reason first
+ * (a withdrawn note says why); whatever they admit must then meet the evidence contract
+ * (`evidenceProblem`).
+ */
 export function factProblem(
+  input: Conversation,
+  field: Field,
+  amount: number,
+  evidence: string,
+): { problem: FactProblem | null; expression: MoneyExpression | null } {
+  const judged = fieldProblem(input, field, amount, evidence);
+  if (judged.problem || !judged.expression) return judged;
+  return evidenceProblem(input, field, judged.expression)
+    ? { problem: 'wrong_category', expression: judged.expression }
+    : judged;
+}
+
+/** The field's own rules: its period, basis, bucket and category, in the person's words. */
+function fieldProblem(
   input: Conversation,
   field: Field,
   amount: number,
@@ -691,6 +773,17 @@ export function factProblem(
     if (e.period === 'month' || e.period === 'other') return result('flow_as_balance');
     const other: Bucket = bucket === 'emergency' ? 'investments' : 'emergency';
     const own = names(e.clause, bucket === 'emergency' ? FOR_EMERGENCIES : BUCKET_WORDS[bucket]);
+    // A bare amount answering a question about putting money aside each month ("How much do
+    // you set aside for emergencies each month?" → "$500.") is never a balance by inheritance:
+    // it may be the contribution, so it is asked about. The person's own words still decide.
+    // A template selects this only for the monthly set-aside; any other monthly template keeps
+    // the designation question below (PR #65 architectural correction).
+    const selected = askedField(input);
+    const askedMonthlySaving = selected
+      ? selected === 'monthlySavingsCents'
+      : askedFor(input).monthly;
+    if (e.period === null && !own && askedMonthlySaving && !corrects(input, field))
+      return result('flow_or_balance');
     // Money earmarked for a home is never emergency cash or eligible investments, whatever
     // account holds it ("$20,000 in investments earmarked for a home"), Codex PR #55 P1.
     if (names(e.clause, HOME_EARMARK)) return result('wrong_bucket');
@@ -707,12 +800,18 @@ export function factProblem(
     if (
       bucket === 'investments' &&
       !own &&
-      !answersQuestionAbout(input, BUCKET_WORDS.investments) &&
+      !answersQuestionAbout(input, 'eligibleInvestmentsCents', BUCKET_WORDS.investments) &&
       !corrects(input, field)
     )
       return result('unclear_bucket');
     return result(null);
   }
+  // A debt balance is what is owed now: a monthly or yearly amount is a payment, never the debt.
+  if (field === 'debtCents' && (e.period === 'month' || e.period === 'other'))
+    return result('flow_as_balance');
+  // Money put toward retirement is saving, never the spending retirement should cover.
+  if (field === 'monthlyRetirementSpendingCents' && isContribution(e))
+    return result('contribution');
   if (field.startsWith('monthly')) {
     if (e.period !== 'month' && isContribution(e)) return result('contribution');
     // A total is not one of its parts; the engine needs the breakdown, so it is asked for.
@@ -731,15 +830,35 @@ export function factProblem(
     if (
       words &&
       !names(e.clause, words) &&
-      !(answersQuestionAbout(input, words) && !namesAnotherCategory(e.clause, field)) &&
+      !(answersQuestionAbout(input, field, words) && !namesAnotherCategory(e.clause, field)) &&
       !corrects(input, field)
     )
       return result('wrong_category');
     // The same expense already on record under another category is never counted twice.
     if (recordedElsewhere(input, field, e)) return result('already_recorded');
+    // A debt payment on record is never also other bills by the same words (Codex review of
+    // 88b269f): "my car loan payment is $450 a month" after the debt payment was noted may be
+    // that payment again or another one, so the person says which. The amount decides nothing:
+    // a $450 bill that is not described as a debt payment is still other bills.
+    if (
+      field === 'monthlyCommittedCents' &&
+      debtPaymentOnRecord(input) &&
+      !corrects(input, field) &&
+      describedFields(input.message, e).includes('monthlyDebtPaymentCents')
+    )
+      return result('known_debt_payment');
     // One amount for several categories together is never one of them.
     if (COMPONENT_FIELDS.includes(field) && namesSeveral(input.message, e))
       return result('wrong_category');
+    // A repayment ("I pay $300 toward my car loan") is monthly only when its own words say so
+    // or it answers the question about that payment: it is asked about, never assumed (PR #65).
+    if (
+      field === 'monthlyDebtPaymentCents' &&
+      e.period === null &&
+      !corrects(input, field) &&
+      askedField(input) !== field
+    )
+      return result('unclear_period');
     // A short correction of the monthly amount just noted is that same monthly amount (P1b).
     const period = e.period === null && corrects(input, field) ? null : periodProblem(input, e);
     if (period) return result(period);
@@ -749,12 +868,173 @@ export function factProblem(
   return result(null);
 }
 
+/**
+ * The words that describe an amount as each monetary field. A word that is part of a longer name
+ * for another field does not count: a "loan payment" is a payment, not a loan; a "retirement
+ * account" holds savings, it is not spending in retirement.
+ */
+const DESCRIBES: Partial<Record<Field, RegExp>> = {
+  ...FIELD_WORDS,
+  monthlyIncomeCents: new RegExp(
+    `${INCOME.source.replace('|paid', '')}|\\b(?:get|gets|getting|got|am|are|is|be|being)\\s+paid\\b|${NET.source}`,
+    'i',
+  ),
+  emergencySavingsCents: FOR_EMERGENCIES,
+  eligibleInvestmentsCents: BUCKET_WORDS.investments,
+  debtCents:
+    /\b(?:(?:debts?|loans?|credit[- ]cards?|cards?|mortgages?)(?!\s+payments?\b)|owe[sd]?|owing|borrow\w*)\b/i,
+  monthlyRetirementSpendingCents:
+    /\b(?:retir(?:e|ed|ing|ement)\b(?!\s+(?:accounts?|savings|funds?|plans?|contributions?|portfolios?)\b)|work optional)/i,
+};
+
+/**
+ * Words about other money that frame an amount without describing it: "After my loan payment,
+ * my take-home income is $8,500" is income, not a payment. Up to four words after the framing
+ * word, never across a comma; "after tax" is the amount's basis and "after retiring" its time.
+ */
+const FRAMING =
+  /\b(?:after|before|besides|excluding|apart from|other than|not counting|separate from|on top of|in addition to)\b(?!\s+(?:tax(?:es)?|retir))(?:\s+[\w'’&-]+){0,4}/gi;
+
+/** Words of paying or repaying something. */
+const PAYING =
+  /\b(?:pay(?:s|ing|ments?)?|paid|repa(?:y|ys|id|ying|yments?))\b|\btowards?\s+(?:it|that|them|(?:the|my|our|a|this)\s+(?:[\w'’-]+\s+)?(?:card|loan|debt|mortgage|balance)s?)\b/i;
+/** Words naming an actual debt, or the minimum due on one. */
+const A_DEBT =
+  /\b(?:debts?|loans?|credit[- ]cards?|cards?|mortgages?|owe[sd]?|owing|borrow\w*|minimum)\b/i;
+/** Living expenses: a payment for one is that expense, never a debt payment. */
+const LIVING = new RegExp(
+  [
+    FIELD_WORDS.monthlyEssentialsCents!.source,
+    FIELD_WORDS.monthlyDiningEntertainmentCents!.source,
+    FIELD_WORDS.monthlyDiscretionaryTravelCents!.source,
+    String.raw`\b(?:insurance|premiums?|subscriptions?|utilit\w*|phone|internet|electric\w*|childcare|daycare|tuition|gym)\b`,
+  ].join('|'),
+  'i',
+);
+
+/** The debts a payment can be for: a closed list (a payment for anything else is that thing). */
+const DEBT_KIND =
+  /^(?:car|auto|vehicle|student|loans?|debts?|cards?|credit|mortgages?|personal|minimum)$/i;
+/** Words between "payment" and what it is for that do not say what it is for. */
+const PAYMENT_ADJECTIVE = /^(?:monthly|regular|usual|current|required|total|\$[\d,.]+k?)$/i;
+/** Words before "payment" that leave it unnamed ("make a payment", "the payment"). */
+const UNNAMED =
+  /^(?:the|my|our|your|their|his|her|its|this|that|these|those|a|an|each|every|one|any|no|make|makes|made|making|is|are|was|were|be|been|and|or|of|for|in|on|with|to)$/i;
+/** "For" followed by what is paid for; a time or a pronoun ("for the next year", "for it") is not one. */
+const PAID_FOR =
+  /\bfor\s+(?:(?:the|my|our|a|an|his|her|their|your)\s+)?([\w'’-]+)(?:\s+([\w'’-]+))?/gi;
+const NOT_A_THING =
+  /^(?:next|another|now|it|that|them|this|each|every|years?|months?|weeks?|days?|\d[\d,.]*|\$[\d,.]+k?)$/i;
+
+/**
+ * What the payment in this clause is for, by the words attached to it, or null when they do not
+ * say (Codex review of 88b269f). "My club membership payment", "paying $350 for the club" are
+ * for something other than a debt, whatever debt the rest of the sentence mentions; "my car loan
+ * payment" and "paying $300 for my student loan" are debt payments. Debts are a closed list,
+ * so anything else named as the thing paid for is not a debt.
+ */
+function paymentFor(clause: string): 'debt' | 'other' | null {
+  const kinds = new Set<'debt' | 'other'>();
+  const word = (w: string) => w.replace(/[’']s$/i, '').replace(/[^\w$,.-]/g, '');
+  for (const m of clause.matchAll(/\b(?:re)?payments?\b/gi)) {
+    const before = clause.slice(0, m.index).trim().split(/\s+/).map(word).reverse();
+    const named = before.find((w) => w && !PAYMENT_ADJECTIVE.test(w));
+    if (!named || UNNAMED.test(named)) continue;
+    kinds.add(DEBT_KIND.test(named) ? 'debt' : 'other');
+  }
+  if (/\b(?:pay(?:s|ing)?|paid|repa(?:y|ys|id|ying))\b/i.test(clause))
+    for (const m of clause.matchAll(PAID_FOR)) {
+      const [first, second] = [word(m[1]), m[2] ? word(m[2]) : ''];
+      if (NOT_A_THING.test(first)) continue;
+      kinds.add(DEBT_KIND.test(first) || DEBT_KIND.test(second) ? 'debt' : 'other');
+    }
+  return kinds.has('debt') ? 'debt' : kinds.has('other') ? 'other' : null;
+}
+
+/** The sentence of the message that holds this amount. */
+function sentenceOf(message: string, e: MoneyExpression): string {
+  const before = message.slice(0, e.start);
+  const start = Math.max(...['. ', '? ', '! ', '\n'].map((end) => before.lastIndexOf(end))) + 1;
+  const after = message.slice(e.start).search(/[.?!](?:\s|$)/);
+  return message.slice(start, after < 0 ? undefined : e.start + after + 1);
+}
+
+/**
+ * The fields the words describing this one amount name. The nearest words decide: the part of
+ * its clause since the last comma, then its whole clause, then its sentence when that sentence
+ * holds no other amount ("We'd like to retire at 60 and spend about $7,000 a month"). A wider
+ * scope is read only when the nearer one names nothing, so a reference elsewhere ("my car loan
+ * is still outstanding") never outweighs what the amount's own words say. What a total includes
+ * and framing phrases are not descriptions. Saving or contributing is never retirement spending.
+ */
+function describedFields(message: string, e: MoneyExpression): Field[] {
+  const strip = (text: string) => text.replace(INCLUDED, ' ').replace(FRAMING, ' ');
+  const offset = e.clause.indexOf(e.text);
+  const near =
+    offset < 0 ? e.clause : e.clause.slice(e.clause.slice(0, offset).lastIndexOf(',') + 1);
+  const sentence = sentenceOf(message, e);
+  const scopes = [near, e.clause, ...(moneyExpressions(sentence).length === 1 ? [sentence] : [])];
+  let fields: Field[] = [];
+  for (const scope of scopes) {
+    const own = strip(scope);
+    const named = (Object.keys(DESCRIBES) as Field[]).filter((f) => names(own, DESCRIBES[f]!));
+    const saving = named.includes('monthlySavingsCents');
+    fields = named.filter((f) => !(saving && f === 'monthlyRetirementSpendingCents'));
+    if (fields.length) break;
+  }
+  // Money put into investments each month ("$600 a month into my 401(k)") is the monthly
+  // set-aside; the balance it adds to is still asked about separately.
+  if (fields.includes('eligibleInvestmentsCents') && (e.period === 'month' || isContribution(e)))
+    fields = [...new Set([...fields, 'monthlySavingsCents' as Field])];
+  return paymentReading(strip(e.clause), strip(sentence), fields);
+}
+
+/**
+ * What paying words make of an amount (PR #65 audit of ba7e74c). A payment toward a debt is
+ * never that debt's balance. It is a debt payment only when the words link it to an actual debt
+ * ("my car loan payment", "paying $300 a month on a student loan", "we're paying $350 a month
+ * toward it" after the card it pays), and never when they name a living expense: a rent or
+ * insurance payment is that expense, whatever the word "payment" suggests. The sentence may
+ * supply the debt only when the amount's own clause names nothing else and the payment is not
+ * named as being for something else (`paymentFor`): "My club membership payment is $350
+ * monthly, and I still owe on my car loan" is a membership, not the car loan.
+ */
+function paymentReading(clause: string, sentence: string, fields: Field[]): Field[] {
+  if (!names(clause, PAYING)) return fields;
+  const flows = fields.filter((f) => f !== 'debtCents');
+  const otherwiseUnnamed = flows.every((f) => f === 'monthlyCommittedCents');
+  // What the payment's own words say it is for decides; only an unnamed payment ("we pay $350
+  // a month", "toward it") may take its debt from the rest of the sentence.
+  const paidFor = paymentFor(clause);
+  const linked =
+    paidFor === 'debt' ||
+    (paidFor === null &&
+      !names(clause, LIVING) &&
+      (names(clause, A_DEBT) || (otherwiseUnnamed && names(sentence, A_DEBT))));
+  return linked ? [...new Set([...flows, 'monthlyDebtPaymentCents' as Field])] : flows;
+}
+
+/**
+ * The evidence contract every monetary proposal passes, whoever made it (PR #65 Codex reviews of
+ * 736b1ab and 328cd36). An amount whose own words describe a field can only be one of the fields
+ * they describe, even when another field was just asked about. An amount whose words describe
+ * no field can only be the field the app's question selected; after a clarification or any
+ * other question that selects no field, it stays unknown. A correction keeps its own target.
+ */
+function evidenceProblem(input: Conversation, field: Field, e: MoneyExpression): boolean {
+  if (corrects(input, field)) return false;
+  const described = describedFields(input.message, e);
+  return described.length ? !described.includes(field) : askedField(input) !== field;
+}
+
 /** Fields that are added up somewhere (spending, savings, balances): one amount, one of them. */
 const ADDITIVE_FIELDS: readonly string[] = [
   ...COMPONENT_FIELDS,
   'monthlySavingsCents',
   'emergencySavingsCents',
   'eligibleInvestmentsCents',
+  'debtCents',
+  'monthlyDebtPaymentCents',
 ];
 
 /**
@@ -797,12 +1077,18 @@ export function questionFor(
   const stated = adjacent ? `${e.text} ${e.periodText}` : e.text;
   if (problem === 'ambiguous')
     return `You mentioned ${e.text} more than once, for different things. Could you tell me each amount with what it is for and how often it comes up?`;
+  if (problem === 'flow_or_balance')
+    return field === 'eligibleInvestmentsCents'
+      ? `Is ${e.text} what you invest each month, or the total you have invested now?`
+      : `Is ${e.text} what you set aside each month, or the total you have set aside for emergencies now?`;
   if (problem === 'unclear_bucket' && field === 'eligibleInvestmentsCents')
     return `Is the ${e.text} you mentioned emergency savings, investments, home savings, or something else?`;
   if (problem === 'unclear_bucket')
     return `Is the ${e.text} you mentioned set aside just for emergencies, or is it for something else, like a home or investments?`;
   if (problem === 'already_recorded')
     return `You’ve already told me about that expense, so I’ve kept it as it was recorded. If ${stated} is a separate expense, what is it for?`;
+  if (problem === 'known_debt_payment')
+    return `Is ${stated} the debt payment you already gave me, or a different bill? If it’s that same payment, tell me whether it’s already included in your other bills. If it’s a different bill, tell me what it’s for.`;
   if (problem === 'total_not_component')
     return `Is ${stated} all of your spending, or only necessities? I use necessities, other required bills, meals out and fun, and travel separately.`;
   if (field === 'income' || field === 'monthlyIncomeCents') {
@@ -825,8 +1111,10 @@ export const ASK_ABOUT: readonly FactProblem[] = [
   'unclear_basis',
   'ambiguous',
   'unclear_bucket',
+  'flow_or_balance',
   'total_not_component',
   'already_recorded',
+  'known_debt_payment',
 ];
 
 /**

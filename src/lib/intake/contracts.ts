@@ -111,7 +111,10 @@ export const requestSchema = z
      */
     advisor: advisorStateSchema.optional(),
     consent: z.literal(true),
-    providerConsent: z.boolean(),
+    /** Retired Gemini opt-in, still accepted from older clients; ignored by every route. */
+    providerConsent: z.boolean().optional(),
+    /** The OpenAI opt-in: the only consent that lets a message reach a provider. */
+    openaiConsent: z.boolean().optional(),
   })
   .strict();
 export type IntakeRequest = z.infer<typeof requestSchema>;
@@ -138,11 +141,12 @@ export const fallbackReasonSchema = z.enum([
   'invalid_json',
   'schema_mismatch',
   'unsafe_advice',
+  'budget_cap',
 ]);
 export type FallbackReason = z.infer<typeof fallbackReasonSchema>;
 export const responseSchema = z
   .object({
-    mode: z.enum(['gemini', 'local']),
+    mode: z.enum(['gemini', 'openai', 'local']),
     intent: intentSchema.optional(),
     fallbackReason: fallbackReasonSchema.optional(),
     notice: z.string().max(500),

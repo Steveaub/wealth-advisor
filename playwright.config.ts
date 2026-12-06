@@ -19,7 +19,13 @@ export default defineConfig({
     command: 'npm run start',
     url: 'http://127.0.0.1:3000',
     // Many journeys share one test server; the deployed demo keeps its default of 20 a minute.
-    env: { ADVISOR_RATE_LIMIT_PER_MINUTE: '200' },
+    // Live providers stay off whatever a developer's .env.local says: tests never make paid
+    // calls (process variables win over .env files in Next.js).
+    env: {
+      ADVISOR_RATE_LIMIT_PER_MINUTE: '200',
+      OPENAI_INTAKE_ENABLED: 'false',
+      OPENAI_API_KEY: '',
+    },
     reuseExistingServer: false,
     timeout: 60000,
   },

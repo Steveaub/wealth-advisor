@@ -1,13 +1,13 @@
 import { contextForRequest, contextText } from '@/lib/advisor/engine-context';
 import { MAX_REQUEST_BYTES } from '@/lib/advisor/state-wire';
 import { requestSchema, type IntakeRequest } from '@/lib/intake/contracts';
-import { converseIntake } from '@/lib/intake/gemini';
+import { converseOpenAI, openaiEnabled, openaiMaxCalls } from '@/lib/intake/openai';
 import { localDiscovery } from '@/lib/intake/discovery';
 import { readText } from '@/lib/intake/http';
 import { containsSensitive } from '@/lib/profile/facts';
 export const runtime = 'nodejs';
 /**
- * Every piece of text that could be forwarded to Gemini: the message, the conversation history
+ * Every piece of text that could be forwarded to a model: the message, the conversation history
  * and the profile context (evidence quotes, text values, goal names, turn ids). The shared
  * detector runs on each before anything leaves the server.
  */
@@ -102,7 +102,7 @@ export async function POST(request: Request) {
     );
   }
   if (
-    /\b\d{3}-\d{2}-\d{4}\b|AIza[\w-]{30,}|BEGIN (?:RSA )?PRIVATE KEY|(?:password|api.key)\s*[:=]/i.test(
+    /\b\d{3}-\d{2}-\d{4}\b|AIza[\w-]{30,}|\bsk-[\w-]{20,}|BEGIN (?:RSA )?PRIVATE KEY|(?:password|api.key)\s*[:=]/i.test(
       JSON.stringify(input),
     ) ||
     outboundText(input).some(containsSensitive)
@@ -114,31 +114,46 @@ export async function POST(request: Request) {
       },
       400,
     );
-  const live =
-    input.providerConsent &&
-    process.env.GEMINI_INTAKE_ENABLED === 'true' &&
-    process.env.GEMINI_FREE_TIER_CONFIRMED === 'true' &&
-    Boolean(process.env.GEMINI_API_KEY);
-  if (live && (active >= 1 || liveRequests >= 30)) {
+  // OpenAI is the only live provider (Gemini retired, docs/DECISIONS.md F-23), and only in the
+  // advisor chat, only when enabled on this server and only with the person's OpenAI opt-in.
+  // Otherwise nothing leaves the server and the local advisor answers. The older /intake page
+  // is local-only.
+  const openaiRoute = openaiEnabled() && url.pathname === '/api/advisor';
+  if (!openaiRoute)
+    return reply(
+      localDiscovery(
+        input,
+        'Local mode: no AI provider is enabled here. No message sent to any provider.',
+        'not_configured',
+      ),
+    );
+  if (input.openaiConsent !== true)
+    return reply(
+      localDiscovery(
+        input,
+        'Local mode: OpenAI replies need your separate OpenAI opt-in. No message sent to OpenAI.',
+        'no_provider_consent',
+      ),
+    );
+  const cap = openaiMaxCalls();
+  if (active >= 1 || liveRequests >= cap) {
     const reason = active >= 1 ? 'busy' : 'call_cap';
     console.warn(`[intake] local fallback: ${reason}`);
     return reply(
       localDiscovery(
         input,
         reason === 'busy'
-          ? 'Another Gemini request is still running. Local fallback; no paid model used.'
-          : 'This server process reached its 30-call Gemini demo limit; restart it to reset. Local fallback; no paid model used.',
+          ? `Another OpenAI request is still running. Local fallback; no paid model used.`
+          : `This server process reached its ${cap}-call OpenAI demo limit; restart it to reset. Local fallback; no paid model used.`,
         reason,
       ),
     );
   }
   try {
-    if (live) {
-      liveRequests++;
-      active++;
-    }
-    return reply(await converseIntake(input, request.signal));
+    liveRequests++;
+    active++;
+    return reply(await converseOpenAI(input, request.signal));
   } finally {
-    if (live) active--;
+    active--;
   }
 }

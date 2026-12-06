@@ -28,6 +28,7 @@ export interface Quantity {
 }
 export type ProseAdjustment =
   | 'ungrounded_number'
+  | 'model_figure'
   | 'embedded_question'
   | 'guarantee_claim'
   | 'repeated_question'
@@ -35,6 +36,7 @@ export type ProseAdjustment =
   | 'unsupported_cashflow_claim'
   | 'action_claim'
   | 'contradicts_answer'
+  | 'dangling_lead_in'
   | 'invariant_failed';
 
 /** The illustrative withdrawal assumption the freedom engine applies (FINANCIAL_RULES). */
@@ -499,6 +501,22 @@ export function contradictsAnswer(sentence: string): boolean {
   return claimsInability(sentence) || DURATION.test(sentence);
 }
 
+/** Units whose meaning depends on a category (dollars, percent, months, years, ages). */
+const FINANCIAL_UNITS: readonly Unit[] = ['usd', 'percent', 'months', 'years', 'age'];
+export const hasFinancialFigure = (sentence: string) =>
+  quantities(sentence).some((q) => FINANCIAL_UNITS.includes(q.unit));
+/**
+ * Any number at all: a digit or a written number word ("eighty", "twelve", "a hundred"),
+ * whatever word follows it. Used where model prose may carry no figures (OpenAI beta): the
+ * unit is not guessed, so new slang ("eighty grand", "12 large") needs no new rule. "one" is
+ * left out because it is mostly not a quantity ("one step", "no one").
+ */
+const NUMBER_WORD = new RegExp(
+  `\\b(?:${[...Object.keys(SMALL).filter((w) => w !== 'one'), 'hundred', ...Object.keys(SCALE)].join('|')})\\b`,
+  'i',
+);
+export const hasAnyNumber = (sentence: string) => /\d/.test(sentence) || NUMBER_WORD.test(sentence);
+
 const multiset = (qs: Quantity[]) => qs.map((q) => `${q.text.trim()}|${q.unit}|${q.period}`).sort();
 
 /**
@@ -513,17 +531,35 @@ export function boundProse(
   // Unknown unless the caller passes the deterministic status, so claims are dropped by default.
   // `answered`: the app adds its own answer line for this question, so a model sentence that
   // says it cannot work the answer out, or gives its own duration, contradicts it and is dropped.
-  options: { cashflow?: CashflowStatus; actions?: ActionState; answered?: boolean } = {},
+  // `figures: 'none'`: no financial figure in model prose at all, even a correct one, because a
+  // right number can still be attributed to the wrong category (private-beta rule, OpenAI).
+  options: {
+    cashflow?: CashflowStatus;
+    actions?: ActionState;
+    answered?: boolean;
+    figures?: 'grounded' | 'none';
+  } = {},
 ): string {
   const cashflow = options.cashflow ?? 'incomplete';
   const actions = options.actions ?? NO_ACTIONS;
-  const kept = sentences(text).filter((s) => {
+  const all = sentences(text);
+  const ok = all.map((s) => {
     const p =
-      options.answered && contradictsAnswer(s.text)
-        ? 'contradicts_answer'
-        : problem(s.text, sources, cashflow, actions);
+      options.figures === 'none' && hasAnyNumber(s.text)
+        ? 'model_figure'
+        : options.answered && contradictsAnswer(s.text)
+          ? 'contradicts_answer'
+          : problem(s.text, sources, cashflow, actions);
     if (p) adjustments.add(p);
     return p === null;
+  });
+  // A lead-in ("the order is usually:") whose following sentence was dropped, or that ends the
+  // text, introduces nothing; it is dropped too rather than left hanging.
+  const kept = all.filter((s, i) => {
+    if (!ok[i]) return false;
+    if (!/:\s*$/.test(s.text) || ok[i + 1]) return true;
+    adjustments.add('dangling_lead_in');
+    return false;
   });
   const output = kept
     .map((s) => s.text)

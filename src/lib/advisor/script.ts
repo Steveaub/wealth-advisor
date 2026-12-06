@@ -1,4 +1,5 @@
 import type { FactField, Period } from '@/lib/profile/facts';
+import { HOME_TARGET_QUESTION, questions } from '@/lib/intake/questions';
 import { answerTopic } from '@/lib/intake/response-selection';
 import type { AdvisorTurn, ProposedFact, ProposedGoal } from './contracts';
 
@@ -23,7 +24,15 @@ interface Step {
   /** The goal's kind; home unless stated. */
   goalKind?: 'home' | 'retirement';
   intents?: AdvisorTurn['intents'];
+  /**
+   * The one question that ends the reply (PR #65). With the person's records it is the next
+   * missing figure (see `scriptedTurn`); this text is used without them.
+   */
+  ask?: string;
 }
+
+/** Chooses the one question for a reply from the person's records; null asks nothing. */
+export type NextQuestion = (pending: readonly FactField[]) => string | null;
 
 export const HOME_GOAL_ID = 'goal:home';
 export const RETIREMENT_GOAL_ID = 'goal:retirement';
@@ -34,7 +43,8 @@ export const GOLDEN_SCRIPT: readonly Step[] = [
     id: 'goal',
     message: "We'd love to buy a home in about three years. We've saved $15k toward it.",
     reply:
-      "A home in about three years, with $15k already saved toward it. I've noted that for you to review. To see how it fits: what comes in each month after tax, and what goes out on necessities, other bills, meals out and travel?",
+      "A home in about three years, with $15k already saved toward it. I've noted that for you to review. To see how it fits, I'll ask about your money one figure at a time.",
+    ask: questions.monthlyIncomeCents,
     goal: {
       targetInMonths: 36,
       savedCents: 1_500_000,
@@ -47,7 +57,8 @@ export const GOLDEN_SCRIPT: readonly Step[] = [
     message:
       'We take home $8,500 a month. Necessities are $4,000 including $2,200 rent, other bills are $500 for the car payment, and we spend $1,000 on meals out and fun and $700 on travel.',
     reply:
-      'Thanks. $8,500 coming in, and necessities, other bills, meals out and travel are ready for you to review. Next: how much emergency cash and investments do you have, what would a year without work cost, and how much can you set aside each month?',
+      'Thanks. $8,500 coming in, and necessities, other bills, meals out and travel are ready for you to review.',
+    ask: questions.emergencySavingsCents,
     facts: [
       {
         field: 'takeHomeIncome',
@@ -99,8 +110,8 @@ export const GOLDEN_SCRIPT: readonly Step[] = [
     id: 'balances',
     message:
       'We have $12,000 in emergency savings and $90,000 invested. A year without work would cost $100,000. We owe $18,000 on the car, and that payment is already in the $500. We can set aside $1,500 a month.',
-    reply:
-      'Got it. Once you confirm these, Today, Safety and Freedom fill in. For the home: how much will the down payment and closing take, and what would owning cost each month?',
+    reply: 'Got it. Once you confirm these, Today, Safety and Freedom fill in.',
+    ask: HOME_TARGET_QUESTION,
     facts: [
       { field: 'emergencySavings', value: 1_200_000, evidence: '$12,000 in emergency savings' },
       { field: 'eligibleInvestments', value: 9_000_000, evidence: '$90,000 invested' },
@@ -411,7 +422,7 @@ const UNSURE =
  * affirmative saved amount; anything ambiguous is asked about instead. Any other dollar figure
  * in the message is left to structured extraction (returns null).
  */
-function openingHomeGoal(message: string, turnId: string): AdvisorTurn | null {
+function openingHomeGoal(message: string, turnId: string, next?: NextQuestion): AdvisorTurn | null {
   // Same-length apostrophe normalization: indices still point into the original for evidence.
   const text = message.replace(/[‘’]/g, "'");
   const wish = HOME_WISH.exec(text);
@@ -443,17 +454,34 @@ function openingHomeGoal(message: string, turnId: string): AdvisorTurn | null {
     ...(savedCents !== null ? { savedCents } : {}),
     evidence: message.slice(start, end),
   };
+  // One question (PR #65): the timing when it is missing; then home savings that were mentioned
+  // but not affirmed (asked, never assumed); else the next missing money figure.
+  const money = when && !mentioned;
+  const ask = !when
+    ? 'When would you like to buy?'
+    : mentioned
+      ? "If you've already saved toward it, tell me how much."
+      : next
+        ? next([])
+        : questions.monthlyIncomeCents;
   const reply = [
     `A home${when ? ` ${when[2]}` : ''}${savedText ? `, with ${savedText} already saved toward it` : ''}. I've noted that for you to review.`,
-    ...(when ? [] : ['When would you like to buy?']),
-    ...(savedText ? [] : ["If you've already saved toward it, tell me how much."]),
-    'To see how it fits: what comes in each month after tax, and what goes out on necessities, other bills, meals out and travel?',
+    ...(money ? ["To see how it fits, I'll ask about your money one figure at a time."] : []),
+    ...(ask ? [ask] : []),
   ].join(' ');
   return turn(turnId, reply, [], goal, [{ type: 'ask', field: 'takeHomeIncome' }]);
 }
 
-/** The scripted reply for `message`, or null when the script does not cover it. */
-export function scriptedTurn(message: string, turnId: string): AdvisorTurn | null {
+/**
+ * The scripted reply for `message`, or null when the script does not cover it. `next` picks the
+ * one question from the person's records, so a figure already confirmed or waiting for review is
+ * never asked for again; without it each reply ends with its own fixed question.
+ */
+export function scriptedTurn(
+  message: string,
+  turnId: string,
+  next?: NextQuestion,
+): AdvisorTurn | null {
   const said = normalize(message);
   const step = [...GOLDEN_SCRIPT, ...EMERGENCY_SCRIPT, ...RETIREMENT_SCRIPT].find(
     (s) => normalize(s.message) === said,
@@ -464,11 +492,13 @@ export function scriptedTurn(message: string, turnId: string): AdvisorTurn | nul
     const facts = step.facts?.filter((f) => evidence(f.evidence));
     if (facts?.length !== step.facts?.length || (step.goal && !evidence(step.goal.evidence)))
       return null;
-    return turn(turnId, step.reply, step.facts, step.goal, step.intents, step.goalKind);
+    const ask = step.ask && (next ? next(step.facts?.map((f) => f.field) ?? []) : step.ask);
+    const reply = ask ? `${step.reply} ${ask}` : step.reply;
+    return turn(turnId, reply, step.facts, step.goal, step.intents, step.goalKind);
   }
   // A question about the home ("When can we buy the house?") is answered from the engine view,
   // never taken as a new home goal.
-  const opening = answerTopic(message) ? null : openingHomeGoal(message, turnId);
+  const opening = answerTopic(message) ? null : openingHomeGoal(message, turnId, next);
   if (opening) return opening;
   const correction = message.match(/^\s*actually,? (necessities are \$(\d[\d,]*(?:\.\d{1,2})?))/i);
   if (correction)

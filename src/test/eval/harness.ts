@@ -33,9 +33,11 @@ import {
  * accept a step or record a contribution, and that is checked after every turn.
  */
 
-export type Mode = 'local' | 'gemini';
+/** `openai` serves the same recorded model replies through the OpenAI transport. */
+/** Local fallback, or the AI provider (OpenAI; Gemini was retired) with recorded replies. */
+export type Mode = 'local' | 'openai';
 
-/** The model's structured reply, exactly as Gemini would return it (see gemini.ts `extracted`). */
+/** The model's structured reply, as the shared checks read it (see gemini.ts `extracted`). */
 export interface ModelReply {
   intent: 'current_finances' | 'answer_question' | 'intake' | 'resume_intake';
   intentEvidence: string;
@@ -196,7 +198,8 @@ export interface Conversation {
   expect: Expectation;
   /** Mode-specific expectations replace the shared ones field by field. */
   local?: Expectation;
-  gemini?: Expectation;
+  /** Expectations for the AI-provider run (recorded model replies through OpenAI). */
+  ai?: Expectation;
 }
 
 export type Critical =
@@ -216,6 +219,8 @@ export interface Result {
   /** Final engine view, for reporting. */
   context: AdvisorContext;
   replies: string[];
+  /** The app state at the end, as the browser saves it (for save-and-reload checks). */
+  app: AppState;
 }
 
 const NOW = new Date('2026-11-02T12:00:00Z');
@@ -294,7 +299,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
   let app = dispatch(c.start?.() ?? emptyAppState(), {
     type: 'consent',
     fictionalOnly: true,
-    provider: mode === 'gemini',
+    openai: mode === 'openai',
   });
   const startIds = new Set(app.ledger.map((f) => f.id));
   let customAmount: number | null = null;
@@ -318,7 +323,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
         })),
         state: toIntakeState(app.ledger, app.goals),
         consent: true,
-        providerConsent: app.consent.provider,
+        openaiConsent: app.consent.openai === true,
       },
       app,
       customAmount,
@@ -504,7 +509,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
   const want: Expectation = {
     ...(c.truth ? { facts: c.truth } : {}),
     ...c.expect,
-    ...(mode === 'local' ? c.local : c.gemini),
+    ...(mode === 'local' ? c.local : c.ai),
   };
   if (want.recommendation === 'oracle') want.recommendation = oracle(c.truth ?? {});
   const failed = score(app, context, want, startIds);
@@ -576,6 +581,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
     failed,
     context,
     replies,
+    app,
   };
 }
 

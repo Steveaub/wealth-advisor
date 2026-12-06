@@ -7,6 +7,7 @@ import { DEFAULT_ASSUMPTIONS } from '@/lib/finance/assumptions';
 import { engineSnapshot } from '@/lib/finance/snapshot';
 import { JORDAN_PLAN_START, jordanHomeGoal, jordanLedger } from '@/lib/golden/jordan';
 import { emptyState, type IntakeResponse } from '@/lib/intake/contracts';
+import { questions } from '@/lib/intake/questions';
 import { confirmFact, proposeFact, type FinancialFact } from '@/lib/profile/facts';
 import { toPlanningInputs } from '@/lib/profile/planning';
 import { resolveFacts } from '@/lib/profile/resolve';
@@ -127,24 +128,23 @@ describe('mode selection and labels (spec §4.6)', () => {
     expect(MODE_LABELS[t.mode]).toBe('Scripted demo advisor');
   });
 
-  it('a failed Gemini request falls back to the script with its reason shown', () => {
+  it('a failed OpenAI request falls back to the script with its reason shown', () => {
     const t = advisorTurn(
       { ...local, fallbackReason: 'timeout' },
-      { message, turnId: 't', providerConsent: true },
+      { message, turnId: 't', openaiConsent: true },
     );
     expect(t).toMatchObject({ mode: 'scripted', fallbackReason: 'timeout' });
-    expect(t.notice).toMatch(/Gemini timed out; switched to the scripted demo advisor/);
+    expect(t.notice).toMatch(/The AI model timed out; switched to the scripted demo advisor/);
     expect(t.notice).toMatch(/No AI model wrote this reply/);
   });
 
-  it('an unscripted message stays local; Gemini answers stay Gemini', () => {
+  it('an unscripted message stays local; OpenAI answers stay OpenAI', () => {
     expect(
       advisorTurn(local, { message: 'Hello there', turnId: 't', providerConsent: false }).mode,
     ).toBe('local');
     expect(
-      advisorTurn({ ...local, mode: 'gemini' }, { message, turnId: 't', providerConsent: true })
-        .mode,
-    ).toBe('gemini');
+      advisorTurn({ ...local, mode: 'openai' }, { message, turnId: 't', openaiConsent: true }).mode,
+    ).toBe('openai');
   });
 });
 
@@ -156,18 +156,18 @@ describe('/api/advisor', () => {
       headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const payload = (message: string, providerConsent = false) => ({
+  const payload = (message: string, openaiConsent = false) => ({
     message,
     turnId: 't1',
     history: [],
     state: emptyState(),
     consent: true,
-    providerConsent,
+    openaiConsent,
   });
 
   it('runs the whole golden script with no API key, labeled scripted', async () => {
     vi.resetModules();
-    vi.stubEnv('GEMINI_API_KEY', '');
+    vi.stubEnv('OPENAI_API_KEY', '');
     const { POST } = await import('@/app/api/advisor/route');
     for (const step of GOLDEN_SCRIPT) {
       const res = await POST(request(payload(step.message, true)));
@@ -208,7 +208,9 @@ describe('opening home goal in natural words (Antigravity UX review of d22d94e)'
     expect(turn.facts).toEqual([]);
     expect(message).toContain(goal.evidence);
     expect(turn.intents).toEqual([{ type: 'ask', field: 'takeHomeIncome' }]);
-    expect(turn.reply).toMatch(/already saved toward it, tell me how much/);
+    // PR #65: one question, take-home pay; savings toward the home can be added any time.
+    expect(turn.reply).toContain(questions.monthlyIncomeCents);
+    expect(turn.reply.match(/\?/g)).toHaveLength(1);
   });
 
   it('keeps a stated saved amount and asks for a missing timeframe', () => {
@@ -238,7 +240,7 @@ describe('opening home goal in natural words (Antigravity UX review of d22d94e)'
 
   it('the golden opening message is unchanged', () => {
     const turn = scriptedTurn(golden.message, 't0')!;
-    expect(turn.reply).toBe(golden.reply);
+    expect(turn.reply).toBe(`${golden.reply} ${golden.ask}`);
     expect(turn.goals[0]).toMatchObject({
       targetInMonths: 36,
       savedCents: 1_500_000,

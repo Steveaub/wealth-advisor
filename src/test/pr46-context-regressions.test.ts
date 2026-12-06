@@ -18,7 +18,7 @@ const withQuestion = (text: string) => () => ({
 });
 const incomeQuestion = 'About how much does your household take home each month, after tax?';
 
-for (const mode of ['local', 'gemini'] as Mode[]) {
+for (const mode of ['local', 'openai'] as Mode[]) {
   describe(`${mode}: user qualifiers override the preceding question`, () => {
     for (const message of [
       'Actually my monthly income is $9000. That is before taxes.',
@@ -181,7 +181,7 @@ for (const account of [
             reported: 50_000,
           },
         },
-        'gemini',
+        'openai',
         vitestDriver,
       );
       expect(result.failed).toEqual([]);

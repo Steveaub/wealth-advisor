@@ -41,13 +41,14 @@ const PROMPTS: { label: string; hint: string; icon: keyof typeof ICONS; text: st
  */
 export function Landing({
   consent,
-  provider,
+  openai,
   onConsent,
   onStart,
 }: {
   consent: boolean;
-  provider: boolean;
-  onConsent: (fictionalOnly: boolean, provider: boolean) => void;
+  /** The OpenAI opt-in. */
+  openai: boolean;
+  onConsent: (fictionalOnly: boolean, openai: boolean) => void;
   /** `message` is the person's first message, sent as soon as the chat opens. */
   onStart: (entry: Entry, message?: string) => void;
 }) {
@@ -115,7 +116,7 @@ export function Landing({
           type="checkbox"
           checked={consent}
           data-testid={TEST_IDS.fictionalConsent}
-          onChange={(e) => onConsent(e.target.checked, e.target.checked && provider)}
+          onChange={(e) => onConsent(e.target.checked, e.target.checked && openai)}
         />
         <span>
           I’ll use fictional details only. This demo is not for real financial information.
@@ -144,26 +145,27 @@ export function Landing({
         </button>
       </p>
       <details>
-        <summary>Optional: use Gemini for the conversation</summary>
+        <summary>Optional: use AI for the conversation</summary>
         <p className={styles.muted}>
           Without this opt-in (or with no key on the server), replies come from a labeled demo
           advisor, never presented as AI. Your session is kept only in this browser.
         </p>
         <p className={styles.muted}>
           With this opt-in, your fictional messages, recent conversation, profile notes and the
-          app’s calculated figures and plan steps are sent to Google’s Gemini API, whose
-          unpaid-service terms may allow product improvement and human review. Clearing here cannot
-          recall what was already sent. Never enter real names, account numbers or credentials.{' '}
+          app’s calculated figures and plan steps are sent to OpenAI’s API. Each AI reply is labeled
+          OpenAI, and you can turn the opt-in off later in the chat. Clearing here cannot recall
+          what was already sent. Never enter real names, account numbers or credentials.{' '}
           <Link href="/privacy">Demo data notice</Link>
         </p>
         <label className={styles.check}>
           <input
             type="checkbox"
-            checked={provider}
+            checked={openai}
             disabled={!consent}
+            data-testid={TEST_IDS.openaiConsent}
             onChange={(e) => onConsent(consent, e.target.checked)}
           />
-          <span>Allow sending this fictional conversation to Gemini.</span>
+          <span>Allow sending this fictional conversation to OpenAI.</span>
         </label>
       </details>
     </section>

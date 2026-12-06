@@ -1,5 +1,4 @@
-import { conversationRequest } from '@/lib/conversation';
-import { converse } from '@/lib/conversation/ai';
+import { conversationRequest, discover } from '@/lib/conversation';
 export const runtime = 'nodejs';
 const MAX_BYTES = 6000;
 const WINDOW_MS = 60_000;
@@ -69,7 +68,9 @@ export async function POST(request: Request): Promise<Response> {
         400,
       );
     clearTimeout(bodyTimer);
-    return response(await converse(input.data));
+    // Local-only: this legacy endpoint never calls a model. OpenAI is reached only through the
+    // advisor pipeline (/api/advisor) and its consent, spending and hosted-access controls.
+    return response(discover(input.data));
   } catch (error) {
     void reader.cancel().catch(() => {});
     if (error instanceof Error && error.message === 'BODY_TIMEOUT')

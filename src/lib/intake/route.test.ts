@@ -62,11 +62,13 @@ it('returns honest no-store local fallback and rate limits this process', async 
   for (let i = 0; i < 19; i++) await POST(request());
   expect((await POST(request())).status).toBe(429);
 });
-it('caps live requests per process and never silently retries', async () => {
+it('caps live OpenAI requests per process and never silently retries', async () => {
   vi.resetModules();
-  vi.stubEnv('GEMINI_INTAKE_ENABLED', 'true');
-  vi.stubEnv('GEMINI_FREE_TIER_CONFIRMED', 'true');
-  vi.stubEnv('GEMINI_API_KEY', 'test-only-gemini-key');
+  vi.stubEnv('OPENAI_INTAKE_ENABLED', 'true');
+  vi.stubEnv('OPENAI_API_KEY', 'test-only-openai-key');
+  vi.stubEnv('OPENAI_MAX_CALLS', '30');
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'info').mockImplementation(() => {});
   const fetch = vi
     .fn()
     .mockImplementation(() => Promise.resolve(new Response('limited', { status: 429 })));
@@ -75,7 +77,9 @@ it('caps live requests per process and never silently retries', async () => {
   const { POST } = await import('@/app/api/intake/route');
   for (let i = 0; i < 31; i++) {
     if (i === 20) vi.mocked(Date.now).mockReturnValue(1060001);
-    await POST(request(JSON.stringify({ ...payload(), providerConsent: true })));
+    // OpenAI is reachable only from the advisor chat's path.
+    const r = request(JSON.stringify({ ...payload(), openaiConsent: true }));
+    await POST(new Request(r.url.replace('/api/intake', '/api/advisor'), r));
   }
   expect(fetch).toHaveBeenCalledTimes(30);
   vi.restoreAllMocks();

@@ -40,6 +40,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 };
 
 /** One line per conversation and mode: "pass" or the sorted failure types. */
+/** The committed baseline covers the local and OpenAI (recorded replies) runs. */
 export type Baseline = Record<string, Record<Mode, string>>;
 
 export function outcome(r: Result): string {
@@ -50,7 +51,7 @@ export function outcome(r: Result): string {
 
 export function baseline(results: readonly Result[]): Baseline {
   const out: Baseline = {};
-  for (const r of results) (out[r.id] ??= { local: '', gemini: '' })[r.mode] = outcome(r);
+  for (const r of results) (out[r.id] ??= { local: '', openai: '' })[r.mode] = outcome(r);
   return out;
 }
 

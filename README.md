@@ -6,9 +6,9 @@ A responsive financial-planning MVP that translates hypothetical finances into l
 
 Current review target: **`release/fictional-demo-rc`**. See the [release-candidate report](docs/RELEASE_CANDIDATE.md) for integrated validation (91 unit/API and 24 browser checks), preserved PR order, known risks and preview prerequisites. No public deployment or main merge is implied.
 
-## Gemini intake milestone (development branch)
+## Conversational AI
 
-`/intake` adds a reviewable conversational profile on `feat/gemini-conversational-intake`. Gemini stays disabled until secure credentials and current unpaid/free-tier eligibility are verified; no paid-model fallback. Mocked acceptance and local fallback require no key. See [setup, consent boundaries and Windows walkthrough](docs/GEMINI_INTAKE.md). PR #29 and the original prototype branches are preserved; no deployment is implied.
+OpenAI is the only live conversational provider, behind a server flag and each person's OpenAI opt-in; see [docs/OPENAI_INTAKE.md](docs/OPENAI_INTAKE.md). Gemini was retired (DECISIONS F-23); its history stays in Git and on `feat/gemini-conversational-intake`. Scripted and local modes need no key. The older `/intake` page is local-only.
 
 ## Develop
 

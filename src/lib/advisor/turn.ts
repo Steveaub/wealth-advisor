@@ -16,25 +16,34 @@ import {
   validateRequests,
   type ModelRequest,
 } from './requests';
-import { scriptedTurn } from './script';
+import { scriptedTurn, type NextQuestion } from './script';
+import { TO_INTAKE } from './context';
+import { nextField, PROFILE_FIELDS } from '@/lib/intake/discovery';
+import { HOME_TARGET_QUESTION, questionTemplate } from '@/lib/intake/questions';
+import { emptyState, type Field } from '@/lib/intake/contracts';
+import type { FactField } from '@/lib/profile/facts';
 import { locateFact, requestExpression } from '@/lib/intake/money-meaning';
 import { CONFIRMED_BASIS, answerLine, answerTopic } from '@/lib/intake/response-selection';
 import { proposalsFrom } from '@/components/advisor/advisor-bridge';
 import { homeGoalDetails } from './home-details';
 import { createAppReducer, defaultDeps, letterId, type StoreState } from '@/lib/state/reducer';
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
-  not_configured: 'Gemini is not set up on this server',
-  busy: 'Gemini was busy',
-  call_cap: "Gemini reached this server's demo call limit",
-  rate_limited: 'Gemini was rate-limited',
-  timeout: 'Gemini timed out',
-  network: 'Gemini could not be reached',
+  no_provider_consent: 'AI replies need your opt-in for the provider this server uses',
+  not_configured: 'No AI model is set up on this server',
+  busy: 'The AI model was busy',
+  call_cap: "The AI model reached this server's demo call limit",
+  budget_cap: "The AI model reached this server's spending limit",
+  rate_limited: 'The AI model was rate-limited',
+  timeout: 'The AI model timed out',
+  network: 'The AI model could not be reached',
 };
 
 type TurnRequest = {
   message: string;
   turnId: string;
-  providerConsent: boolean;
+  providerConsent?: boolean;
+  /** The separate OpenAI opt-in. */
+  openaiConsent?: boolean;
   advisor?: object;
   /** The conversation so far and the notes on record, for corrections (P1b). */
   history?: IntakeRequest['history'];
@@ -227,20 +236,44 @@ function withAnswer(turn: AdvisorTurn, request: TurnRequest, now: Date): Advisor
 }
 
 /**
- * Chooses what answers a turn after the intake route has applied every guard: Gemini when it
- * actually answered; otherwise the scripted advisor for scripted messages; otherwise the local
+ * The next question for a scripted reply (PR #65): the first money figure neither confirmed nor
+ * waiting for review, counting this turn's notes; once those are known, the home's cost if no
+ * home goal has one yet; otherwise none. Never a figure already supplied.
+ */
+function nextQuestion(request: TurnRequest): NextQuestion {
+  const state = request.state ?? emptyState();
+  return (pending: readonly FactField[]) => {
+    const fields = pending.flatMap((f): Field[] => (TO_INTAKE[f] ? [TO_INTAKE[f]] : []));
+    const f = nextField(
+      { message: request.message, history: request.history ?? [], state } as IntakeRequest,
+      fields,
+    );
+    if (f !== 'goals' && !PROFILE_FIELDS.includes(f)) return questionTemplate(f, state);
+    const priced = state.goals.some(
+      (g) =>
+        g.kind === 'home' &&
+        g.targetCents !== null &&
+        !['discarded', 'superseded'].includes(g.status),
+    );
+    return priced ? null : HOME_TARGET_QUESTION;
+  };
+}
+
+/**
+ * Chooses what answers a turn after the intake route has applied every guard: the AI provider
+ * (OpenAI; 'gemini' only in tests of the retired transport) when it actually answered; otherwise the scripted advisor for scripted messages; otherwise the local
  * fallback. Action requests (accept, report, compare, try an amount, choose an option) come only
  * from the deterministic local parser in every mode, never from the model, and are then
  * validated against the engine view; the person still confirms each one with a click.
- * A fallback from a requested Gemini call keeps its reason and says so in the notice.
+ * A fallback from a requested OpenAI call keeps its reason and says so in the notice.
  */
 export function advisorTurn(
   intake: IntakeResponse,
   request: TurnRequest,
   now = new Date(),
 ): AdvisorTurn {
-  if (intake.mode === 'gemini')
-    return withAnswer(
+  if (intake.mode === 'gemini' || intake.mode === 'openai') {
+    const turn = withAnswer(
       withCorrections(
         withHomeDetails(parsedRequests(fromIntake(intake, now), request), request),
         request,
@@ -248,9 +281,18 @@ export function advisorTurn(
       request,
       now,
     );
-  const reason = request.providerConsent ? intake.fallbackReason : undefined;
-  // The scripted guided journeys (and the frozen demo) keep their fixed replies.
-  const scripted = scriptedTurn(request.message, request.turnId);
+    // The notes the person will be asked to review: schema field names and goal kinds only.
+    const names = (xs: readonly string[]) => (xs.length ? xs.join(',') : 'none');
+    console.info(
+      `[advisor] ${turn.mode} notes shown: facts=${names(turn.facts.map((f) => f.field))} goals=${names(turn.goals.map((g) => g.kind))}`,
+    );
+    return turn;
+  }
+  // A fallback is explained only to someone who asked for an AI provider.
+  const reason = request.openaiConsent ? intake.fallbackReason : undefined;
+  // The scripted guided journeys keep their fixed replies; each ends with one question, the
+  // next figure missing from the person's records (PR #65).
+  const scripted = scriptedTurn(request.message, request.turnId, nextQuestion(request));
   if (!scripted) {
     const local = fromIntake(reason ? intake : { ...intake, fallbackReason: undefined }, now);
     return withAnswer(
@@ -263,6 +305,6 @@ export function advisorTurn(
   return {
     ...scripted,
     fallbackReason: reason,
-    notice: `${REASON_TEXT[reason] ?? 'Gemini could not answer'}; switched to the scripted demo advisor. No AI model wrote this reply.`,
+    notice: `${REASON_TEXT[reason] ?? 'The AI model could not answer'}; switched to the scripted demo advisor. No AI model wrote this reply.`,
   };
 }

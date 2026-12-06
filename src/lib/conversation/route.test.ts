@@ -89,3 +89,32 @@ describe('conversation API boundary', () => {
     expect(status).toBe(429);
   });
 });
+
+describe('legacy endpoint is local-only (Codex finding 3)', () => {
+  it('never calls OpenAI, whatever the old settings, the new OpenAI settings or the opt-in', async () => {
+    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'true');
+    vi.stubEnv('AI_API_KEY', 'test-only-legacy-key');
+    vi.stubEnv('OPENAI_INTAKE_ENABLED', 'true');
+    vi.stubEnv('OPENAI_API_KEY', 'test-only-openai-key');
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    vi.resetModules();
+    const { POST } = await import('@/app/api/conversation/route');
+    for (const aiConsent of [undefined, false, true]) {
+      const r = await POST(
+        new Request('http://localhost:3000/api/conversation', {
+          method: 'POST',
+          headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+          body: JSON.stringify({ message: 'My income is variable.', consent: true, aiConsent }),
+        }),
+      );
+      expect(r.status).toBe(200);
+      const body = await r.json();
+      expect(body.mode).toBe('demo');
+      expect(body.claims.length).toBeGreaterThan(0);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+});

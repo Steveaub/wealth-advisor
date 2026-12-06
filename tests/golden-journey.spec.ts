@@ -4,7 +4,7 @@ import { TEST_IDS as T } from '../src/lib/testids';
 
 /**
  * The founder walkthrough (spec §10) as one golden journey, run on desktop and at phone width,
- * with no Gemini key. Figures are the golden values of spec §2.2–2.3.
+ * with no AI provider key. Figures are the golden values of spec §2.2–2.3.
  */
 const step = (id: string) => GOLDEN_SCRIPT.find((s) => s.id === id)!.message;
 
@@ -165,15 +165,17 @@ test('finances-first: blank travel is preliminary, never zero; same figures once
   await expect(page.getByTestId(T.freedomBlocked)).toBeVisible();
 });
 
-test('scripted replies are never labeled AI, even when Gemini was requested', async ({ page }) => {
+test('scripted replies are never labeled AI, even when OpenAI was requested', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId(T.fictionalConsent).check();
-  await page.getByText('Optional: use Gemini for the conversation').click();
-  await page.getByLabel('Allow sending this fictional conversation to Gemini.').check();
+  await page.getByText('Optional: use AI for the conversation').click();
+  await page.getByTestId(T.openaiConsent).check();
+  // Gemini retired: no Gemini opt-in is offered.
+  await expect(page.getByText(/Gemini/)).toHaveCount(0);
   await page.getByTestId(T.startWithGoal).click();
   await send(page, step('goal'));
   await expect(page.getByTestId(T.modeNotice).last()).toContainText(
     'switched to the scripted demo advisor',
   );
-  await expect(page.getByTestId(T.modeBadge).filter({ hasText: 'Gemini' })).toHaveCount(0);
+  await expect(page.getByTestId(T.modeBadge).filter({ hasText: /Gemini|OpenAI/ })).toHaveCount(0);
 });

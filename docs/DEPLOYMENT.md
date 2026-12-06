@@ -16,9 +16,9 @@ For a **private founder preview**, follow [FOUNDER_PREVIEW.md](FOUNDER_PREVIEW.m
 
 Do not rebuild a directory while its previous production process remains running: old manifests can reference removed asset chunks. Stop only the processes you started, build, and restart. Browser tests launch a fresh server and require port 3000 free.
 
-## Optional AI follow-ups
+## AI replies
 
-Configure server-only `AI_API_KEY` securely and permit `api.openai.com` egress. Use an environment binding that can be sent via HTTPS to that destination; never a browser variable. Before setting `AI_FOLLOWUP_ENABLED=true` on an Internet-facing service, install host/gateway distributed rate limits and abuse/cost controls. The app's shared 60/minute in-memory limit is a single-instance demo ceiling, not user authentication. Each user must separately opt in; otherwise deterministic fallback remains available. Verify actual model responses/fallbacks and current provider terms before reporting AI connectivity.
+The legacy AI follow-up (`AI_FOLLOWUP_ENABLED`, `AI_API_KEY`) was removed; `/api/conversation` is local-only. OpenAI is used only by the advisor chat and stays off on deployments until `OPENAI_HOSTED_ACCESS_CONFIRMED=true` (see `docs/OPENAI_INTAKE.md`).
 
 ## Real-account pilot gates (not satisfied)
 

@@ -9,6 +9,8 @@ export const TEST_IDS = {
   startWithNumbers: 'start-with-numbers',
   loadDemoHousehold: 'load-demo-household',
   fictionalConsent: 'fictional-consent',
+  openaiConsent: 'openai-consent',
+  chatOpenaiConsent: 'chat-openai-consent',
   modeBadge: 'mode-badge',
   modeNotice: 'mode-notice',
   // Steps 2–6 · chat and review
