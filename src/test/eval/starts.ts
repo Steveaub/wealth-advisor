@@ -21,7 +21,7 @@ import { play } from './harness';
 const NOW = new Date('2026-11-02T12:00:00Z');
 
 function discovery(script: (typeof JOURNEY_SCRIPTS)['home'], steps = 2): AppState {
-  let app = play(emptyAppState(), { type: 'consent', fictionalOnly: true, provider: false });
+  let app = play(emptyAppState(), { type: 'consent', fictionalOnly: true });
   let n = 0;
   const letter = (k: number) => String.fromCharCode(97 + k);
   const id = (p: string) => {

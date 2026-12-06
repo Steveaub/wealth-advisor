@@ -8,7 +8,7 @@
 - **Server:** Next.js route handlers/server functions for MVP; dedicated backend only when genuine operational separation is needed.
 - **Financial rules package:** pure TypeScript functions; explicit typed inputs/outputs, version numbers, no LLM arithmetic.
 - **Persistence:** Initial fictional data in code; optional Supabase PostgreSQL with Auth/RLS once persistence is justified; avoid collecting sensitive customer data prematurely.
-- **AI integration:** server-only gateway, provider-agnostic interface, structured outputs validated by schema, bounded retrieval of minimum necessary user context.
+- **AI integration:** server-only gateway, structured outputs validated by schema, bounded retrieval of minimum necessary user context. OpenAI is the sole live conversational provider (Gemini retired, DECISIONS F-23): `src/lib/intake/openai.ts` is the transport; every reply passes the shared checks in `fromModelReply` (`src/lib/intake/gemini.ts`, name kept for history); scripted and local modes need no provider. See `docs/OPENAI_INTAKE.md`.
 - **Financial data APIs:** small server-side read-only adapter contracts, with Plaid (banking/transactions) and SnapTrade (brokerage holdings) as *initial candidates to verify*, not assumed universal providers. Use sandbox fixtures before enabling real accounts; normalize data before it reaches calculators or AI.
 - **CI/testing:** GitHub Actions; Vitest for financial rules, Playwright for main journey, lint/typecheck/dependency checks.
 - **Deploy:** Vercel or equivalent; preview deployments gated, production separated; no secret tokens in the browser.

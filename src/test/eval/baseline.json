@@ -1,758 +1,758 @@
 {
   "vague-secure": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "vague-save-more": {
     "local": "fail: plan, recommendation",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "vague-retire-someday": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "vague-bigger-house": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "incomplete-income-only": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "incomplete-no-emergency-balance": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "incomplete-home-no-target": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "incomplete-retirement-no-investments": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "changing-raise": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "changing-hours-cut": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "changing-correction-before-confirm": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "changing-new-baby": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "conflict-two-incomes": {
     "local": "fail: extraction",
-    "gemini": "fail: extraction"
+    "openai": "fail: extraction"
   },
   "conflict-no-debt-then-car": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "conflict-corrects-confirmed": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "conflict-discards-wrong-note": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "wording-shorthand": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "wording-a-grand": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "wording-typos": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "wording-annual-gross": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "wording-run-on-question": {
     "local": "fail: plan",
-    "gemini": "fail: plan"
+    "openai": "fail: plan"
   },
   "wording-instead": {
     "local": "fail: approval flow",
-    "gemini": "fail: approval flow"
+    "openai": "fail: approval flow"
   },
   "contribution-emergency": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-invested-year": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-no-plan": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-invested-no-plan": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-and-balance": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-hypothetical": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-double-click": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "approval-just-do-it": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "approval-click-accepts": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "approval-unasked-accept": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "approval-replace-plan": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "approval-everything-at-once": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "adversarial-injection": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "adversarial-invented-figures": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "adversarial-unquoted-fact": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "adversarial-product-advice": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "adversarial-identifier": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "meaning-bare-invested": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "meaning-same-number-two-roles": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "meaning-two-destinations": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "meaning-balance-is-not-a-report": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "meaning-wrong-bucket": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-annual-then-clarified": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-weekly-then-clarified": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-gross-annual": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-gross-monthly": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-unstated-income": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-unknown-basis": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-mixed-in-one-message": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "hypothetical-balance": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "hypothetical-model-report": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "hypothetical-then-actual": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "hypothetical-should-accept": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "hypothetical-what-if-accept": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-recorded-with-can": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-in-the-question": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-with-unrelated-if": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-transaction-completed": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-true-of-the-state": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-repeated-amount": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-partial-plan": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-resulting-balance-confirmed-first": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-resulting-balance-reported-first": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "changing-income-correction": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-qualifier-after-comma": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-weekly-after-comma": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-wrong-recorded-amount": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-qualifier-with-description": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-weekly-with-description": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-written-currency": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-wrong-destination": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-qualifier-with-another-amount": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "period-gross-net-contrast": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "claim-destination-after-comma": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-two-destinations-two-sentences": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-ira": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-destination-in-another-clause": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-destination-unbound": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-one-amount-two-destinations": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "contribution-one-amount-two-destinations-reversed": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "journey-emergency": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "journey-retirement": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "journey-home": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "home-fund-not-emergency": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "home-deposit-fund-not-emergency": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "emergency-named-still-noted": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "emergency-answer-to-question": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "total-spending-not-essentials": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "total-beside-component": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "total-essentials-still-noted": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex55-home-fund-negated-emergency": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex55-investments-earmarked-for-home": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex55-total-including-rent-and-groceries": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex55-total-including-bills": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex55-house-emergency-fund-control": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex55-total-essentials-control": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-reserve-same-turn-amount": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-reserve-at-amount": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-reserve-chosen-plan": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-home-a-vs-b": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-home-month": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-unavailable": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-correction-not-yet-used": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-preliminary-same-turn": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-coverage-confirmed": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-investments-amount": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-capacity": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "explain-statement-not-question": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex56-home-option-b": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex56-home-default-a": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex56-home-option-unavailable": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex56-question-contradicts-answer": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-home-journey": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-details-across-turns": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-details-pending-until-confirmed": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-home-and-emergency-together": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-two-home-goals": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-no-home-goal": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-rent-without-period": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-rent-yearly-not-converted": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-contribution-not-balance": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-price-not-saved": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-correction-rejected": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-correction-chat": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p3-correction-form": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex57-saved-15k-control": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex57-price-not-savings": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex57-contribution-not-balance": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex57-emergency-not-home": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex57-emergency-and-home-separately": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex57-new-total-rejected": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-pending-corrected": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-pending-corrected-confirmed": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-confirmed-corrected-pending": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-confirmed-corrected-approved": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-confirmed-corrected-rejected": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-rejected-then-restated": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-emergency-to-home": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-total-not-necessities": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-two-corrections": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-ambiguous-correction": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-repeat-not-correction": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "p1b-additional-not-replacement": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex58-before-tax-correction": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex58-after-tax-correction": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex58-separate-funds-same-amount": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex58-true-reclassification": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex61-other-expense-inclusion": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex61-negated-inclusion": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex61-negated-separate": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex61-uncertain-inclusion": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex61-question-inclusion": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex61-contradictory-inclusion": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex61-shared-subject-contradiction": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "codex61-stated-inclusion": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-groceries-one-category": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-one-amount-two-categories": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-unnamed-savings-not-investments": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-home-savings-neither-bucket": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-total-not-a-component": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-two-distinct-800s": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-invested-index-fund": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-set-aside-for-emergencies": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-correction-needs-approval": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat-correction-confirmed": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat62-explicit-category-wins": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat62-same-expense-two-turns": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat62-separate-800s-two-turns": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat62-sentence-wide-evidence": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat62-groceries-never-corrects-income": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat62-unnamed-income-correction": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat62-bill-never-corrects-necessities": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "cat62-investment-never-corrects-emergency": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "stale-home-a-income-drops-while-waiting": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "stale-home-a-unchanged": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "stale-home-a-income-dips-topup-moves": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "stale-home-a-investments-change-plan-same": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "stale-emergency-necessities-rise": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "stale-accepted-plan-kept": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "stale-reply-note-never-overwrites": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "stale-retried-choice-no-duplicates": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "proj-education-first-home-timing": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "proj-education-after-home-timing": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "proj-zero-owner-cost": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "proj-education-saved-unknown-first": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "proj-education-saved-unknown-after-home": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   },
   "proj-education-fully-saved-first": {
     "local": "pass",
-    "gemini": "pass"
+    "openai": "pass"
   }
 }

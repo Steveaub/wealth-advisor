@@ -41,7 +41,7 @@ const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
 type TurnRequest = {
   message: string;
   turnId: string;
-  providerConsent: boolean;
+  providerConsent?: boolean;
   /** The separate OpenAI opt-in. */
   openaiConsent?: boolean;
   advisor?: object;
@@ -260,12 +260,12 @@ function nextQuestion(request: TurnRequest): NextQuestion {
 }
 
 /**
- * Chooses what answers a turn after the intake route has applied every guard: Gemini when it
- * actually answered; otherwise the scripted advisor for scripted messages; otherwise the local
+ * Chooses what answers a turn after the intake route has applied every guard: the AI provider
+ * (OpenAI; 'gemini' only in tests of the retired transport) when it actually answered; otherwise the scripted advisor for scripted messages; otherwise the local
  * fallback. Action requests (accept, report, compare, try an amount, choose an option) come only
  * from the deterministic local parser in every mode, never from the model, and are then
  * validated against the engine view; the person still confirms each one with a click.
- * A fallback from a requested Gemini call keeps its reason and says so in the notice.
+ * A fallback from a requested OpenAI call keeps its reason and says so in the notice.
  */
 export function advisorTurn(
   intake: IntakeResponse,
@@ -289,8 +289,7 @@ export function advisorTurn(
     return turn;
   }
   // A fallback is explained only to someone who asked for an AI provider.
-  const reason =
-    request.providerConsent || request.openaiConsent ? intake.fallbackReason : undefined;
+  const reason = request.openaiConsent ? intake.fallbackReason : undefined;
   // The scripted guided journeys keep their fixed replies; each ends with one question, the
   // next figure missing from the person's records (PR #65).
   const scripted = scriptedTurn(request.message, request.turnId, nextQuestion(request));

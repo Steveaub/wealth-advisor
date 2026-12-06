@@ -188,7 +188,7 @@ const BALANCE_GAP = String.raw`\s*(?:(?:is|are|was|of|at|has|have|holds?|now|cur
 
 export function localDiscovery(
   input: IntakeRequest,
-  reason = 'Gemini is off or unavailable. No new message was sent to Google.',
+  reason = 'AI replies are off or unavailable. No new message was sent to any provider.',
   fallbackReason?: FallbackReason,
 ): IntakeResponse {
   const diagnostic = fallbackReason ? { fallbackReason } : {};
@@ -347,7 +347,7 @@ export function localDiscovery(
       ? 'I’ve made notes for you to review. Until you confirm them, they’re used only in figures marked preliminary. '
       : clarify
         ? ''
-        : 'This local fallback has limited language understanding. You can rephrase or return to this topic when Gemini is available. ';
+        : 'This local fallback has limited language understanding. You can rephrase or return to this topic when AI replies are available. ';
   return {
     mode: 'local',
     ...diagnostic,

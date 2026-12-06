@@ -111,8 +111,9 @@ export const requestSchema = z
      */
     advisor: advisorStateSchema.optional(),
     consent: z.literal(true),
-    providerConsent: z.boolean(),
-    /** Separate opt-in for OpenAI; the Gemini opt-in above never authorizes it. */
+    /** Retired Gemini opt-in, still accepted from older clients; ignored by every route. */
+    providerConsent: z.boolean().optional(),
+    /** The OpenAI opt-in: the only consent that lets a message reach a provider. */
     openaiConsent: z.boolean().optional(),
   })
   .strict();

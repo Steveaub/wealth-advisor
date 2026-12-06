@@ -20,7 +20,6 @@ export function FinancialIntake() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [message, setMessage] = useState('');
   const [consent, setConsent] = useState(false);
-  const [providerConsent, setProviderConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('No model call has been made.');
   const [error, setError] = useState('');
@@ -49,10 +48,7 @@ export function FinancialIntake() {
     setMessage('');
     setError('');
     setConsent(false);
-    setProviderConsent(false);
-    setNotice(
-      'Cleared from this page. Previously sent messages cannot be recalled from Google; provider terms apply.',
-    );
+    setNotice('Cleared from this page.');
   }
   async function send() {
     if (!consent || busy || !message.trim()) return;
@@ -89,7 +85,6 @@ export function FinancialIntake() {
               .map((g) => ({ ...g, evidence: g.evidence.slice(0, 240) })),
           },
           consent: true,
-          providerConsent,
         }),
       });
       if (!response.ok)
@@ -165,21 +160,15 @@ export function FinancialIntake() {
             notes separate until you review them.
           </p>
           <details className={styles.assumptions}>
-            <summary>Before using Gemini: data handling</summary>
+            <summary>Data handling</summary>
             <p>
-              With your separate opt-in, your fictional messages, recent conversation and active
-              profile notes go to Google’s Gemini API. Google’s unpaid-service terms may allow
-              product improvement and human review; do not send real financial details, names,
-              account numbers or secrets. This is not a private financial vault. Google controls its
-              processing/retention; clearing here cannot delete what has already been sent. Hosting
-              may retain request metadata. No request-body logging or server profile storage is
-              implemented here.
+              This older page answers with the local, limited script only: no message is sent to any
+              AI provider. Do not enter real financial details, names, account numbers or secrets.
+              Hosting may retain request metadata. No request-body logging or server profile storage
+              is implemented here.
             </p>
             <p>
-              <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
-                Google Gemini API terms
-              </a>{' '}
-              · <Link href="/privacy">Demo data notice</Link>
+              <Link href="/privacy">Demo data notice</Link>
             </p>
           </details>
           <label className={styles.toggle}>
@@ -189,28 +178,9 @@ export function FinancialIntake() {
               onChange={(e) => {
                 cancel();
                 setConsent(e.target.checked);
-                if (!e.target.checked) setProviderConsent(false);
               }}
             />
             I will use fictional details only and consent to process them in this demo.
-          </label>
-          <label className={styles.toggle}>
-            <input
-              type="checkbox"
-              checked={providerConsent}
-              disabled={!consent}
-              onChange={(e) => {
-                cancel();
-                setProviderConsent(e.target.checked);
-                setNotice(
-                  e.target.checked
-                    ? 'Google processing allowed for future messages, if the server is enabled and free-tier verified.'
-                    : 'Google processing paused. Previously sent messages cannot be recalled.',
-                );
-              }}
-            />
-            I understand Google’s unpaid-service data handling and allow sending this fictional
-            conversation and profile to Gemini.
           </label>
           <div aria-label="Conversation" role="log" aria-live="polite">
             {turns.length === 0 ? (
@@ -221,13 +191,7 @@ export function FinancialIntake() {
             ) : (
               turns.map((t, i) => (
                 <div key={i} className={styles.advisor}>
-                  <strong>
-                    {t.role === 'user'
-                      ? 'You'
-                      : t.mode === 'gemini'
-                        ? 'Gemini · AI intake'
-                        : 'Local fallback · limited script'}
-                  </strong>
+                  <strong>{t.role === 'user' ? 'You' : 'Local fallback · limited script'}</strong>
                   <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t.text}</p>
                 </div>
               ))

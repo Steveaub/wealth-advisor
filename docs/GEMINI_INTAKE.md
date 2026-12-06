@@ -1,5 +1,7 @@
 # Gemini conversational intake — fictional milestone
 
+> **Retired (December 6, 2026, DECISIONS F-23).** Gemini is no longer used by any route; OpenAI is the only live provider ([OPENAI_INTAKE.md](OPENAI_INTAKE.md)). This page is kept as history.
+
 Branch `feat/gemini-conversational-intake`, based on PR #30 at `3ca7c68f716696f6b5a78ee33884f8a30a605932`. Product basis: PR #31's [planning framework](https://github.com/Steveaub/wealth-advisor/blob/2c3ce86d082fcd99d95594109052b2ca035db1dc/docs/WEALTH_ADVISOR_PLANNING_FRAMEWORK.md), financial rules and release gates. PRs #29–#31, main and provider integration branches remain unchanged; no merge or deployment. `/intake` is the new experience; `/prototype` and `/` remain available.
 
 ## What is implemented

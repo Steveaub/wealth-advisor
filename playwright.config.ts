@@ -25,8 +25,6 @@ export default defineConfig({
       ADVISOR_RATE_LIMIT_PER_MINUTE: '200',
       OPENAI_INTAKE_ENABLED: 'false',
       OPENAI_API_KEY: '',
-      GEMINI_INTAKE_ENABLED: 'false',
-      GEMINI_API_KEY: '',
     },
     reuseExistingServer: false,
     timeout: 60000,

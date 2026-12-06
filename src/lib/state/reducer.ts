@@ -53,7 +53,7 @@ export type AppAction =
   | { type: 'hydrate'; state: AppState; notices?: string[] }
   | { type: 'notice'; text: string }
   | { type: 'dismissNotice'; index: number }
-  | { type: 'consent'; fictionalOnly: boolean; provider: boolean; openai?: boolean }
+  | { type: 'consent'; fictionalOnly: boolean; openai?: boolean }
   | { type: 'loadDemo' }
   | { type: 'recordManual'; entries: ManualEntry[] }
   | { type: 'proposeFacts'; facts: ProposedFact[] }
@@ -133,7 +133,7 @@ export const defaultDeps: StoreDeps = {
 
 export const MAX_EVENTS = 1000;
 export const CLEARED_NOTICE =
-  'Everything on this device was cleared. Messages already processed by Gemini cannot be recalled.';
+  'Everything on this device was cleared. Messages already sent to an AI provider cannot be recalled.';
 
 export function initialStore(): StoreState {
   return { app: emptyAppState(), notices: [], hydrated: false };
@@ -178,10 +178,10 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
         ...app,
         consent: {
           fictionalOnly: action.fictionalOnly,
-          // Provider opt-ins never outlive the fictional-data agreement. Each provider has its
-          // own: a Gemini opt-in never authorizes OpenAI. An action that does not mention
-          // OpenAI keeps the current OpenAI choice.
-          provider: action.fictionalOnly && action.provider,
+          // The OpenAI opt-in never outlives the fictional-data agreement; an action that does
+          // not mention OpenAI keeps the current choice. `provider` was the retired Gemini
+          // opt-in: kept in the saved shape for older sessions, always cleared, never read.
+          provider: false,
           openai: action.fictionalOnly && (action.openai ?? app.consent.openai ?? false),
           ...(action.fictionalOnly ? { at: now.toISOString() } : {}),
         },

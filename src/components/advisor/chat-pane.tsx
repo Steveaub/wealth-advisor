@@ -122,7 +122,6 @@ export function ChatPane({
             history,
             state: toIntakeState(app.ledger, app.goals),
             consent: true,
-            providerConsent: app.consent.provider,
             openaiConsent: app.consent.openai === true,
           },
           app,
@@ -278,7 +277,6 @@ export function ChatPane({
               dispatch({
                 type: 'consent',
                 fictionalOnly: consent,
-                provider: app.consent.provider,
                 openai: e.target.checked,
               })
             }

@@ -13,7 +13,7 @@ import { vitestDriver } from './eval/vitest-driver';
  * PR #65: progressive intake. The advisor asks one missing, decision-relevant figure at a time,
  * reads a short answer against the question it just asked, takes every figure volunteered in one
  * message, never asks again for a figure confirmed or waiting for review, and never reads a
- * missing figure as $0. Every figure is fictional; Gemini replies are recorded, never live.
+ * missing figure as $0. Every figure is fictional; model replies are recorded, never live.
  */
 
 const m = (reply: Partial<ModelReply>): ModelReply => ({
@@ -76,26 +76,18 @@ function confirmed(entries: ManualEntry[]): () => AppState {
 
 const results = new Map<string, Awaited<ReturnType<typeof run>>>();
 const key = (id: string, mode: Mode) => `${id}:${mode}`;
-const MODES: Mode[] = ['local', 'gemini', 'openai'];
+const MODES: Mode[] = ['local', 'openai'];
 
 /**
- * PR #67 integration: every recorded-model case below also runs through the OpenAI route, with
- * the same recorded replies in OpenAI's envelope. Each returns the Gemini result for the section's
- * own assertions; the pair is compared at the end of the file (same outcome, same replies).
+ * Every recorded-model case below runs through the OpenAI route (the only AI provider; Gemini
+ * was retired), with the recorded replies in OpenAI's envelope. Results are kept by case id for
+ * the cross-section checks at the end of the file.
  */
-type Twin = {
-  id: string;
-  gemini: Awaited<ReturnType<typeof run>>;
-  openai: Awaited<ReturnType<typeof run>>;
-};
-const TWINS: Twin[] = [];
+const AI_RUNS = new Map<string, Awaited<ReturnType<typeof run>>>();
 async function runAI(c: Conversation): Promise<Awaited<ReturnType<typeof run>>> {
-  const gemini = await run(c, 'gemini', vitestDriver);
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-  const openai = await run(c, 'openai', vitestDriver);
-  TWINS.push({ id: c.id, gemini, openai });
-  return gemini;
+  const r = await run(c, 'openai', vitestDriver);
+  AI_RUNS.set(c.id, r);
+  return r;
 }
 
 const PROGRESSIVE: Conversation[] = [
@@ -468,7 +460,7 @@ describe('PR #65: the app selects the question; Gemini only suggests a field', (
         emptyAppState(),
         ...(entries.length ? [{ type: 'recordManual' as const, entries }] : []),
         { type: 'addTurn', role: 'user', text: 'I want to work on my financial plan.' },
-        { type: 'addTurn', role: 'advisor', text: `Thanks. ${question}`, mode: 'gemini' },
+        { type: 'addTurn', role: 'advisor', text: `Thanks. ${question}`, mode: 'openai' },
       );
   const cases: Conversation[] = [
     // Multi-figure model questions, with and without a suggested field.
@@ -1916,19 +1908,12 @@ describe('one known debt payment is never also other bills (route → confirmati
 });
 
 describe('PR #67: the OpenAI route keeps every #65 and #66 outcome (recorded replies)', () => {
-  it('gives the same outcome, replies, notes and confirmations as Gemini, case by case', () => {
-    expect(TWINS.length).toBeGreaterThan(100);
-    const differ = TWINS.filter(
-      (t) =>
-        JSON.stringify([t.openai.critical, t.openai.failed, t.openai.replies]) !==
-          JSON.stringify([t.gemini.critical, t.gemini.failed, t.gemini.replies]) ||
-        JSON.stringify(t.openai.app.ledger.map((f) => [f.field, f.value, f.status])) !==
-          JSON.stringify(t.gemini.app.ledger.map((f) => [f.field, f.value, f.status])),
-    ).map((t) => t.id);
-    expect(differ).toEqual([]);
-    expect(TWINS.every((t) => t.openai.critical.length === 0 && t.openai.failed.length === 0)).toBe(
-      true,
-    );
+  it('every recorded #65 and #66 case passes through the OpenAI route', () => {
+    expect(AI_RUNS.size).toBeGreaterThan(100);
+    const failing = [...AI_RUNS]
+      .filter(([, r]) => r.critical.length || r.failed.length)
+      .map(([id]) => id);
+    expect(failing).toEqual([]);
   });
 
   /**
@@ -1937,9 +1922,9 @@ describe('PR #67: the OpenAI route keeps every #65 and #66 outcome (recorded rep
    * the OpenAI run. Replace them with Codex's exact cases if they differ.
    */
   const openaiRun = (id: string) => {
-    const t = TWINS.find((x) => x.id === id);
-    expect(t, id).toBeDefined();
-    return t!.openai;
+    const r = AI_RUNS.get(id);
+    expect(r, id).toBeDefined();
+    return r!;
   };
   it('reconstructed Codex case 1: OpenAI’s own question text is never shown', () => {
     const r = openaiRun('take-home-save');

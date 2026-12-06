@@ -32,46 +32,32 @@ export default function Privacy() {
           quotes they were noted from), so the advisor can ask about what is still missing and
           explain your figures. The server does not store profiles or messages in a database and
           does not log their contents; its logs hold only content-free diagnostics, such as why it
-          fell back from Gemini. Nothing the advisor proposes is used until you confirm it.
+          fell back from OpenAI. Nothing the advisor proposes is used until you confirm it.
         </p>
-        <h2>Who answers: scripted, local or AI (Gemini or OpenAI)</h2>
+        <h2>Who answers: scripted, local or AI (OpenAI)</h2>
         <p>
-          Every advisor reply is labeled with what produced it. Without a Gemini opt-in, or when the
-          server has no Gemini key, replies come from the scripted demo advisor (pre-written replies
-          for this fictional walkthrough; no AI model is used) or from a local rule-based fallback.
-          Neither is presented as AI. If Gemini was requested but could not answer, the reply says
-          so and names the reason. The figures you see always come from the app’s own calculations,
-          never from model text.
-        </p>
-        <h2>Optional Gemini opt-in</h2>
-        <p>
-          Only after your separate opt-in, and only when the operator has enabled Gemini and
-          verified its free tier, are your fictional message, recent conversation, active profile
-          notes and the app’s calculated figures and plan steps sent on to Google’s Gemini API.
-          Google’s unpaid-service terms may permit product improvement and human review; do not send
-          real financial or personal details. Provider processing and retention follow Google’s
-          terms. “Clear everything” cannot recall data already sent to Google. The older, unlinked
-          /intake page sends the same data under the same consent.
+          Every advisor reply is labeled with what produced it. Without the OpenAI opt-in, or when
+          the operator has not enabled OpenAI, replies come from the scripted demo advisor
+          (pre-written replies for this fictional walkthrough; no AI model is used) or from a local
+          rule-based fallback. Neither is presented as AI, and neither uses a paid model as a
+          substitute. If OpenAI was requested but could not answer, the reply says so and names the
+          reason. The figures you see always come from the app’s own calculations and your confirmed
+          notes, never from model text. OpenAI is the only AI provider; the app no longer sends
+          anything to Google’s Gemini.
         </p>
         <h2>Optional OpenAI opt-in</h2>
         <p>
-          When the operator has enabled OpenAI instead, only your separate OpenAI opt-in (the Gemini
-          opt-in does not count) sends the same fictional data to OpenAI’s API, and those replies
-          are labeled OpenAI. You can turn it off in the chat at any time; until then, or without
-          it, the advisor answers locally. OpenAI’s own wording never supplies figures. The app asks
-          OpenAI not to store the request for later use; provider processing and retention follow
-          OpenAI’s API terms, and “Clear everything” cannot recall data already sent. The /intake
-          page never uses OpenAI.{' '}
+          Only after your OpenAI opt-in, and only when the operator has enabled OpenAI, are your
+          fictional message, recent conversation, active profile notes and the app’s calculated
+          figures and plan steps sent to OpenAI’s API; those replies are labeled OpenAI. You can
+          turn the opt-in off in the chat at any time; until then, or without it, the advisor
+          answers locally. The app asks OpenAI not to store the request for later use; provider
+          processing and retention follow OpenAI’s API terms, and “Clear everything” cannot recall
+          data already sent. The older /intake page never uses an AI provider.{' '}
           <a href="https://openai.com/policies/" target="_blank" rel="noreferrer">
             Read OpenAI’s policies
           </a>
           .
-        </p>
-        <p>
-          <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
-            Read Google’s Gemini API terms
-          </a>
-          . The local fallback is explicitly labeled and never uses a paid model as a substitute.
         </p>
         <h2>No real accounts or monitoring</h2>
         <p>

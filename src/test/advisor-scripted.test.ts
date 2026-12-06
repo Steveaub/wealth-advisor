@@ -128,24 +128,24 @@ describe('mode selection and labels (spec §4.6)', () => {
     expect(MODE_LABELS[t.mode]).toBe('Scripted demo advisor');
   });
 
-  it('a failed Gemini request falls back to the script with its reason shown', () => {
+  it('a failed OpenAI request falls back to the script with its reason shown', () => {
     const t = advisorTurn(
       { ...local, fallbackReason: 'timeout' },
-      { message, turnId: 't', providerConsent: true },
+      { message, turnId: 't', openaiConsent: true },
     );
     expect(t).toMatchObject({ mode: 'scripted', fallbackReason: 'timeout' });
     expect(t.notice).toMatch(/The AI model timed out; switched to the scripted demo advisor/);
     expect(t.notice).toMatch(/No AI model wrote this reply/);
   });
 
-  it('an unscripted message stays local; Gemini answers stay Gemini', () => {
+  it('an unscripted message stays local; OpenAI answers stay OpenAI', () => {
     expect(
       advisorTurn(local, { message: 'Hello there', turnId: 't', providerConsent: false }).mode,
     ).toBe('local');
     expect(
-      advisorTurn({ ...local, mode: 'gemini' }, { message, turnId: 't', providerConsent: true })
+      advisorTurn({ ...local, mode: 'openai' }, { message, turnId: 't', openaiConsent: true })
         .mode,
-    ).toBe('gemini');
+    ).toBe('openai');
   });
 });
 
@@ -157,18 +157,18 @@ describe('/api/advisor', () => {
       headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
-  const payload = (message: string, providerConsent = false) => ({
+  const payload = (message: string, openaiConsent = false) => ({
     message,
     turnId: 't1',
     history: [],
     state: emptyState(),
     consent: true,
-    providerConsent,
+    openaiConsent,
   });
 
   it('runs the whole golden script with no API key, labeled scripted', async () => {
     vi.resetModules();
-    vi.stubEnv('GEMINI_API_KEY', '');
+    vi.stubEnv('OPENAI_API_KEY', '');
     const { POST } = await import('@/app/api/advisor/route');
     for (const step of GOLDEN_SCRIPT) {
       const res = await POST(request(payload(step.message, true)));

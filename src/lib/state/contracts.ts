@@ -74,7 +74,7 @@ export const appStateSchema = z
     consent: z
       .object({
         fictionalOnly: z.boolean(),
-        /** Gemini opt-in (the original provider consent). It never authorizes OpenAI. */
+        /** Retired Gemini opt-in: kept so older saved sessions load; always false, never read. */
         provider: z.boolean(),
         /** Separate OpenAI opt-in; absent in sessions saved before it existed, which means no. */
         openai: z.boolean().optional(),

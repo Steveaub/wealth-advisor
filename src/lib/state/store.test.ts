@@ -42,7 +42,7 @@ function storeWith(raw: string) {
 
 const planned = () =>
   run([
-    { type: 'consent', fictionalOnly: true, provider: false },
+    { type: 'consent', fictionalOnly: true },
     { type: 'loadDemo' },
     { type: 'proposePlan', actions: scenarioCPlan() },
     { type: 'decide', id: 'c_travel', decision: 'accepted' },

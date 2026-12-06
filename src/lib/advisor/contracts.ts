@@ -53,7 +53,7 @@ export type ProposedGoal = z.infer<typeof proposedGoalSchema>;
 export const advisorTurnSchema = z
   .object({
     mode: z.enum(['gemini', 'openai', 'scripted', 'local']),
-    /** Set whenever Gemini was requested but something else answered. */
+    /** Set whenever OpenAI was requested but something else answered. ('gemini' stays in `mode` so sessions saved before its retirement load.) */
     fallbackReason: fallbackReasonSchema.optional(),
     reply: z.string().max(1800),
     facts: z.array(proposedFactSchema).max(15),

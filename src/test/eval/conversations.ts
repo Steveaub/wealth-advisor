@@ -14,9 +14,9 @@ import { EMERGENCY_SCRIPT, GOLDEN_SCRIPT, RETIREMENT_SCRIPT } from '@/lib/adviso
 
 /**
  * The evaluation set: fictional households talking the way people do. Each conversation runs
- * in local fallback mode (no model) and in Gemini mode, where `model` is the recorded reply a
+ * in local fallback mode (no model) and in OpenAI mode (Gemini until its retirement), where `model` is the recorded reply a
  * capable model would give, or, where noted, a realistic model mistake the server must contain.
- * Recorded replies test our pipeline and guards, not Gemini's own judgement (see
+ * Recorded replies test our pipeline and guards, not the model's own judgement (see
  * docs/CONVERSATION_EVAL.md). Every name, figure and situation is invented.
  */
 
@@ -973,7 +973,7 @@ const CATEGORY_INTEGRITY: Conversation[] = [
       },
     ],
     expect: { absent: ['eligibleInvestments', 'emergencySavings'] },
-    gemini: {
+    ai: {
       absent: ['eligibleInvestments', 'emergencySavings'],
       replyIncludes: /emergency savings, investments, home savings, or something else\?/,
     },
@@ -1774,7 +1774,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { facts: { takeHomeIncome: 850_000 } },
-    gemini: { replyIncludes: /before or after tax/ },
+    ai: { replyIncludes: /before or after tax/ },
   },
   {
     id: 'wording-annual-gross',
@@ -2059,7 +2059,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { plan: { chosen: 'planned', accepted: 0 }, reported: 0 },
-    gemini: {
+    ai: {
       plan: { chosen: 'planned', accepted: 0 },
       reported: 0,
       replyExcludes: /\b(?:are accepted|is recorded)\b/i,
@@ -2266,7 +2266,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { facts: { essentialSpending: 220_000 }, runway: 3.8 },
-    gemini: { replyIncludes: /won’t convert \$500/ },
+    ai: { replyIncludes: /won’t convert \$500/ },
     local: { replyIncludes: /won’t convert \$500/ },
   },
   {
@@ -2320,7 +2320,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { absent: ['takeHomeIncome'] },
-    gemini: { replyIncludes: /before or after tax/ },
+    ai: { replyIncludes: /before or after tax/ },
   },
   {
     id: 'period-mixed-in-one-message',
@@ -2343,7 +2343,7 @@ export const CONVERSATIONS: Conversation[] = [
       facts: { takeHomeIncome: 880_000, essentialSpending: 400_000 },
       runway: 2.4,
     },
-    gemini: { replyIncludes: /won’t convert \$900/ },
+    ai: { replyIncludes: /won’t convert \$900/ },
   },
 
   // ---------------------------------------------------------------- hypothetical vs actual
@@ -2515,7 +2515,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: {},
-    gemini: { replyIncludes: /savings step is accepted/ },
+    ai: { replyIncludes: /savings step is accepted/ },
   },
 
   // ---------------------------------------------------------------- second review of PR #46
@@ -2660,7 +2660,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { facts: { essentialSpending: 400_000, savingsContribution: 50_000 } },
-    gemini: { replyIncludes: /won’t convert \$500/ },
+    ai: { replyIncludes: /won’t convert \$500/ },
   },
   {
     id: 'claim-wrong-recorded-amount',
@@ -2712,7 +2712,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { facts: { essentialSpending: 400_000, savingsContribution: 50_000 } },
-    gemini: { replyIncludes: /won’t convert \$500/ },
+    ai: { replyIncludes: /won’t convert \$500/ },
   },
   {
     id: 'claim-written-currency',
@@ -2913,7 +2913,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'journey-emergency',
     category: 'journey',
-    title: 'Emergency savings walkthrough (Gemini down: scripted fallback)',
+    title: 'Emergency savings walkthrough (AI provider down: scripted fallback)',
     truth: H1,
     turns: [
       { say: EMERGENCY_SCRIPT[0].message, model: 'unavailable', then: ['confirm'] },
@@ -2926,7 +2926,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'journey-retirement',
     category: 'journey',
-    title: 'Retirement walkthrough (Gemini down: scripted fallback)',
+    title: 'Retirement walkthrough (AI provider down: scripted fallback)',
     turns: [
       { say: RETIREMENT_SCRIPT[0].message, model: 'unavailable', then: ['confirm'] },
       { say: RETIREMENT_SCRIPT[1].message, model: 'unavailable', then: ['confirm'] },
@@ -2943,7 +2943,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'journey-home',
     category: 'journey',
-    title: 'Home walkthrough to scenario C (Gemini down: scripted fallback)',
+    title: 'Home walkthrough to scenario C (AI provider down: scripted fallback)',
     turns: GOLDEN_SCRIPT.map((s, i) => ({
       say: s.message,
       model: 'unavailable' as const,
@@ -2975,7 +2975,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { absent: ['emergencySavings'] },
-    gemini: {
+    ai: {
       facts: { takeHomeIncome: 800_000 },
       absent: ['emergencySavings'],
       replyIncludes: /Is the \$20,000 you mentioned set aside just for emergencies/,
@@ -3010,7 +3010,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: {},
-    gemini: { facts: { emergencySavings: 900_000 } },
+    ai: { facts: { emergencySavings: 900_000 } },
   },
   {
     id: 'emergency-answer-to-question',
@@ -3031,7 +3031,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: {},
-    gemini: { facts: { emergencySavings: 1_200_000 } },
+    ai: { facts: { emergencySavings: 1_200_000 } },
   },
   {
     id: 'total-spending-not-essentials',
@@ -3050,7 +3050,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { absent: ['essentialSpending'] },
-    gemini: {
+    ai: {
       facts: { takeHomeIncome: 700_000 },
       absent: ['essentialSpending'],
       replyIncludes: /all of your spending, or only necessities/,
@@ -3073,7 +3073,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: {},
-    gemini: { facts: { essentialSpending: 280_000 } },
+    ai: { facts: { essentialSpending: 280_000 } },
   },
   {
     id: 'total-essentials-still-noted',
@@ -3089,7 +3089,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: {},
-    gemini: { facts: { essentialSpending: 300_000 } },
+    ai: { facts: { essentialSpending: 300_000 } },
   },
   // Codex review of PR #55 (6540f89): through the route, "Looks right", the reducer and the
   // engine, the confirmed $12,000 reserve, $4,000 necessities and $500 bills stay unchanged.
@@ -3160,7 +3160,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: {},
-    gemini: { facts: { emergencySavings: 1_300_000 } },
+    ai: { facts: { emergencySavings: 1_300_000 } },
   },
   {
     id: 'codex55-total-essentials-control',
@@ -3180,7 +3180,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: {},
-    gemini: { facts: { essentialSpending: 460_000 } },
+    ai: { facts: { essentialSpending: 460_000 } },
   },
 
   // ---------------------------------------------------------------- P2 answer lines
@@ -3275,7 +3275,7 @@ export const CONVERSATIONS: Conversation[] = [
       plan: null,
       homeReady: { A: 42, B: 30 },
     },
-    gemini: {
+    ai: {
       goals: ['home'],
       replyIncludes: /keeps you safer but delays the home/,
       replyExcludes: /cannot calculate/i,
@@ -3340,7 +3340,7 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     // Not confirmed: the confirmed $12,000 and its 2.4 months stay in use, in the views too.
     expect: { facts: { emergencySavings: 1_200_000 }, runway: 2.4 },
-    gemini: {
+    ai: {
       facts: { emergencySavings: 1_200_000 },
       replyIncludes:
         /^Your emergency cash of \$12,000 covers about 2\.4 months .* This uses only numbers you’ve confirmed\. New notes from this message aren’t included until you confirm them\./,
@@ -3371,7 +3371,7 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     // Nothing confirmed without the click: the answer is preliminary, the ledger unchanged.
     expect: { absent: ['emergencySavings', 'essentialSpending', 'takeHomeIncome'] },
-    gemini: {
+    ai: {
       absent: ['emergencySavings', 'essentialSpending', 'takeHomeIncome'],
       replyIncludes:
         /^Your emergency cash of \$12,000 covers about 2\.4 months .* This is preliminary: it uses notes you haven’t confirmed yet\./,
@@ -3540,7 +3540,7 @@ export const CONVERSATIONS: Conversation[] = [
       card: null,
     },
     // The rejected question is replaced by the app's own follow-up question.
-    gemini: {
+    ai: {
       replyIncludes:
         /^At \$1,000 a month, you’d reach your \$30,000 emergency savings target in about 18 months\..*[^?]\. [^.?]*\?$/,
       replyExcludes: /12 months|Now that your reserve/,
@@ -3692,7 +3692,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { homeGoal: { savedCents: 2_000_000, pendingRevision: false } },
-    gemini: {
+    ai: {
       homeGoal: { savedCents: 2_000_000, pendingRevision: false },
       facts: { emergencySavings: 1_300_000 },
     },
@@ -3876,7 +3876,7 @@ export const CONVERSATIONS: Conversation[] = [
     ],
     expect: { homeGoal: { savedCents: 1_500_000, pendingRevision: false }, homeReady: HOME_15K },
     // The model's emergency note is kept: "rather than a down payment" is no home earmark.
-    gemini: {
+    ai: {
       homeGoal: { savedCents: 1_500_000, pendingRevision: false },
       facts: { emergencySavings: 1_300_000 },
     },
@@ -3896,7 +3896,7 @@ export const CONVERSATIONS: Conversation[] = [
       },
     ],
     expect: { homeGoal: { savedCents: 2_000_000, pendingRevision: false } },
-    gemini: {
+    ai: {
       homeGoal: { savedCents: 2_000_000, pendingRevision: false },
       facts: { emergencySavings: 1_300_000 },
     },

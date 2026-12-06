@@ -35,33 +35,31 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('P1: provider-specific consent in the saved session', () => {
-  it('a session saved before the OpenAI opt-in existed loads with OpenAI off', () => {
+describe('P1: OpenAI consent in the saved session (Gemini retired)', () => {
+  it('a session saved with the retired Gemini opt-in loads with OpenAI off', () => {
     const old = { ...emptyAppState(), consent: { fictionalOnly: true, provider: true } };
     const parsed = parseStored(JSON.stringify(old));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) expect(parsed.state.consent.openai === true).toBe(false);
   });
 
-  it('the Gemini opt-in does not set the OpenAI opt-in, and each is kept on its own', () => {
-    const gemini = run([{ type: 'consent', fictionalOnly: true, provider: true }]);
-    expect(gemini.app.consent).toMatchObject({ provider: true, openai: false });
-    const both = run([
-      { type: 'consent', fictionalOnly: true, provider: false, openai: true },
-      { type: 'consent', fictionalOnly: true, provider: true },
+  it('any consent change clears the retired Gemini flag and keeps the OpenAI choice', () => {
+    const kept = run([
+      { type: 'consent', fictionalOnly: true, openai: true },
+      { type: 'consent', fictionalOnly: true },
     ]);
-    expect(both.app.consent).toMatchObject({ provider: true, openai: true });
+    expect(kept.app.consent).toMatchObject({ provider: false, openai: true });
   });
 
   it('withdrawing OpenAI, or the fictional-data agreement, turns OpenAI off', () => {
     const withdrawn = run([
-      { type: 'consent', fictionalOnly: true, provider: false, openai: true },
-      { type: 'consent', fictionalOnly: true, provider: false, openai: false },
+      { type: 'consent', fictionalOnly: true, openai: true },
+      { type: 'consent', fictionalOnly: true, openai: false },
     ]);
     expect(withdrawn.app.consent.openai).toBe(false);
     const unagreed = run([
-      { type: 'consent', fictionalOnly: true, provider: true, openai: true },
-      { type: 'consent', fictionalOnly: false, provider: true, openai: true },
+      { type: 'consent', fictionalOnly: true, openai: true },
+      { type: 'consent', fictionalOnly: false, openai: true },
     ]);
     expect(unagreed.app.consent).toMatchObject({ provider: false, openai: false });
   });
@@ -69,9 +67,80 @@ describe('P1: provider-specific consent in the saved session', () => {
   it('the OpenAI opt-in survives save and reload', () => {
     const storage = new FakeStorage();
     const store = new LocalStateStore(storage);
-    const s = run([{ type: 'consent', fictionalOnly: true, provider: false, openai: true }]);
+    const s = run([{ type: 'consent', fictionalOnly: true, openai: true }]);
     store.save(s.app);
     expect(new LocalStateStore(storage).load()?.consent.openai).toBe(true);
+  });
+});
+
+describe('Gemini retired: no route can send financial information to Google', () => {
+  const body = (over: Partial<IntakeRequest> = {}): IntakeRequest => ({
+    message: 'We take home $8,500 a month and have $12,000 in emergency cash.',
+    turnId: 't1',
+    history: [],
+    state: emptyState(),
+    consent: true,
+    providerConsent: true,
+    ...over,
+  });
+  const post = async (path: string, b: IntakeRequest) => {
+    const mod =
+      path === '/api/advisor'
+        ? await import('@/app/api/advisor/route')
+        : await import('@/app/api/intake/route');
+    return mod.POST(
+      new Request(`http://localhost:3000${path}`, {
+        method: 'POST',
+        headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify(b),
+      }),
+    );
+  };
+  const googleCalls = (fetch: ReturnType<typeof vi.fn>) =>
+    fetch.mock.calls.filter(([url]) => String(url).includes('googleapis.com'));
+
+  it.each(['/api/advisor', '/api/intake'])(
+    '%s never calls Google, even with every old Gemini setting and opt-in',
+    async (path) => {
+      vi.stubEnv('GEMINI_INTAKE_ENABLED', 'true');
+      vi.stubEnv('GEMINI_FREE_TIER_CONFIRMED', 'true');
+      vi.stubEnv('GEMINI_API_KEY', 'test-only-gemini-key');
+      vi.spyOn(console, 'info').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      for (const openai of ['false', 'true']) {
+        vi.stubEnv('OPENAI_INTAKE_ENABLED', openai);
+        vi.stubEnv('OPENAI_API_KEY', 'test-only-server-key');
+        vi.resetModules();
+        const fetch = vi.fn().mockRejectedValue(new TypeError('blocked in test'));
+        vi.stubGlobal('fetch', fetch);
+        for (const openaiConsent of [undefined, false, true]) {
+          const r = await post(path, body({ openaiConsent }));
+          expect(r.status).toBe(200);
+          expect((await r.json()).mode).not.toBe('gemini');
+        }
+        expect(googleCalls(fetch)).toEqual([]);
+        // Only the advisor chat, with OpenAI enabled and its own opt-in, may call OpenAI.
+        const expected = path === '/api/advisor' && openai === 'true' ? 1 : 0;
+        expect(fetch).toHaveBeenCalledTimes(expected);
+      }
+    },
+  );
+
+  it('no application module imports the Gemini transport', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) files.push(p);
+      }
+    };
+    for (const dir of ['src/app', 'src/components', 'src/lib']) walk(dir);
+    const importers = files.filter((f) => /\bconverseIntake\b/.test(readFileSync(f, 'utf8')));
+    // Only its own definition remains, pending the cleanup PR.
+    expect(importers.map((f) => f.split('\\').join('/'))).toEqual(['src/lib/intake/gemini.ts']);
   });
 });
 
@@ -90,7 +159,7 @@ describe('P2: credentials never persist, never reach a provider, never block lat
 
   it('a pasted key is stored redacted, saved without it and reloads cleanly', () => {
     const s = run([
-      { type: 'consent', fictionalOnly: true, provider: false, openai: true },
+      { type: 'consent', fictionalOnly: true, openai: true },
       { type: 'addTurn', role: 'user', text: `Here is my key ${fakeKey} and we earn $8,500` },
     ]);
     expect(s.app.turns[0].text).not.toContain(fakeKey);

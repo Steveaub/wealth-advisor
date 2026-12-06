@@ -4,9 +4,9 @@ Status: implemented behind a flag with mocked-transport tests. **Not yet verifie
 
 ## What it does
 
-When `OPENAI_INTAKE_ENABLED=true`, `OPENAI_API_KEY` is set and the person ticks the **separate OpenAI opt-in**, the advisor chat (`/api/advisor`) sends each turn to OpenAI's Chat Completions API instead of Gemini. The older `/intake` page never uses OpenAI, because its consent text names Google.
+When `OPENAI_INTAKE_ENABLED=true`, `OPENAI_API_KEY` is set and the person ticks the **separate OpenAI opt-in**, the advisor chat (`/api/advisor`) sends each turn to OpenAI's Chat Completions API. OpenAI is the only live provider: Gemini was retired (DECISIONS F-23) and no route calls it. The older `/intake` page is local-only.
 
-Only the transport is new (`src/lib/intake/openai.ts`). It sends the same prompt and context that Gemini gets (`SYSTEM`, `modelContext`). Every reply then goes through the same checks in `fromModelReply` (`src/lib/intake/gemini.ts`):
+Only the transport is OpenAI-specific (`src/lib/intake/openai.ts`). The prompt and context (`SYSTEM`, `modelContext`) and every check live in `src/lib/intake/gemini.ts`, whose name is kept from history. Every reply then goes through the same checks in `fromModelReply` (`src/lib/intake/gemini.ts`):
 
 - strict schema, plus the advice filter
 - facts must quote the person's own words
@@ -16,13 +16,13 @@ Only the transport is new (`src/lib/intake/openai.ts`). It sends the same prompt
 
 The model never computes figures, never creates action cards and never confirms facts. Replies are labeled `OpenAI · AI`.
 
-## Consent is per provider
+## Consent
 
-The OpenAI opt-in (`consent.openai`, sent as `openaiConsent`) is separate from the Gemini opt-in (`consent.provider`, sent as `providerConsent`); one never authorizes the other. Both also require the fictional-data agreement. A session saved before the OpenAI opt-in existed loads with it off. The landing page offers both boxes, and the chat has an OpenAI checkbox so a returning session can opt in or withdraw at any time; withdrawing stops future sending but cannot recall what was already sent. While the OpenAI opt-in is off on a server configured for OpenAI, the chat keeps working with the labeled local advisor and sends nothing to any provider.
+The OpenAI opt-in (`consent.openai`, sent as `openaiConsent`) is the only consent that lets a message reach a provider, and it requires the fictional-data agreement. The retired Gemini opt-in (`consent.provider`, `providerConsent`) is still accepted in saved sessions and requests so older ones load, but it is always cleared and never read. A session saved before the OpenAI opt-in existed loads with it off. The landing page offers the opt-in, and the chat has an OpenAI checkbox so a returning session can opt in or withdraw at any time; withdrawing stops future sending but cannot recall what was already sent. Without it, the chat keeps working with the labeled scripted or local advisor and sends nothing to any provider.
 
 ## Figures in OpenAI prose (private beta)
 
-A correct number can still be attached to the wrong category ("$80,000 of emergency cash" when $80,000 is invested). The shared value-and-unit check cannot catch that. For the private beta, OpenAI's acknowledgement and explanation may contain **no** financial figures (dollars, percentages, months, years, ages): any such sentence is withheld (logged as `model_figure`) and the prompt tells the model not to write them. Every figure the person sees comes from the app's own lines: notes quoted from the person's words, confirmed facts and engine outputs. Gemini keeps its existing grounded check (`figures: 'grounded'`), which still has this category gap (known, not yet fixed).
+A correct number can still be attached to the wrong category ("$80,000 of emergency cash" when $80,000 is invested). The shared value-and-unit check cannot catch that. For the private beta, OpenAI's acknowledgement and explanation may contain **no** financial figures (dollars, percentages, months, years, ages): any such sentence is withheld (logged as `model_figure`) and the prompt tells the model not to write them. Every figure the person sees comes from the app's own lines: notes quoted from the person's words, confirmed facts and engine outputs. The `figures: 'grounded'` option remains only for the retired Gemini transport's tests.
 
 ## Configuration (server-only)
 
