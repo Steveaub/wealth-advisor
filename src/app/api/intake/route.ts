@@ -2,6 +2,7 @@ import { contextForRequest, contextText } from '@/lib/advisor/engine-context';
 import { MAX_REQUEST_BYTES } from '@/lib/advisor/state-wire';
 import { requestSchema, type IntakeRequest } from '@/lib/intake/contracts';
 import { converseIntake } from '@/lib/intake/gemini';
+import { converseOpenAI, openaiEnabled, openaiMaxCalls } from '@/lib/intake/openai';
 import { localDiscovery } from '@/lib/intake/discovery';
 import { readText } from '@/lib/intake/http';
 import { containsSensitive } from '@/lib/profile/facts';
@@ -102,7 +103,7 @@ export async function POST(request: Request) {
     );
   }
   if (
-    /\b\d{3}-\d{2}-\d{4}\b|AIza[\w-]{30,}|BEGIN (?:RSA )?PRIVATE KEY|(?:password|api.key)\s*[:=]/i.test(
+    /\b\d{3}-\d{2}-\d{4}\b|AIza[\w-]{30,}|\bsk-[\w-]{20,}|BEGIN (?:RSA )?PRIVATE KEY|(?:password|api.key)\s*[:=]/i.test(
       JSON.stringify(input),
     ) ||
     outboundText(input).some(containsSensitive)
@@ -114,20 +115,29 @@ export async function POST(request: Request) {
       },
       400,
     );
-  const live =
-    input.providerConsent &&
-    process.env.GEMINI_INTAKE_ENABLED === 'true' &&
-    process.env.GEMINI_FREE_TIER_CONFIRMED === 'true' &&
-    Boolean(process.env.GEMINI_API_KEY);
-  if (live && (active >= 1 || liveRequests >= 30)) {
+  // OpenAI when the operator enabled it, for the advisor chat only (its consent names OpenAI;
+  // the older /intake page's consent names Google); otherwise Gemini when enabled and verified.
+  const provider = !input.providerConsent
+    ? null
+    : openaiEnabled() && url.pathname === '/api/advisor'
+      ? 'openai'
+      : process.env.GEMINI_INTAKE_ENABLED === 'true' &&
+          process.env.GEMINI_FREE_TIER_CONFIRMED === 'true' &&
+          Boolean(process.env.GEMINI_API_KEY)
+        ? 'gemini'
+        : null;
+  const live = provider !== null;
+  const name = provider === 'openai' ? 'OpenAI' : 'Gemini';
+  const cap = provider === 'openai' ? openaiMaxCalls() : 30;
+  if (live && (active >= 1 || liveRequests >= cap)) {
     const reason = active >= 1 ? 'busy' : 'call_cap';
     console.warn(`[intake] local fallback: ${reason}`);
     return reply(
       localDiscovery(
         input,
         reason === 'busy'
-          ? 'Another Gemini request is still running. Local fallback; no paid model used.'
-          : 'This server process reached its 30-call Gemini demo limit; restart it to reset. Local fallback; no paid model used.',
+          ? `Another ${name} request is still running. Local fallback; no paid model used.`
+          : `This server process reached its ${cap}-call ${name} demo limit; restart it to reset. Local fallback; no paid model used.`,
         reason,
       ),
     );
@@ -137,7 +147,9 @@ export async function POST(request: Request) {
       liveRequests++;
       active++;
     }
-    return reply(await converseIntake(input, request.signal));
+    return reply(
+      await (provider === 'openai' ? converseOpenAI : converseIntake)(input, request.signal),
+    );
   } finally {
     if (live) active--;
   }

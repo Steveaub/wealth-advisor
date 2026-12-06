@@ -413,9 +413,12 @@ describe('safe fallback diagnostics', () => {
     expect(r.mode).toBe('local');
     expect(r.fallbackReason).toBe(reason);
     const logged = warn.mock.calls.flat().join(' ');
-    // Category, plus allowlisted provider tokens for HTTP errors; never bodies or keys.
+    // Category, plus allowlisted provider tokens for HTTP errors and schema paths with issue
+    // codes for a format mismatch; never bodies, values or keys.
     expect(logged).toMatch(
-      new RegExp(`^\\[intake\\] local fallback: ${reason}( http=\\d{3}( [a-z]+=[A-Za-z_|]+)*)?$`),
+      new RegExp(
+        `^\\[intake\\] local fallback: ${reason}( http=\\d{3}( [a-z]+=[A-Za-z_|]+)*| issues=[A-Za-z0-9_.?:,]+)?$`,
+      ),
     );
     expect(logged + JSON.stringify(r)).not.toMatch(/test-only-gemini-key|secret body/);
   });

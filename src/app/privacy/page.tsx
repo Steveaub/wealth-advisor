@@ -34,7 +34,7 @@ export default function Privacy() {
           does not log their contents; its logs hold only content-free diagnostics, such as why it
           fell back from Gemini. Nothing the advisor proposes is used until you confirm it.
         </p>
-        <h2>Who answers: scripted, local or Gemini</h2>
+        <h2>Who answers: scripted, local or AI (Gemini or OpenAI)</h2>
         <p>
           Every advisor reply is labeled with what produced it. Without a Gemini opt-in, or when the
           server has no Gemini key, replies come from the scripted demo advisor (pre-written replies
@@ -52,6 +52,18 @@ export default function Privacy() {
           real financial or personal details. Provider processing and retention follow Google’s
           terms. “Clear everything” cannot recall data already sent to Google. The older, unlinked
           /intake page sends the same data under the same consent.
+        </p>
+        <h2>Optional OpenAI opt-in</h2>
+        <p>
+          When the operator has enabled OpenAI instead, the same opt-in in the advisor chat sends
+          the same fictional data to OpenAI’s API, and those replies are labeled OpenAI. The app
+          asks OpenAI not to store the request for later use; provider processing and retention
+          follow OpenAI’s API terms, and “Clear everything” cannot recall data already sent. The
+          /intake page never uses OpenAI.{' '}
+          <a href="https://openai.com/policies/" target="_blank" rel="noreferrer">
+            Read OpenAI’s policies
+          </a>
+          .
         </p>
         <p>
           <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">

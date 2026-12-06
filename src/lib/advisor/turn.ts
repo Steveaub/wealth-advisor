@@ -23,12 +23,13 @@ import { proposalsFrom } from '@/components/advisor/advisor-bridge';
 import { homeGoalDetails } from './home-details';
 import { createAppReducer, defaultDeps, letterId, type StoreState } from '@/lib/state/reducer';
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
-  not_configured: 'Gemini is not set up on this server',
-  busy: 'Gemini was busy',
-  call_cap: "Gemini reached this server's demo call limit",
-  rate_limited: 'Gemini was rate-limited',
-  timeout: 'Gemini timed out',
-  network: 'Gemini could not be reached',
+  not_configured: 'No AI model is set up on this server',
+  busy: 'The AI model was busy',
+  call_cap: "The AI model reached this server's demo call limit",
+  budget_cap: "The AI model reached this server's spending limit",
+  rate_limited: 'The AI model was rate-limited',
+  timeout: 'The AI model timed out',
+  network: 'The AI model could not be reached',
 };
 
 type TurnRequest = {
@@ -239,7 +240,7 @@ export function advisorTurn(
   request: TurnRequest,
   now = new Date(),
 ): AdvisorTurn {
-  if (intake.mode === 'gemini')
+  if (intake.mode === 'gemini' || intake.mode === 'openai')
     return withAnswer(
       withCorrections(
         withHomeDetails(parsedRequests(fromIntake(intake, now), request), request),
@@ -263,6 +264,6 @@ export function advisorTurn(
   return {
     ...scripted,
     fallbackReason: reason,
-    notice: `${REASON_TEXT[reason] ?? 'Gemini could not answer'}; switched to the scripted demo advisor. No AI model wrote this reply.`,
+    notice: `${REASON_TEXT[reason] ?? 'The AI model could not answer'}; switched to the scripted demo advisor. No AI model wrote this reply.`,
   };
 }
