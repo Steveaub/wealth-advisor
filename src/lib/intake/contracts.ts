@@ -138,11 +138,12 @@ export const fallbackReasonSchema = z.enum([
   'invalid_json',
   'schema_mismatch',
   'unsafe_advice',
+  'budget_cap',
 ]);
 export type FallbackReason = z.infer<typeof fallbackReasonSchema>;
 export const responseSchema = z
   .object({
-    mode: z.enum(['gemini', 'local']),
+    mode: z.enum(['gemini', 'openai', 'local']),
     intent: intentSchema.optional(),
     fallbackReason: fallbackReasonSchema.optional(),
     notice: z.string().max(500),

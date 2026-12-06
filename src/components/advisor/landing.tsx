@@ -144,17 +144,18 @@ export function Landing({
         </button>
       </p>
       <details>
-        <summary>Optional: use Gemini for the conversation</summary>
+        <summary>Optional: use AI for the conversation</summary>
         <p className={styles.muted}>
           Without this opt-in (or with no key on the server), replies come from a labeled demo
           advisor, never presented as AI. Your session is kept only in this browser.
         </p>
         <p className={styles.muted}>
           With this opt-in, your fictional messages, recent conversation, profile notes and the
-          app’s calculated figures and plan steps are sent to Google’s Gemini API, whose
-          unpaid-service terms may allow product improvement and human review. Clearing here cannot
-          recall what was already sent. Never enter real names, account numbers or credentials.{' '}
-          <Link href="/privacy">Demo data notice</Link>
+          app’s calculated figures and plan steps are sent to the AI provider this server is set up
+          with: OpenAI’s API, or Google’s Gemini API, whose unpaid-service terms may allow product
+          improvement and human review. Each reply names the provider that wrote it. Clearing here
+          cannot recall what was already sent. Never enter real names, account numbers or
+          credentials. <Link href="/privacy">Demo data notice</Link>
         </p>
         <label className={styles.check}>
           <input
@@ -163,7 +164,7 @@ export function Landing({
             disabled={!consent}
             onChange={(e) => onConsent(consent, e.target.checked)}
           />
-          <span>Allow sending this fictional conversation to Gemini.</span>
+          <span>Allow sending this fictional conversation to the AI provider.</span>
         </label>
       </details>
     </section>

@@ -168,8 +168,8 @@ test('finances-first: blank travel is preliminary, never zero; same figures once
 test('scripted replies are never labeled AI, even when Gemini was requested', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId(T.fictionalConsent).check();
-  await page.getByText('Optional: use Gemini for the conversation').click();
-  await page.getByLabel('Allow sending this fictional conversation to Gemini.').check();
+  await page.getByText('Optional: use AI for the conversation').click();
+  await page.getByLabel('Allow sending this fictional conversation to the AI provider.').check();
   await page.getByTestId(T.startWithGoal).click();
   await send(page, step('goal'));
   await expect(page.getByTestId(T.modeNotice).last()).toContainText(

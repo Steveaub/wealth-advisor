@@ -52,7 +52,7 @@ export type ProposedGoal = z.infer<typeof proposedGoalSchema>;
  */
 export const advisorTurnSchema = z
   .object({
-    mode: z.enum(['gemini', 'scripted', 'local']),
+    mode: z.enum(['gemini', 'openai', 'scripted', 'local']),
     /** Set whenever Gemini was requested but something else answered. */
     fallbackReason: fallbackReasonSchema.optional(),
     reply: z.string().max(1800),
@@ -117,6 +117,15 @@ export type AdvisorMode = AdvisorTurn['mode'];
 
 export const MODE_LABELS: Record<AdvisorMode, string> = {
   gemini: 'Gemini · AI',
+  openai: 'OpenAI · AI',
   scripted: 'Scripted demo advisor',
   local: 'Local fallback',
+};
+
+/** Shown once when the source of replies changes, in a sentence rather than a badge label. */
+export const MODE_SWITCH_NOTICES: Record<AdvisorMode, string> = {
+  gemini: 'Gemini (AI) is answering now.',
+  openai: 'OpenAI (AI) is answering now.',
+  scripted: 'The scripted demo advisor is answering now. No AI model writes these replies.',
+  local: 'The local fallback is answering now. No AI model writes these replies.',
 };

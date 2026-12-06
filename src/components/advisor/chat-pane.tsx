@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toIntakeState } from '@/lib/advisor/context';
-import { MODE_LABELS, advisorTurnSchema, type AdvisorTurn } from '@/lib/advisor/contracts';
+import { MODE_SWITCH_NOTICES, advisorTurnSchema, type AdvisorTurn } from '@/lib/advisor/contracts';
 import { JOURNEY_SCRIPTS, journeyFor } from '@/lib/advisor/script';
 import { advisorRequestBody } from '@/lib/advisor/state-wire';
 import type { AppState } from '@/lib/state/contracts';
@@ -128,8 +128,7 @@ export function ChatPane({
         );
       const turn = advisorTurnSchema.parse(await response.json());
       if (turn.fallbackReason) setModeNotice(turn.notice);
-      else if (lastMode && lastMode !== turn.mode)
-        setModeNotice(`Switched to the ${MODE_LABELS[turn.mode]}.`);
+      else if (lastMode && lastMode !== turn.mode) setModeNotice(MODE_SWITCH_NOTICES[turn.mode]);
       else setModeNotice('');
       const now = latest.current;
       const result = replyActions(turn, text, new Date(), app, now, letterId);

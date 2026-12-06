@@ -28,12 +28,13 @@ import { proposalsFrom } from '@/components/advisor/advisor-bridge';
 import { homeGoalDetails } from './home-details';
 import { createAppReducer, defaultDeps, letterId, type StoreState } from '@/lib/state/reducer';
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
-  not_configured: 'Gemini is not set up on this server',
-  busy: 'Gemini was busy',
-  call_cap: "Gemini reached this server's demo call limit",
-  rate_limited: 'Gemini was rate-limited',
-  timeout: 'Gemini timed out',
-  network: 'Gemini could not be reached',
+  not_configured: 'No AI model is set up on this server',
+  busy: 'The AI model was busy',
+  call_cap: "The AI model reached this server's demo call limit",
+  budget_cap: "The AI model reached this server's spending limit",
+  rate_limited: 'The AI model was rate-limited',
+  timeout: 'The AI model timed out',
+  network: 'The AI model could not be reached',
 };
 
 type TurnRequest = {
@@ -268,8 +269,8 @@ export function advisorTurn(
   request: TurnRequest,
   now = new Date(),
 ): AdvisorTurn {
-  if (intake.mode === 'gemini')
-    return withAnswer(
+  if (intake.mode === 'gemini' || intake.mode === 'openai') {
+    const turn = withAnswer(
       withCorrections(
         withHomeDetails(parsedRequests(fromIntake(intake, now), request), request),
         request,
@@ -277,6 +278,13 @@ export function advisorTurn(
       request,
       now,
     );
+    // The notes the person will be asked to review: schema field names and goal kinds only.
+    const names = (xs: readonly string[]) => (xs.length ? xs.join(',') : 'none');
+    console.info(
+      `[advisor] ${turn.mode} notes shown: facts=${names(turn.facts.map((f) => f.field))} goals=${names(turn.goals.map((g) => g.kind))}`,
+    );
+    return turn;
+  }
   const reason = request.providerConsent ? intake.fallbackReason : undefined;
   // The scripted guided journeys keep their fixed replies; each ends with one question, the
   // next figure missing from the person's records (PR #65).
@@ -293,6 +301,6 @@ export function advisorTurn(
   return {
     ...scripted,
     fallbackReason: reason,
-    notice: `${REASON_TEXT[reason] ?? 'Gemini could not answer'}; switched to the scripted demo advisor. No AI model wrote this reply.`,
+    notice: `${REASON_TEXT[reason] ?? 'The AI model could not answer'}; switched to the scripted demo advisor. No AI model wrote this reply.`,
   };
 }

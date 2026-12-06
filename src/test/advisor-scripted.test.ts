@@ -134,7 +134,7 @@ describe('mode selection and labels (spec §4.6)', () => {
       { message, turnId: 't', providerConsent: true },
     );
     expect(t).toMatchObject({ mode: 'scripted', fallbackReason: 'timeout' });
-    expect(t.notice).toMatch(/Gemini timed out; switched to the scripted demo advisor/);
+    expect(t.notice).toMatch(/The AI model timed out; switched to the scripted demo advisor/);
     expect(t.notice).toMatch(/No AI model wrote this reply/);
   });
 
