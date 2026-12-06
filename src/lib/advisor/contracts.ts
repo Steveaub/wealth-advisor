@@ -121,3 +121,11 @@ export const MODE_LABELS: Record<AdvisorMode, string> = {
   scripted: 'Scripted demo advisor',
   local: 'Local fallback',
 };
+
+/** Shown once when the source of replies changes, in a sentence rather than a badge label. */
+export const MODE_SWITCH_NOTICES: Record<AdvisorMode, string> = {
+  gemini: 'Gemini (AI) is answering now.',
+  openai: 'OpenAI (AI) is answering now.',
+  scripted: 'The scripted demo advisor is answering now. No AI model writes these replies.',
+  local: 'The local fallback is answering now. No AI model writes these replies.',
+};

@@ -240,8 +240,8 @@ export function advisorTurn(
   request: TurnRequest,
   now = new Date(),
 ): AdvisorTurn {
-  if (intake.mode === 'gemini' || intake.mode === 'openai')
-    return withAnswer(
+  if (intake.mode === 'gemini' || intake.mode === 'openai') {
+    const turn = withAnswer(
       withCorrections(
         withHomeDetails(parsedRequests(fromIntake(intake, now), request), request),
         request,
@@ -249,6 +249,13 @@ export function advisorTurn(
       request,
       now,
     );
+    // The notes the person will be asked to review: schema field names and goal kinds only.
+    const names = (xs: readonly string[]) => (xs.length ? xs.join(',') : 'none');
+    console.info(
+      `[advisor] ${turn.mode} notes shown: facts=${names(turn.facts.map((f) => f.field))} goals=${names(turn.goals.map((g) => g.kind))}`,
+    );
+    return turn;
+  }
   const reason = request.providerConsent ? intake.fallbackReason : undefined;
   // The scripted guided journeys (and the frozen demo) keep their fixed replies.
   const scripted = scriptedTurn(request.message, request.turnId);

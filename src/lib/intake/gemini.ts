@@ -395,6 +395,10 @@ export function plainText(text: string): string {
     .trim();
 }
 
+/** Schema field names for a log line, in order; `none` when empty. */
+const fieldList = (facts: readonly { field: Field }[]) =>
+  facts.length ? facts.map((f) => f.field).join(',') : 'none';
+
 /** Who wrote a model reply, for its label, notice and content-free logs. */
 export type ReplyProvider = {
   mode: 'gemini' | 'openai';
@@ -473,6 +477,11 @@ export function fromModelReply(
     const bills = confirmed(input.state).monthlyCommittedCents;
     if (bills !== undefined) facts = facts.filter((f) => f.field !== 'monthlyCommittedCents');
   }
+  // Which notes the model proposed and which survived the checks: schema field names only
+  // (an enum), never values, quotes or text.
+  console.info(
+    `[intake] ${provider.mode} facts: proposed=${fieldList(data.facts)} kept=${fieldList(facts)}`,
+  );
   const goals = data.goals
     .filter((g) => g.name.trim() && !claimsAction(g.name, actions))
     .map((g) =>

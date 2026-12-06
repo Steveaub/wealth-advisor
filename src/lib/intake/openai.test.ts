@@ -357,3 +357,41 @@ describe('plain, readable replies', () => {
     );
   });
 });
+
+describe('note diagnostics', () => {
+  it('logs proposed and kept notes by field name only, at intake and in the advisor turn', async () => {
+    const logged = logs();
+    vi.resetModules();
+    const { POST } = await import('@/app/api/advisor/route');
+    const debt = 'We owe $6,000 on a credit card. Should we pay that down first?';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        completion(
+          modelReply({
+            intentEvidence: 'Should we pay that down first',
+            facts: [
+              {
+                field: 'debtCents',
+                raw: '6000',
+                evidence: 'owe $6,000 on a credit card',
+                estimated: false,
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+    const response = await POST(
+      new Request('http://localhost:3000/api/advisor', {
+        method: 'POST',
+        headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify(request({ message: debt })),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(logged()).toContain('[intake] openai facts: proposed=debtCents kept=debtCents');
+    expect(logged()).toMatch(/\[advisor\] openai notes shown: facts=\S+ goals=\S+/);
+    expect(logged()).not.toMatch(/6,000|6000|credit card/);
+  });
+});
