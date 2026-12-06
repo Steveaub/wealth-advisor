@@ -28,6 +28,7 @@ import { proposalsFrom } from '@/components/advisor/advisor-bridge';
 import { homeGoalDetails } from './home-details';
 import { createAppReducer, defaultDeps, letterId, type StoreState } from '@/lib/state/reducer';
 const REASON_TEXT: Partial<Record<FallbackReason, string>> = {
+  no_provider_consent: 'AI replies need your opt-in for the provider this server uses',
   not_configured: 'No AI model is set up on this server',
   busy: 'The AI model was busy',
   call_cap: "The AI model reached this server's demo call limit",
@@ -41,6 +42,8 @@ type TurnRequest = {
   message: string;
   turnId: string;
   providerConsent: boolean;
+  /** The separate OpenAI opt-in. */
+  openaiConsent?: boolean;
   advisor?: object;
   /** The conversation so far and the notes on record, for corrections (P1b). */
   history?: IntakeRequest['history'];
@@ -285,7 +288,9 @@ export function advisorTurn(
     );
     return turn;
   }
-  const reason = request.providerConsent ? intake.fallbackReason : undefined;
+  // A fallback is explained only to someone who asked for an AI provider.
+  const reason =
+    request.providerConsent || request.openaiConsent ? intake.fallbackReason : undefined;
   // The scripted guided journeys keep their fixed replies; each ends with one question, the
   // next figure missing from the person's records (PR #65).
   const scripted = scriptedTurn(request.message, request.turnId, nextQuestion(request));

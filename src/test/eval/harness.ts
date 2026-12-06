@@ -33,7 +33,8 @@ import {
  * accept a step or record a contribution, and that is checked after every turn.
  */
 
-export type Mode = 'local' | 'gemini';
+/** `openai` serves the same recorded model replies through the OpenAI transport. */
+export type Mode = 'local' | 'gemini' | 'openai';
 
 /** The model's structured reply, exactly as Gemini would return it (see gemini.ts `extracted`). */
 export interface ModelReply {
@@ -297,6 +298,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
     type: 'consent',
     fictionalOnly: true,
     provider: mode === 'gemini',
+    openai: mode === 'openai',
   });
   const startIds = new Set(app.ledger.map((f) => f.id));
   let customAmount: number | null = null;
@@ -321,6 +323,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
         state: toIntakeState(app.ledger, app.goals),
         consent: true,
         providerConsent: app.consent.provider,
+        openaiConsent: app.consent.openai === true,
       },
       app,
       customAmount,

@@ -40,6 +40,7 @@
 - **P-06:** Evaluate Plaid for initial bank/transaction aggregation and SnapTrade for existing brokerage holdings; validate coverage, availability, terms, pricing and alternatives before committing. Start sandbox adapter work in parallel with the core MVP.
 - **P-07:** Target narrow, consented, **read-only** real-account testing only if secure authentication, provider entitlement, privacy disclosures, per-user isolation, disconnection, deletion and error handling have been reviewed. No promise of production connectivity or automated trading for YC.
 - **P-08:** Use a minimal normalized financial-data interface, preserve manual/demo fallback, label imported account sources and sync freshness, and guard against duplicated accounts/incorrect classifications.
+- **P-09 (founder-directed remediation, December 2026):** In the OpenAI private beta, model prose carries no financial figures; every category-specific figure comes from quoted notes, confirmed facts or engine outputs. AI providers need separate, per-provider consent. OpenAI stays off on deployments until host access protection and an OpenAI project hard limit are verified (`OPENAI_HOSTED_ACCESS_CONFIRMED`). Details: `docs/OPENAI_INTAKE.md`.
 
 ## Open
 

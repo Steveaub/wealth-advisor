@@ -28,6 +28,7 @@ export interface Quantity {
 }
 export type ProseAdjustment =
   | 'ungrounded_number'
+  | 'model_figure'
   | 'embedded_question'
   | 'guarantee_claim'
   | 'repeated_question'
@@ -500,6 +501,11 @@ export function contradictsAnswer(sentence: string): boolean {
   return claimsInability(sentence) || DURATION.test(sentence);
 }
 
+/** Units whose meaning depends on a category (dollars, percent, months, years, ages). */
+const FINANCIAL_UNITS: readonly Unit[] = ['usd', 'percent', 'months', 'years', 'age'];
+export const hasFinancialFigure = (sentence: string) =>
+  quantities(sentence).some((q) => FINANCIAL_UNITS.includes(q.unit));
+
 const multiset = (qs: Quantity[]) => qs.map((q) => `${q.text.trim()}|${q.unit}|${q.period}`).sort();
 
 /**
@@ -514,16 +520,25 @@ export function boundProse(
   // Unknown unless the caller passes the deterministic status, so claims are dropped by default.
   // `answered`: the app adds its own answer line for this question, so a model sentence that
   // says it cannot work the answer out, or gives its own duration, contradicts it and is dropped.
-  options: { cashflow?: CashflowStatus; actions?: ActionState; answered?: boolean } = {},
+  // `figures: 'none'`: no financial figure in model prose at all, even a correct one, because a
+  // right number can still be attributed to the wrong category (private-beta rule, OpenAI).
+  options: {
+    cashflow?: CashflowStatus;
+    actions?: ActionState;
+    answered?: boolean;
+    figures?: 'grounded' | 'none';
+  } = {},
 ): string {
   const cashflow = options.cashflow ?? 'incomplete';
   const actions = options.actions ?? NO_ACTIONS;
   const all = sentences(text);
   const ok = all.map((s) => {
     const p =
-      options.answered && contradictsAnswer(s.text)
-        ? 'contradicts_answer'
-        : problem(s.text, sources, cashflow, actions);
+      options.figures === 'none' && hasFinancialFigure(s.text)
+        ? 'model_figure'
+        : options.answered && contradictsAnswer(s.text)
+          ? 'contradicts_answer'
+          : problem(s.text, sources, cashflow, actions);
     if (p) adjustments.add(p);
     return p === null;
   });

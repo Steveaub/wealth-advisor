@@ -115,17 +115,27 @@ export async function POST(request: Request) {
       },
       400,
     );
-  // OpenAI when the operator enabled it, for the advisor chat only (its consent names OpenAI;
-  // the older /intake page's consent names Google); otherwise Gemini when enabled and verified.
-  const provider = !input.providerConsent
-    ? null
-    : openaiEnabled() && url.pathname === '/api/advisor'
-      ? 'openai'
-      : process.env.GEMINI_INTAKE_ENABLED === 'true' &&
-          process.env.GEMINI_FREE_TIER_CONFIRMED === 'true' &&
-          Boolean(process.env.GEMINI_API_KEY)
-        ? 'gemini'
-        : null;
+  // Where OpenAI is enabled, it is the advisor chat's only provider, and only with the person's
+  // separate OpenAI opt-in: the Gemini opt-in never authorizes it. Without that opt-in nothing
+  // leaves the server and the local advisor answers. The older /intake page (whose consent names
+  // Google) and servers without OpenAI keep Gemini, with the Gemini opt-in, when enabled.
+  const openaiRoute = openaiEnabled() && url.pathname === '/api/advisor';
+  if (openaiRoute && input.openaiConsent !== true)
+    return reply(
+      localDiscovery(
+        input,
+        'Local mode: OpenAI replies need your separate OpenAI opt-in. No message sent to OpenAI.',
+        'no_provider_consent',
+      ),
+    );
+  const provider = openaiRoute
+    ? 'openai'
+    : input.providerConsent &&
+        process.env.GEMINI_INTAKE_ENABLED === 'true' &&
+        process.env.GEMINI_FREE_TIER_CONFIRMED === 'true' &&
+        Boolean(process.env.GEMINI_API_KEY)
+      ? 'gemini'
+      : null;
   const live = provider !== null;
   const name = provider === 'openai' ? 'OpenAI' : 'Gemini';
   const cap = provider === 'openai' ? openaiMaxCalls() : 30;

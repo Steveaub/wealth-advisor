@@ -196,8 +196,9 @@ export function AdvisorShell() {
         <Landing
           consent={app.consent.fictionalOnly}
           provider={app.consent.provider}
-          onConsent={(fictionalOnly, provider) =>
-            dispatch({ type: 'consent', fictionalOnly, provider })
+          openai={app.consent.openai === true}
+          onConsent={(fictionalOnly, provider, openai) =>
+            dispatch({ type: 'consent', fictionalOnly, provider, openai })
           }
           onStart={start}
         />

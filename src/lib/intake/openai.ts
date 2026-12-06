@@ -29,7 +29,7 @@ export const OPENAI_STYLE = `Style for this chat:
 - Plain text only: no markdown, bold, italics, headings, bullet points or numbered lists. Write short sentences instead of a list, and never end a sentence with a colon.
 - Be brief: acknowledgement one short sentence; explanation at most three short sentences; about 80 words in total. Do not repeat what the person just said back at length.
 - Use everyday words. Never mention internal labels or data names from the context, such as step status names ("blocked", "pending", "accepted"), "basis", "preliminary", field names, "advisorContext", "the app's state" or "profile". Say what is missing or unconfirmed in plain words, for example "until you share your monthly bills".
-- Avoid numbers in explanation unless the person stated them or they appear in the context; describe order and size in words ("first", "the larger cost").`;
+- Write no figures in acknowledgement or explanation: no dollar amounts, percentages, months, years or ages, even ones the person stated. The app shows every figure itself from the person's notes and its own calculations, and any sentence with a figure is removed. Describe order and size in words ("first", "the larger cost", "your emergency cash").`;
 const OPENAI_SYSTEM = `${SYSTEM}\n\n${OPENAI_STYLE}`;
 
 /** USD per 1M tokens [input, output], from OpenAI's public pricing page (December 2026). */
@@ -54,9 +54,24 @@ export const openaiModel = () => {
 export const openaiMaxCalls = () => Math.floor(bounded('OPENAI_MAX_CALLS', 150, 1, 1000));
 /** Estimated spend per server process, in USD: 3 unless OPENAI_BUDGET_USD sets 0.01–50. */
 export const openaiBudgetUsd = () => bounded('OPENAI_BUDGET_USD', 3, 0.01, 50);
+/** A hosted deployment (Vercel, or any production build), as opposed to a local `next dev`. */
+const deployed = () => Boolean(process.env.VERCEL) || process.env.NODE_ENV === 'production';
+/**
+ * OpenAI is off unless explicitly enabled with a server key. On a deployment it also stays off
+ * until OPENAI_HOSTED_ACCESS_CONFIRMED=true records that someone verified host access protection
+ * and a project-level hard spending limit at OpenAI: the counters below cannot enforce either.
+ */
 export const openaiEnabled = () =>
-  process.env.OPENAI_INTAKE_ENABLED === 'true' && Boolean(process.env.OPENAI_API_KEY);
+  process.env.OPENAI_INTAKE_ENABLED === 'true' &&
+  Boolean(process.env.OPENAI_API_KEY) &&
+  (!deployed() || process.env.OPENAI_HOSTED_ACCESS_CONFIRMED === 'true');
 
+/**
+ * Per-process limits only. The spend estimate and call count live in this server process's
+ * memory: a restart, a hot reload or a new serverless instance starts again at zero, and
+ * parallel instances each get the full allowance. They are a local safety net, not a budget;
+ * the real cap is the hard limit on the OpenAI project.
+ */
 let spentUsd = 0;
 /** Estimated USD spent by this process (in memory; a restart resets it). */
 export const openaiSpentUsd = () => spentUsd;
@@ -98,6 +113,19 @@ export function openaiSchema(schema: unknown): unknown {
   return out;
 }
 export const OPENAI_RESPONSE_SCHEMA = openaiSchema(z.toJSONSchema(providerExtracted));
+const SCHEMA_CHARS = JSON.stringify(OPENAI_RESPONSE_SCHEMA).length;
+
+/**
+ * The conservative cost of one call, checked before sending: every input character counted as a
+ * third of a token (the system prompt, the context and the structured-output schema, which
+ * OpenAI also bills as input) and every output token used.
+ */
+export const worstCaseUsd = (model: string, user: string) =>
+  costUsd(
+    model,
+    Math.ceil((OPENAI_SYSTEM.length + user.length + SCHEMA_CHARS) / 3),
+    MAX_OUTPUT_TOKENS,
+  );
 
 /** Reasoning models take an effort level instead of a temperature. */
 const reasoning = (model: string) => /^(gpt-5|o\d)/.test(model);
@@ -106,10 +134,11 @@ export async function converseOpenAI(
   input: IntakeRequest,
   signal?: AbortSignal,
 ): Promise<IntakeResponse> {
-  if (!input.providerConsent)
+  // Only the separate OpenAI opt-in counts; the Gemini opt-in (providerConsent) never does.
+  if (input.openaiConsent !== true)
     return localDiscovery(
       input,
-      'Local mode: provider consent is off. No message sent to OpenAI.',
+      'Local mode: OpenAI replies need your separate OpenAI opt-in. No message sent to OpenAI.',
       'no_provider_consent',
     );
   const key = process.env.OPENAI_API_KEY;
@@ -121,12 +150,7 @@ export async function converseOpenAI(
     );
   const model = openaiModel();
   const user = JSON.stringify(modelContext(input));
-  // Worst case for this call (about 3 characters per token, every output token used) must fit.
-  const worstCase = costUsd(
-    model,
-    Math.ceil((OPENAI_SYSTEM.length + user.length) / 3),
-    MAX_OUTPUT_TOKENS,
-  );
+  const worstCase = worstCaseUsd(model, user);
   if (spentUsd + worstCase > openaiBudgetUsd())
     return fallback(
       input,
@@ -230,6 +254,8 @@ export async function converseOpenAI(
     mode: 'openai',
     name: 'OpenAI',
     failureNotice: FAILURE_NOTICE,
+    // Private beta: OpenAI prose carries no figures; see docs/DECISIONS.md.
+    figures: 'none',
     notice: `OpenAI ${model} proposed these notes from fictional messages. Review each before it is used; OpenAI’s API terms apply.`,
   });
 }

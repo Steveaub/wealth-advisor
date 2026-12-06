@@ -63,13 +63,17 @@ export const MAX_EVIDENCE_CHARS = 280;
  * which words a value came from; amounts never need nine or more digits written without
  * separators, so such runs are treated as possible account, card or routing numbers.
  */
+// Whole-token credential shapes come first, so redaction replaces the entire key rather than
+// only a run of digits inside it.
 const SENSITIVE = [
+  /AIza[\w-]{30,}/,
+  // OpenAI API keys (sk-…, sk-proj-…, sk-svcacct-…, sk-admin-…).
+  /\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}/,
   /\b\d{3}-\d{2}-\d{4}\b/, // US SSN shape
   /\d(?:[ -]?\d){8,}/, // 9+ digits, optionally space/dash separated (account/card/routing)
   // A credential label and the value that follows it.
   /\b(?:password|passcode|pin|api[_ -]?key|secret|token|access[_ -]?token)\s*[:=]\s*\S*/i,
   /BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/,
-  /AIza[\w-]{30,}/,
 ];
 export function containsSensitive(text: string): boolean {
   return SENSITIVE.some((p) => p.test(text));

@@ -22,6 +22,7 @@ import {
   withdrawFact,
   type FactField,
   type FinancialFact,
+  redactSensitive,
   type Period,
 } from '@/lib/profile/facts';
 import { goalSchema, type Goal } from '@/lib/profile/goals';
@@ -52,7 +53,7 @@ export type AppAction =
   | { type: 'hydrate'; state: AppState; notices?: string[] }
   | { type: 'notice'; text: string }
   | { type: 'dismissNotice'; index: number }
-  | { type: 'consent'; fictionalOnly: boolean; provider: boolean }
+  | { type: 'consent'; fictionalOnly: boolean; provider: boolean; openai?: boolean }
   | { type: 'loadDemo' }
   | { type: 'recordManual'; entries: ManualEntry[] }
   | { type: 'proposeFacts'; facts: ProposedFact[] }
@@ -177,8 +178,11 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
         ...app,
         consent: {
           fictionalOnly: action.fictionalOnly,
-          // The provider opt-in never outlives the fictional-data agreement.
+          // Provider opt-ins never outlive the fictional-data agreement. Each provider has its
+          // own: a Gemini opt-in never authorizes OpenAI. An action that does not mention
+          // OpenAI keeps the current OpenAI choice.
           provider: action.fictionalOnly && action.provider,
+          openai: action.fictionalOnly && (action.openai ?? app.consent.openai ?? false),
           ...(action.fictionalOnly ? { at: now.toISOString() } : {}),
         },
       };
@@ -383,9 +387,11 @@ function apply(app: AppState, action: AppAction, deps: StoreDeps): AppState {
       return { ...app, goals, goalChanges };
     }
     case 'addTurn': {
+      // Stored redacted, so a credential typed by mistake never reaches the saved transcript or
+      // the history sent with later turns (which the server would otherwise refuse each time).
       const turn = {
         role: action.role,
-        text: action.text,
+        text: redactSensitive(action.text),
         ...(action.role === 'advisor' && action.mode ? { mode: action.mode } : {}),
       };
       const previousMode = [...app.turns].reverse().find((t) => t.mode)?.mode;

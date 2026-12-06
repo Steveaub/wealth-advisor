@@ -17,7 +17,8 @@ const request = (overrides: Partial<IntakeRequest> = {}): IntakeRequest => ({
   history: [],
   state: emptyState(),
   consent: true,
-  providerConsent: true,
+  providerConsent: false,
+  openaiConsent: true,
   ...overrides,
 });
 const modelReply = (overrides: Record<string, unknown> = {}) => ({
@@ -78,7 +79,9 @@ describe('OpenAI conversation transport', () => {
     expect(body.response_format.json_schema.strict).toBe(true);
     expect(r.mode).toBe('openai');
     expect(r.notice).toContain('OpenAI gpt-5.4-nano');
-    expect(r.reply).toContain('three years');
+    // Private beta: OpenAI prose carries no figures, even ones the person stated.
+    expect(r.reply).not.toContain('three years');
+    expect(r.reply).toContain('A home goal usually starts');
     expect(JSON.stringify(r)).not.toContain(secret);
     // Logs carry token counts only: no key, no message text.
     expect(logged()).toMatch(/openai usage: in=4000 out=500/);
@@ -118,7 +121,19 @@ describe('OpenAI conversation transport', () => {
   });
 
   it.each([
-    ['consent off', { providerConsent: false }, {}, 'no_provider_consent'],
+    ['OpenAI consent off', { openaiConsent: false }, {}, 'no_provider_consent'],
+    [
+      'only the Gemini opt-in is given',
+      { openaiConsent: false, providerConsent: true },
+      {},
+      'no_provider_consent',
+    ],
+    [
+      'a saved request has no OpenAI opt-in field',
+      { openaiConsent: undefined },
+      {},
+      'no_provider_consent',
+    ],
     ['not enabled', {}, { OPENAI_INTAKE_ENABLED: 'false' }, 'not_configured'],
     ['no key', {}, { OPENAI_API_KEY: '' }, 'not_configured'],
   ])('sends nothing when %s', async (_, overrides, env, reason) => {
@@ -280,7 +295,8 @@ describe('advisor endpoint with OpenAI', () => {
     expect(response.status).toBe(200);
     const turn = await response.json();
     expect(turn.mode).toBe('openai');
-    expect(turn.reply).toContain('three years');
+    expect(turn.reply).not.toContain('three years');
+    expect(turn.reply).toContain('A home goal usually starts');
   });
 });
 
@@ -393,5 +409,52 @@ describe('note diagnostics', () => {
     expect(logged()).toContain('[intake] openai facts: proposed=debtCents kept=debtCents');
     expect(logged()).toMatch(/\[advisor\] openai notes shown: facts=\S+ goals=\S+/);
     expect(logged()).not.toMatch(/6,000|6000|credit card/);
+  });
+});
+
+describe('provider-specific consent (P1)', () => {
+  const post = (body: Partial<IntakeRequest>) =>
+    new Request('http://localhost:3000/api/advisor', {
+      method: 'POST',
+      headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+      body: JSON.stringify(request(body)),
+    });
+
+  it('a Gemini opt-in never authorizes OpenAI: nothing is sent and the local advisor answers', async () => {
+    logs();
+    vi.resetModules();
+    vi.stubEnv('GEMINI_INTAKE_ENABLED', 'true');
+    vi.stubEnv('GEMINI_FREE_TIER_CONFIRMED', 'true');
+    vi.stubEnv('GEMINI_API_KEY', 'test-only-gemini-key');
+    const { POST } = await import('@/app/api/advisor/route');
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const turn = await (await POST(post({ providerConsent: true, openaiConsent: false }))).json();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(['scripted', 'local']).toContain(turn.mode);
+  });
+
+  it('the OpenAI opt-in alone is enough for OpenAI, and only OpenAI is called', async () => {
+    logs();
+    vi.resetModules();
+    const { POST } = await import('@/app/api/advisor/route');
+    const fetch = vi.fn().mockResolvedValue(completion(modelReply()));
+    vi.stubGlobal('fetch', fetch);
+    const turn = await (await POST(post({ providerConsent: false, openaiConsent: true }))).json();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toBe(OPENAI_ENDPOINT);
+    expect(turn.mode).toBe('openai');
+  });
+
+  it('withdrawing the OpenAI opt-in stops sending on the next turn', async () => {
+    logs();
+    vi.resetModules();
+    const { POST } = await import('@/app/api/advisor/route');
+    const fetch = vi.fn().mockResolvedValue(completion(modelReply()));
+    vi.stubGlobal('fetch', fetch);
+    expect((await (await POST(post({ openaiConsent: true }))).json()).mode).toBe('openai');
+    const after = await (await POST(post({ openaiConsent: false }))).json();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(after.mode).not.toBe('openai');
   });
 });

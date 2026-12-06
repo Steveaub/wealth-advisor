@@ -42,12 +42,16 @@ const PROMPTS: { label: string; hint: string; icon: keyof typeof ICONS; text: st
 export function Landing({
   consent,
   provider,
+  openai,
   onConsent,
   onStart,
 }: {
   consent: boolean;
+  /** The Gemini opt-in. */
   provider: boolean;
-  onConsent: (fictionalOnly: boolean, provider: boolean) => void;
+  /** The separate OpenAI opt-in. */
+  openai: boolean;
+  onConsent: (fictionalOnly: boolean, provider: boolean, openai: boolean) => void;
   /** `message` is the person's first message, sent as soon as the chat opens. */
   onStart: (entry: Entry, message?: string) => void;
 }) {
@@ -115,7 +119,9 @@ export function Landing({
           type="checkbox"
           checked={consent}
           data-testid={TEST_IDS.fictionalConsent}
-          onChange={(e) => onConsent(e.target.checked, e.target.checked && provider)}
+          onChange={(e) =>
+            onConsent(e.target.checked, e.target.checked && provider, e.target.checked && openai)
+          }
         />
         <span>
           I’ll use fictional details only. This demo is not for real financial information.
@@ -150,21 +156,32 @@ export function Landing({
           advisor, never presented as AI. Your session is kept only in this browser.
         </p>
         <p className={styles.muted}>
-          With this opt-in, your fictional messages, recent conversation, profile notes and the
-          app’s calculated figures and plan steps are sent to the AI provider this server is set up
-          with: OpenAI’s API, or Google’s Gemini API, whose unpaid-service terms may allow product
-          improvement and human review. Each reply names the provider that wrote it. Clearing here
-          cannot recall what was already sent. Never enter real names, account numbers or
-          credentials. <Link href="/privacy">Demo data notice</Link>
+          Each provider needs its own opt-in. With one, your fictional messages, recent
+          conversation, profile notes and the app’s calculated figures and plan steps are sent to
+          that provider: OpenAI’s API, or Google’s Gemini API, whose unpaid-service terms may allow
+          product improvement and human review. Each reply names the provider that wrote it, and you
+          can turn an opt-in off later in the chat. Clearing here cannot recall what was already
+          sent. Never enter real names, account numbers or credentials.{' '}
+          <Link href="/privacy">Demo data notice</Link>
         </p>
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            checked={openai}
+            disabled={!consent}
+            data-testid={TEST_IDS.openaiConsent}
+            onChange={(e) => onConsent(consent, provider, e.target.checked)}
+          />
+          <span>Allow sending this fictional conversation to OpenAI.</span>
+        </label>
         <label className={styles.check}>
           <input
             type="checkbox"
             checked={provider}
             disabled={!consent}
-            onChange={(e) => onConsent(consent, e.target.checked)}
+            onChange={(e) => onConsent(consent, e.target.checked, openai)}
           />
-          <span>Allow sending this fictional conversation to the AI provider.</span>
+          <span>Allow sending this fictional conversation to Gemini.</span>
         </label>
       </details>
     </section>

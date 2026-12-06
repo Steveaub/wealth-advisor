@@ -4,7 +4,7 @@ Status: implemented behind a flag with mocked-transport tests. **Not yet verifie
 
 ## What it does
 
-When `OPENAI_INTAKE_ENABLED=true`, `OPENAI_API_KEY` is set and the person ticks the AI opt-in, the advisor chat (`/api/advisor`) sends each turn to OpenAI's Chat Completions API instead of Gemini. The older `/intake` page never uses OpenAI, because its consent text names Google.
+When `OPENAI_INTAKE_ENABLED=true`, `OPENAI_API_KEY` is set and the person ticks the **separate OpenAI opt-in**, the advisor chat (`/api/advisor`) sends each turn to OpenAI's Chat Completions API instead of Gemini. The older `/intake` page never uses OpenAI, because its consent text names Google.
 
 Only the transport is new (`src/lib/intake/openai.ts`). It sends the same prompt and context that Gemini gets (`SYSTEM`, `modelContext`). Every reply then goes through the same checks in `fromModelReply` (`src/lib/intake/gemini.ts`):
 
@@ -16,19 +16,30 @@ Only the transport is new (`src/lib/intake/openai.ts`). It sends the same prompt
 
 The model never computes figures, never creates action cards and never confirms facts. Replies are labeled `OpenAI · AI`.
 
+## Consent is per provider
+
+The OpenAI opt-in (`consent.openai`, sent as `openaiConsent`) is separate from the Gemini opt-in (`consent.provider`, sent as `providerConsent`); one never authorizes the other. Both also require the fictional-data agreement. A session saved before the OpenAI opt-in existed loads with it off. The landing page offers both boxes, and the chat has an OpenAI checkbox so a returning session can opt in or withdraw at any time; withdrawing stops future sending but cannot recall what was already sent. While the OpenAI opt-in is off on a server configured for OpenAI, the chat keeps working with the labeled local advisor and sends nothing to any provider.
+
+## Figures in OpenAI prose (private beta)
+
+A correct number can still be attached to the wrong category ("$80,000 of emergency cash" when $80,000 is invested). The shared value-and-unit check cannot catch that. For the private beta, OpenAI's acknowledgement and explanation may contain **no** financial figures (dollars, percentages, months, years, ages): any such sentence is withheld (logged as `model_figure`) and the prompt tells the model not to write them. Every figure the person sees comes from the app's own lines: notes quoted from the person's words, confirmed facts and engine outputs. Gemini keeps its existing grounded check (`figures: 'grounded'`), which still has this category gap (known, not yet fixed).
+
 ## Configuration (server-only)
 
-| Variable                | Default        | Meaning                                                                                             |
-| ----------------------- | -------------- | --------------------------------------------------------------------------------------------------- |
-| `OPENAI_INTAKE_ENABLED` | `false`        | Must be `true` to call OpenAI.                                                                      |
-| `OPENAI_API_KEY`        | none           | Never expose it through a `NEXT_PUBLIC_` variable.                                                  |
-| `OPENAI_MODEL`          | `gpt-5.4-nano` | Reasoning models (`gpt-5*`, `o*`) get `reasoning_effort: low`; other models get `temperature: 0.3`. |
-| `OPENAI_MAX_CALLS`      | `150`          | Live calls per server process.                                                                      |
-| `OPENAI_BUDGET_USD`     | `3`            | Estimated spend per server process. A call is refused when its worst case would exceed this limit.  |
+| Variable                         | Default        | Meaning                                                                                                                                                                                 |
+| -------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENAI_INTAKE_ENABLED`          | `false`        | Must be `true` to call OpenAI.                                                                                                                                                          |
+| `OPENAI_HOSTED_ACCESS_CONFIRMED` | unset          | On a deployment (`VERCEL` set or `NODE_ENV=production`) OpenAI stays off unless this is `true`. Set it only after host access protection and an OpenAI project hard limit are verified. |
+| `OPENAI_API_KEY`                 | none           | Never expose it through a `NEXT_PUBLIC_` variable.                                                                                                                                      |
+| `OPENAI_MODEL`                   | `gpt-5.4-nano` | Reasoning models (`gpt-5*`, `o*`) get `reasoning_effort: low`; other models get `temperature: 0.3`.                                                                                     |
+| `OPENAI_MAX_CALLS`               | `150`          | Live calls per server process.                                                                                                                                                          |
+| `OPENAI_BUDGET_USD`              | `3`            | Estimated spend per server process. A call is refused when its worst case would exceed this limit.                                                                                      |
 
 Requests set `store: false`, `max_completion_tokens: 2048`, a 20 s timeout, no redirects and no retries. On top of these, the route allows one call at a time and 20 requests per minute.
 
-The spend estimate uses the token counts in each response and the price table in `openai.ts`. A model missing from that table is priced high, so the limit errs on the safe side. These limits are in memory and reset when the server restarts, so also set a hard budget on the OpenAI project.
+Before each call, its worst case must fit the remaining budget: the system prompt, the context and the structured-output schema (OpenAI bills it as input) at three characters per token, plus all 2,048 output tokens. After each call, the estimate uses the token counts in the response and the price table in `openai.ts` (`gpt-5.4-nano`: $0.20 input / $1.25 output per 1M tokens, checked against OpenAI's pricing page in December 2026). A model missing from that table is priced high, so the limit errs on the safe side.
+
+**Limits of these counters.** They live in one server process's memory. A restart, a `next dev` hot reload or a new serverless instance starts again at zero, and parallel instances each get the full allowance. They are a local safety net, not a budget. The enforceable cap is a hard spending limit on the OpenAI project, which is why deployments also need `OPENAI_HOSTED_ACCESS_CONFIRMED`.
 
 ## Failures
 
@@ -42,7 +53,7 @@ Every failure falls back to the labeled local reply and logs a content-free reas
 - unsafe advice
 - the call cap or spending limit
 
-A message containing an `sk-…`-style key is refused before any provider call.
+Credentials: the shared detector in `src/lib/profile/facts.ts` recognizes OpenAI keys (`sk-…`, `sk-proj-…`, `sk-svcacct-…`, `sk-admin-…`) alongside Google keys and account numbers. The chat redacts them before sending, the saved transcript stores only the redacted text, and the server still refuses any unredacted key before a provider call, so a key typed by mistake never reaches OpenAI, never persists and does not block later turns.
 
 ## Readability
 

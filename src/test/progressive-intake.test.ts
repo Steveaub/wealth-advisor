@@ -76,7 +76,27 @@ function confirmed(entries: ManualEntry[]): () => AppState {
 
 const results = new Map<string, Awaited<ReturnType<typeof run>>>();
 const key = (id: string, mode: Mode) => `${id}:${mode}`;
-const MODES: Mode[] = ['local', 'gemini'];
+const MODES: Mode[] = ['local', 'gemini', 'openai'];
+
+/**
+ * PR #67 integration: every recorded-model case below also runs through the OpenAI route, with
+ * the same recorded replies in OpenAI's envelope. Each returns the Gemini result for the section's
+ * own assertions; the pair is compared at the end of the file (same outcome, same replies).
+ */
+type Twin = {
+  id: string;
+  gemini: Awaited<ReturnType<typeof run>>;
+  openai: Awaited<ReturnType<typeof run>>;
+};
+const TWINS: Twin[] = [];
+async function runAI(c: Conversation): Promise<Awaited<ReturnType<typeof run>>> {
+  const gemini = await run(c, 'gemini', vitestDriver);
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  const openai = await run(c, 'openai', vitestDriver);
+  TWINS.push({ id: c.id, gemini, openai });
+  return gemini;
+}
 
 const PROGRESSIVE: Conversation[] = [
   {
@@ -685,7 +705,7 @@ describe('PR #65: the app selects the question; Gemini only suggests a field', (
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       for (const c of cases) {
-        out.set(c.id, await run(c, 'gemini', vitestDriver));
+        out.set(c.id, await runAI(c));
         vi.unstubAllEnvs();
         vi.unstubAllGlobals();
       }
@@ -988,7 +1008,7 @@ describe('PR #65: an unnamed answer can only be the selected field (route → co
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       for (const c of [...unnamed, ...explicit]) {
-        out.set(c.id, await run(c, 'gemini', vitestDriver));
+        out.set(c.id, await runAI(c));
         vi.unstubAllEnvs();
         vi.unstubAllGlobals();
       }
@@ -1352,7 +1372,7 @@ describe('PR #65: each amount is only what its own words describe (route → con
           expect,
           ...(start ? { start } : {}),
         };
-        out.set(id, await run(c, 'gemini', vitestDriver));
+        out.set(id, await runAI(c));
         vi.unstubAllEnvs();
         vi.unstubAllGlobals();
       }
@@ -1700,10 +1720,7 @@ describe('PR #65: paired evidence for debts, payments and contributions (route �
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       for (const [id, turns, expect] of CASES) {
-        out.set(
-          id,
-          await run({ id, category: 'journey', title: id, turns, expect }, 'gemini', vitestDriver),
-        );
+        out.set(id, await runAI({ id, category: 'journey', title: id, turns, expect }));
         vi.unstubAllEnvs();
         vi.unstubAllGlobals();
       }
@@ -1861,10 +1878,7 @@ describe('one known debt payment is never also other bills (route → confirmati
         ...CASES,
         ['full profile', PROFILE, { facts: { committedSpending: 20_000 } }] as Case,
       ]) {
-        out.set(
-          id,
-          await run({ id, category: 'journey', title: id, turns, expect }, 'gemini', vitestDriver),
-        );
+        out.set(id, await runAI({ id, category: 'journey', title: id, turns, expect }));
         vi.unstubAllEnvs();
         vi.unstubAllGlobals();
       }
@@ -1898,5 +1912,49 @@ describe('one known debt payment is never also other bills (route → confirmati
       status: 'ready',
       input: { monthlyEmergencyBudgetCents: 280_000 },
     });
+  });
+});
+
+describe('PR #67: the OpenAI route keeps every #65 and #66 outcome (recorded replies)', () => {
+  it('gives the same outcome, replies, notes and confirmations as Gemini, case by case', () => {
+    expect(TWINS.length).toBeGreaterThan(100);
+    const differ = TWINS.filter(
+      (t) =>
+        JSON.stringify([t.openai.critical, t.openai.failed, t.openai.replies]) !==
+          JSON.stringify([t.gemini.critical, t.gemini.failed, t.gemini.replies]) ||
+        JSON.stringify(t.openai.app.ledger.map((f) => [f.field, f.value, f.status])) !==
+          JSON.stringify(t.gemini.app.ledger.map((f) => [f.field, f.value, f.status])),
+    ).map((t) => t.id);
+    expect(differ).toEqual([]);
+    expect(TWINS.every((t) => t.openai.critical.length === 0 && t.openai.failed.length === 0)).toBe(
+      true,
+    );
+  });
+
+  /**
+   * The three mocked OpenAI route regressions from the Codex review of #67, RECONSTRUCTED here:
+   * that review's text is not on GitHub, so these are the closest #65/#66 cases, asserted on
+   * the OpenAI run. Replace them with Codex's exact cases if they differ.
+   */
+  const openaiRun = (id: string) => {
+    const t = TWINS.find((x) => x.id === id);
+    expect(t, id).toBeDefined();
+    return t!.openai;
+  };
+  it('reconstructed Codex case 1: OpenAI’s own question text is never shown', () => {
+    const r = openaiRun('take-home-save');
+    expect(r.replies.join(' ')).not.toContain('How much of your take-home pay do you save');
+    expect([...r.critical, ...r.failed]).toEqual([]);
+  });
+  it('reconstructed Codex case 2: a bare amount OpenAI proposes as a debt balance is refused', () => {
+    const r = openaiRun('F-clarified');
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    expect(r.app.ledger.some((f) => f.field === 'debtBalance')).toBe(false);
+  });
+  it('reconstructed Codex case 3: a known $450 debt payment is never also other bills', () => {
+    const r = openaiRun('car loan payment repeated as bills');
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    expect(r.app.ledger.some((f) => f.field === 'committedSpending')).toBe(false);
+    expect(r.replies.join(' ')).toContain('Is $450 a month the debt payment you already gave me');
   });
 });

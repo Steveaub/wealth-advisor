@@ -401,6 +401,12 @@ export type ReplyProvider = {
   name: string;
   failureNotice: string;
   notice: string;
+  /**
+   * Which figures the provider's prose may contain. 'grounded' (Gemini, unchanged): figures that
+   * match a source in value and unit. 'none' (OpenAI private beta): none at all; figures come
+   * only from confirmed facts, proposed notes and engine outputs in the app's own lines.
+   */
+  figures?: 'grounded' | 'none';
 };
 
 /**
@@ -512,11 +518,13 @@ export function fromModelReply(
     cashflow,
     actions,
     answered,
+    figures: provider.figures,
   });
   const explanation = boundProse(data.explanation, sources, adjustments, {
     cashflow,
     actions,
     answered,
+    figures: provider.figures,
   });
 
   // The app chooses the one follow-up (PR #65 architectural correction). Gemini interprets the

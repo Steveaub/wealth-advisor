@@ -55,11 +55,13 @@ export default function Privacy() {
         </p>
         <h2>Optional OpenAI opt-in</h2>
         <p>
-          When the operator has enabled OpenAI instead, the same opt-in in the advisor chat sends
-          the same fictional data to OpenAI’s API, and those replies are labeled OpenAI. The app
-          asks OpenAI not to store the request for later use; provider processing and retention
-          follow OpenAI’s API terms, and “Clear everything” cannot recall data already sent. The
-          /intake page never uses OpenAI.{' '}
+          When the operator has enabled OpenAI instead, only your separate OpenAI opt-in (the Gemini
+          opt-in does not count) sends the same fictional data to OpenAI’s API, and those replies
+          are labeled OpenAI. You can turn it off in the chat at any time; until then, or without
+          it, the advisor answers locally. OpenAI’s own wording never supplies figures. The app asks
+          OpenAI not to store the request for later use; provider processing and retention follow
+          OpenAI’s API terms, and “Clear everything” cannot recall data already sent. The /intake
+          page never uses OpenAI.{' '}
           <a href="https://openai.com/policies/" target="_blank" rel="noreferrer">
             Read OpenAI’s policies
           </a>

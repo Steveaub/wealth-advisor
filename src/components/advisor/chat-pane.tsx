@@ -6,6 +6,7 @@ import { JOURNEY_SCRIPTS, journeyFor } from '@/lib/advisor/script';
 import { advisorRequestBody } from '@/lib/advisor/state-wire';
 import type { AppState } from '@/lib/state/contracts';
 import { letterId, type AppAction } from '@/lib/state/reducer';
+import { redactSensitive } from '@/lib/profile/facts';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
 import { replyActions } from './advisor-bridge';
@@ -87,8 +88,15 @@ export function ChatPane({
       : undefined;
 
   async function send(typed = message) {
-    const text = typed.trim();
+    // A credential or identifier typed by mistake is removed here, before it is shown, stored or
+    // sent, so the conversation can continue with the rest of the message.
+    const raw = typed.trim();
+    const text = redactSensitive(raw);
     if (!consent || busy || !text) return;
+    if (text !== raw)
+      setModeNotice(
+        'Something that looked like a credential or account number was removed before sending.',
+      );
     const abort = new AbortController();
     controller.current = abort;
     setBusy(true);
@@ -98,7 +106,7 @@ export function ChatPane({
     const sent = { app, customAmount };
     const history = app.turns.map((t) => ({
       role: t.role === 'advisor' ? ('model' as const) : ('user' as const),
-      text: t.text,
+      text: redactSensitive(t.text),
     }));
     dispatch({ type: 'addTurn', role: 'user', text });
     try {
@@ -115,6 +123,7 @@ export function ChatPane({
             state: toIntakeState(app.ledger, app.goals),
             consent: true,
             providerConsent: app.consent.provider,
+            openaiConsent: app.consent.openai === true,
           },
           app,
           customAmount,
@@ -258,6 +267,28 @@ export function ChatPane({
           </p>
         )}
         {error && <p role="alert">{error}</p>}
+        {/* The separate OpenAI opt-in, here too so a returning session can give or withdraw it. */}
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            checked={app.consent.openai === true}
+            disabled={!consent}
+            data-testid={TEST_IDS.chatOpenaiConsent}
+            onChange={(e) =>
+              dispatch({
+                type: 'consent',
+                fictionalOnly: consent,
+                provider: app.consent.provider,
+                openai: e.target.checked,
+              })
+            }
+          />
+          <span>
+            Use OpenAI for replies: sends this fictional conversation, your notes and the app’s
+            figures to OpenAI’s API. Turning this off stops future sending; it cannot recall what
+            was already sent.
+          </span>
+        </label>
       </form>
     </div>
   );

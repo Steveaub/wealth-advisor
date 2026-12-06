@@ -112,6 +112,8 @@ export const requestSchema = z
     advisor: advisorStateSchema.optional(),
     consent: z.literal(true),
     providerConsent: z.boolean(),
+    /** Separate opt-in for OpenAI; the Gemini opt-in above never authorizes it. */
+    openaiConsent: z.boolean().optional(),
   })
   .strict();
 export type IntakeRequest = z.infer<typeof requestSchema>;
