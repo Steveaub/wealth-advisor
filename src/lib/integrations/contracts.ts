@@ -1,5 +1,6 @@
 export type Provider = 'plaid' | 'snaptrade';
-export type Classification = 'emergency' | 'investment' | 'liability' | 'unreviewed';
+/** 'excluded' is the person's decision to leave an account out of every total (e.g. everyday checking). */
+export type Classification = 'emergency' | 'investment' | 'liability' | 'excluded' | 'unreviewed';
 export interface Connection {
   id: string;
   userId: string;
@@ -22,6 +23,9 @@ export interface Account {
   classification: Classification;
   reviewed: boolean;
   restricted: boolean;
+  /** Provider's own account type and subtype (e.g. Plaid 'depository' / 'savings'). Hints only. */
+  providerType?: string;
+  providerSubtype?: string;
   /** Explicit user-confirmed cross-provider identity; never derive from name or last four. */
   canonicalId?: string;
 }

@@ -7,6 +7,8 @@ export interface Reconciliation {
   warnings: string[];
   requiresReview: boolean;
 }
+/** The person reviewed the account and chose to leave it out: a resolved exclusion. */
+export const EXCLUDED = 'Excluded by you';
 /** Account balance is the valuation; holdings are detail, never added a second time. */
 export function reconcile(
   userId: string,
@@ -75,6 +77,7 @@ export function reconcile(
       reason = 'Missing or invalid balance';
     else if (!account.reviewed || account.classification === 'unreviewed')
       reason = 'Review account classification and cross-provider overlap';
+    else if (account.classification === 'excluded') reason = EXCLUDED;
     else if (account.restricted) reason = 'Restricted account';
     else if (groupClasses.get(identity)!.size > 1) reason = 'Conflicting duplicate classifications';
     else if (seen.has(identity)) reason = 'Duplicate account';
@@ -100,7 +103,12 @@ export function reconcile(
       reason: reason || 'Reviewed USD account balance',
     });
     // Duplicates and disconnected rows have a resolved exclusion, not an unresolved classification.
-    if (reason && reason !== 'Duplicate account' && reason !== 'Disconnected or unauthorized')
+    if (
+      reason &&
+      reason !== 'Duplicate account' &&
+      reason !== 'Disconnected or unauthorized' &&
+      reason !== EXCLUDED
+    )
       result.requiresReview = true;
   }
   if (!result.accounts.some((row) => row.included)) {
