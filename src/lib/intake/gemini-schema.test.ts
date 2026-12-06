@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyState } from './contracts';
-import { proposedFact } from './discovery';
+import { proposedFact, questions } from './discovery';
 import { converseIntake, GEMINI_RESPONSE_SCHEMA, geminiSchema, NO_QUESTION_FIELD } from './gemini';
 
 /**
@@ -182,9 +182,10 @@ describe('the generation request', () => {
     expect(body.generationConfig.responseJsonSchema).not.toHaveProperty('$schema');
   });
 
-  it('"none" is read as an open question; a real field is kept; anything else is refused', async () => {
-    // Income is already on record, so a question that collects it again is dropped. With
-    // questionField "none" (an open question) the same question text is kept.
+  it('"none" is read as no suggestion; a real field is a suggestion; anything else is refused', async () => {
+    // Income is already on record. The app chooses the question (PR #65 architectural
+    // correction): the model's own text is never shown. With "none" the app's next missing
+    // figure is asked; a suggestion of the income already on record is never asked again.
     const income = proposedFact(
       { ...request, message: 'We take home $8,500 a month' },
       'monthlyIncomeCents',
@@ -200,12 +201,15 @@ describe('the generation request', () => {
     stubGemini(reply({ questionField: NO_QUESTION_FIELD, question, facts: [] }));
     const open = await converseIntake(known);
     expect(open.mode).toBe('gemini');
-    expect(open.reply).toContain(question);
+    expect(open.reply).not.toContain(question);
+    expect(open.reply).toContain(questions.monthlyEssentialsCents);
 
     stubGemini(reply({ questionField: 'monthlyIncomeCents', question, facts: [] }));
     const repeated = await converseIntake(known);
     expect(repeated.mode).toBe('gemini');
     expect(repeated.reply).not.toContain(question);
+    expect(repeated.reply).not.toContain(questions.monthlyIncomeCents);
+    expect(repeated.reply).toContain(questions.monthlyEssentialsCents);
 
     for (const questionField of ['None', 'nothing', '']) {
       stubGemini(reply({ questionField }));

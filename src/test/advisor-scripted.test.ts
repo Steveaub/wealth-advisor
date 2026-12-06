@@ -7,6 +7,7 @@ import { DEFAULT_ASSUMPTIONS } from '@/lib/finance/assumptions';
 import { engineSnapshot } from '@/lib/finance/snapshot';
 import { JORDAN_PLAN_START, jordanHomeGoal, jordanLedger } from '@/lib/golden/jordan';
 import { emptyState, type IntakeResponse } from '@/lib/intake/contracts';
+import { questions } from '@/lib/intake/questions';
 import { confirmFact, proposeFact, type FinancialFact } from '@/lib/profile/facts';
 import { toPlanningInputs } from '@/lib/profile/planning';
 import { resolveFacts } from '@/lib/profile/resolve';
@@ -208,7 +209,9 @@ describe('opening home goal in natural words (Antigravity UX review of d22d94e)'
     expect(turn.facts).toEqual([]);
     expect(message).toContain(goal.evidence);
     expect(turn.intents).toEqual([{ type: 'ask', field: 'takeHomeIncome' }]);
-    expect(turn.reply).toMatch(/already saved toward it, tell me how much/);
+    // PR #65: one question, take-home pay; savings toward the home can be added any time.
+    expect(turn.reply).toContain(questions.monthlyIncomeCents);
+    expect(turn.reply.match(/\?/g)).toHaveLength(1);
   });
 
   it('keeps a stated saved amount and asks for a missing timeframe', () => {
@@ -238,7 +241,7 @@ describe('opening home goal in natural words (Antigravity UX review of d22d94e)'
 
   it('the golden opening message is unchanged', () => {
     const turn = scriptedTurn(golden.message, 't0')!;
-    expect(turn.reply).toBe(golden.reply);
+    expect(turn.reply).toBe(`${golden.reply} ${golden.ask}`);
     expect(turn.goals[0]).toMatchObject({
       targetInMonths: 36,
       savedCents: 1_500_000,

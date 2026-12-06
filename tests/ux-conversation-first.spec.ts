@@ -98,8 +98,10 @@ test('the first message starts the conversation; views appear as they become use
   await expect(page.getByRole('log')).toContainText('We want to buy a home in about three years');
   const reply = page.getByTestId(T.advisorBubble).last();
   await expect(reply).toContainText('A home in about three years');
-  await expect(reply).toContainText('what comes in each month after tax');
-  await expect(reply).not.toContainText(/household|kids|married/i);
+  // PR #65: one question, take-home pay; never a household-profile question first.
+  await expect(reply).toContainText('take home each month, after tax?');
+  await expect(reply).not.toContainText(/who shares|relies on|kids|married/i);
+  expect(((await reply.textContent()) ?? '').match(/\?/g)).toHaveLength(1);
   await expect(page.getByTestId(T.modeBadge).last()).toHaveText('Scripted demo advisor');
   const card = page.getByTestId(T.reviewCard);
   await expect(card).toContainText('Home');

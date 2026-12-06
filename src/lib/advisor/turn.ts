@@ -16,7 +16,12 @@ import {
   validateRequests,
   type ModelRequest,
 } from './requests';
-import { scriptedTurn } from './script';
+import { scriptedTurn, type NextQuestion } from './script';
+import { TO_INTAKE } from './context';
+import { nextField, PROFILE_FIELDS } from '@/lib/intake/discovery';
+import { HOME_TARGET_QUESTION, questions } from '@/lib/intake/questions';
+import { emptyState, type Field } from '@/lib/intake/contracts';
+import type { FactField } from '@/lib/profile/facts';
 import { locateFact, requestExpression } from '@/lib/intake/money-meaning';
 import { CONFIRMED_BASIS, answerLine, answerTopic } from '@/lib/intake/response-selection';
 import { proposalsFrom } from '@/components/advisor/advisor-bridge';
@@ -227,6 +232,30 @@ function withAnswer(turn: AdvisorTurn, request: TurnRequest, now: Date): Advisor
 }
 
 /**
+ * The next question for a scripted reply (PR #65): the first money figure neither confirmed nor
+ * waiting for review, counting this turn's notes; once those are known, the home's cost if no
+ * home goal has one yet; otherwise none. Never a figure already supplied.
+ */
+function nextQuestion(request: TurnRequest): NextQuestion {
+  const state = request.state ?? emptyState();
+  return (pending: readonly FactField[]) => {
+    const fields = pending.flatMap((f): Field[] => (TO_INTAKE[f] ? [TO_INTAKE[f]] : []));
+    const f = nextField(
+      { message: request.message, history: request.history ?? [], state } as IntakeRequest,
+      fields,
+    );
+    if (f !== 'goals' && !PROFILE_FIELDS.includes(f)) return questions[f];
+    const priced = state.goals.some(
+      (g) =>
+        g.kind === 'home' &&
+        g.targetCents !== null &&
+        !['discarded', 'superseded'].includes(g.status),
+    );
+    return priced ? null : HOME_TARGET_QUESTION;
+  };
+}
+
+/**
  * Chooses what answers a turn after the intake route has applied every guard: Gemini when it
  * actually answered; otherwise the scripted advisor for scripted messages; otherwise the local
  * fallback. Action requests (accept, report, compare, try an amount, choose an option) come only
@@ -249,8 +278,9 @@ export function advisorTurn(
       now,
     );
   const reason = request.providerConsent ? intake.fallbackReason : undefined;
-  // The scripted guided journeys (and the frozen demo) keep their fixed replies.
-  const scripted = scriptedTurn(request.message, request.turnId);
+  // The scripted guided journeys keep their fixed replies; each ends with one question, the
+  // next figure missing from the person's records (PR #65).
+  const scripted = scriptedTurn(request.message, request.turnId, nextQuestion(request));
   if (!scripted) {
     const local = fromIntake(reason ? intake : { ...intake, fallbackReason: undefined }, now);
     return withAnswer(
