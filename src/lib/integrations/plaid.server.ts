@@ -5,7 +5,11 @@ interface PlaidAccount {
   name: string;
   balances: { current: number | null; iso_currency_code?: string | null };
   type: string;
+  subtype?: string | null;
 }
+/** Plaid's type/subtype vocabulary is short lowercase words; anything else is dropped, not stored. */
+const PLAID_KIND = /^[a-z0-9][a-z0-9 _-]{0,39}$/;
+const kind = (v: unknown) => (typeof v === 'string' && PLAID_KIND.test(v) ? v : undefined);
 function serverOnly() {
   if (typeof window !== 'undefined') throw new Error('Provider transport is server-only');
 }
@@ -57,6 +61,8 @@ export async function readPlaidSandboxAccounts(
     accounts: body.accounts.map((a) => {
       if (typeof a.account_id !== 'string' || typeof a.name !== 'string' || !a.balances)
         throw new Error('Invalid Plaid account');
+      const providerType = kind(a.type);
+      const providerSubtype = kind(a.subtype);
       return {
         id: `plaid:${a.account_id}`,
         sourceId: a.account_id,
@@ -70,6 +76,8 @@ export async function readPlaidSandboxAccounts(
         classification: 'unreviewed',
         reviewed: false,
         restricted: true,
+        ...(providerType ? { providerType } : {}),
+        ...(providerSubtype ? { providerSubtype } : {}),
       };
     }),
     holdings: [],

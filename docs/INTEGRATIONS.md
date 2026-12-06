@@ -16,7 +16,7 @@ Provider imports remain unreviewed and restricted. They cannot enter calculation
 
 Provider response retrieval time is **not** bank balance freshness. Current imports are quarantined until authoritative as-of data is reviewed. No production hostname option exists.
 
-Official references: https://plaid.com/docs/api/accounts/#accountsget and https://plaid.com/docs/sandbox/ . No provider call with real credentials has been executed.
+Official references: https://plaid.com/docs/api/accounts/#accountsget and https://plaid.com/docs/sandbox/ . Free Sandbox calls with the founder's Sandbox credentials were run locally on 2026-12-06 with synthetic data only; no Production call has been made. Account review and the hand-off to advisor facts are described in [PLAID_SANDBOX.md](PLAID_SANDBOX.md#account-review).
 
 ## SnapTrade testing
 
@@ -42,7 +42,7 @@ SnapTrade authoritative signing references (fetched and inspected): https://gith
 
 Independently re-fetched official SDK `base.ts` (BASE_PATH line 76: `https://api.snaptrade.com`), `configuration.ts` (optional basePath override only), and `api/account-information-api-generated.ts` (root `/accounts/...` operation paths). Source: https://github.com/passiv/snaptrade-sdks/blob/master/sdks/typescript/base.ts and https://github.com/passiv/snaptrade-sdks/blob/master/sdks/typescript/api/account-information-api-generated.ts . These are current upstream references, not a claim of executed authenticated provider validation.
 
-`requiresReview` signals unresolved input quality/classification problems and an empty accepted subset. Explicit duplicate and disconnected/unauthorized exclusions do not block importing the remaining reviewed subset. Every exclusion still appears with its reason. If no records are included, manual inputs remain the fallback. Live-provider retrieval timestamps remain quarantined (`restricted: true`, `reviewed: false`) because request completion is not bank/broker freshness.
+`requiresReview` signals unresolved input quality/classification problems and an empty accepted subset. Explicit duplicate, disconnected/unauthorized and person-`excluded` exclusions do not block importing the remaining reviewed subset. Every exclusion still appears with its reason. If no records are included, manual inputs remain the fallback. Live-provider retrieval timestamps remain quarantined (`restricted: true`, `reviewed: false`) because request completion is not bank/broker freshness.
 
 ## Provider network policy (Assignment 002)
 
