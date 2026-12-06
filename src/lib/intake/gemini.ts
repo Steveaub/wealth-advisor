@@ -8,6 +8,7 @@ import {
   labels,
   matchEvidence,
   type FallbackReason,
+  type Field,
   type IntakeRequest,
   type IntakeResponse,
 } from './contracts';
