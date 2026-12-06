@@ -306,3 +306,54 @@ describe('reply-format diagnostics', () => {
     expect(logged()).not.toMatch(/home-specific|leak|three years/);
   });
 });
+
+describe('plain, readable replies', () => {
+  it('asks OpenAI for short plain text without internal labels', async () => {
+    logs();
+    const fetch = vi.fn().mockResolvedValue(completion(modelReply()));
+    vi.stubGlobal('fetch', fetch);
+    await converseOpenAI(request());
+    const system = JSON.parse(fetch.mock.calls[0][1].body).messages[0].content as string;
+    expect(system).toContain('Plain text only');
+    expect(system).toContain('"blocked"');
+    expect(system).toContain('about 80 words');
+  });
+
+  it('removes markdown and drops a lead-in whose list item was removed', async () => {
+    logs();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        completion(
+          modelReply({
+            explanation:
+              'First, check your **monthly cash flow**. In practice, the order is usually:\n1. Build 3 months of savings.',
+          }),
+        ),
+      ),
+    );
+    const r = await converseOpenAI(request());
+    expect(r.mode).toBe('openai');
+    expect(r.reply).toContain('First, check your monthly cash flow.');
+    expect(r.reply).not.toMatch(/\*|usually:|3 months/);
+  });
+
+  it('keeps a grounded list as plain sentences after its lead-in', async () => {
+    logs();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        completion(
+          modelReply({
+            explanation:
+              'The order is usually:\n- Check *monthly* cash flow\n- Then compare home costs',
+          }),
+        ),
+      ),
+    );
+    const r = await converseOpenAI(request());
+    expect(r.reply).toContain(
+      'The order is usually: Check monthly cash flow. Then compare home costs.',
+    );
+  });
+});

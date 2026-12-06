@@ -21,6 +21,17 @@ export const DEFAULT_OPENAI_MODEL = 'gpt-5.4-nano';
 export const MAX_OUTPUT_TOKENS = 2048;
 const FAILURE_NOTICE = 'Local fallback; no retry.';
 
+/**
+ * Style rules added for OpenAI only (the shared prompt and its checks are unchanged): short,
+ * plain-text replies in everyday words. Every reply is still checked sentence by sentence.
+ */
+export const OPENAI_STYLE = `Style for this chat:
+- Plain text only: no markdown, bold, italics, headings, bullet points or numbered lists. Write short sentences instead of a list, and never end a sentence with a colon.
+- Be brief: acknowledgement one short sentence; explanation at most three short sentences; about 80 words in total. Do not repeat what the person just said back at length.
+- Use everyday words. Never mention internal labels or data names from the context, such as step status names ("blocked", "pending", "accepted"), "basis", "preliminary", field names, "advisorContext", "the app's state" or "profile". Say what is missing or unconfirmed in plain words, for example "until you share your monthly bills".
+- Avoid numbers in explanation unless the person stated them or they appear in the context; describe order and size in words ("first", "the larger cost").`;
+const OPENAI_SYSTEM = `${SYSTEM}\n\n${OPENAI_STYLE}`;
+
 /** USD per 1M tokens [input, output], from OpenAI's public pricing page (December 2026). */
 const PRICES: Record<string, [number, number]> = {
   'gpt-5.4-nano': [0.2, 1.25],
@@ -111,7 +122,11 @@ export async function converseOpenAI(
   const model = openaiModel();
   const user = JSON.stringify(modelContext(input));
   // Worst case for this call (about 3 characters per token, every output token used) must fit.
-  const worstCase = costUsd(model, Math.ceil((SYSTEM.length + user.length) / 3), MAX_OUTPUT_TOKENS);
+  const worstCase = costUsd(
+    model,
+    Math.ceil((OPENAI_SYSTEM.length + user.length) / 3),
+    MAX_OUTPUT_TOKENS,
+  );
   if (spentUsd + worstCase > openaiBudgetUsd())
     return fallback(
       input,
@@ -129,7 +144,7 @@ export async function converseOpenAI(
       body: JSON.stringify({
         model,
         messages: [
-          { role: 'system', content: SYSTEM },
+          { role: 'system', content: OPENAI_SYSTEM },
           { role: 'user', content: user },
         ],
         response_format: {

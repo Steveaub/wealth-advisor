@@ -370,6 +370,31 @@ export function schemaIssues(issues: readonly z.core.$ZodIssue[]): string {
   return parts.length ? `issues=${parts.join(',')}` : '';
 }
 
+/**
+ * Model prose as plain text: no markdown emphasis, code marks or headings, and each list item
+ * becomes its own sentence (its marker removed, a full stop added when it has none), so a list
+ * is read sentence by sentence like any other prose. A colon line stays a lead-in.
+ */
+export function plainText(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      let l = line.replace(/^\s*#{1,6}\s+/, '').trim();
+      const marker = /^(?:[-*•]|\d{1,2}[.)])\s+/.exec(l);
+      if (marker) {
+        l = l.slice(marker[0].length).trim();
+        if (l && !/[.!?:]$/.test(l)) l += '.';
+      }
+      return l;
+    })
+    .filter(Boolean)
+    .join('\n')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/(^|[\s(“"])\*(?=\S)([^*\n]+?)\*(?=[\s.,;:!?)”"]|$)/g, '$1$2')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
 /** Who wrote a model reply, for its label, notice and content-free logs. */
 export type ReplyProvider = {
   mode: 'gemini' | 'openai';
@@ -402,7 +427,14 @@ export function fromModelReply(
       `${provider.name} returned an unexpected format. ${provider.failureNotice}`,
       schemaIssues(parsed.error.issues),
     );
-  const data = parsed.data;
+  // The chat shows plain text: markdown emphasis, headings and list markers are removed before
+  // any check, so every check reads exactly the text the person will see.
+  const data = {
+    ...parsed.data,
+    acknowledgement: plainText(parsed.data.acknowledgement),
+    explanation: plainText(parsed.data.explanation),
+    question: plainText(parsed.data.question),
+  };
   // An explicit trading or money-movement instruction discards the turn; everything else is
   // bounded sentence by sentence so one stray clause cannot erase a useful answer.
   if (ADVICE.test(`${data.acknowledgement} ${data.explanation} ${data.question}`))

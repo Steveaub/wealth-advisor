@@ -35,6 +35,7 @@ export type ProseAdjustment =
   | 'unsupported_cashflow_claim'
   | 'action_claim'
   | 'contradicts_answer'
+  | 'dangling_lead_in'
   | 'invariant_failed';
 
 /** The illustrative withdrawal assumption the freedom engine applies (FINANCIAL_RULES). */
@@ -517,13 +518,22 @@ export function boundProse(
 ): string {
   const cashflow = options.cashflow ?? 'incomplete';
   const actions = options.actions ?? NO_ACTIONS;
-  const kept = sentences(text).filter((s) => {
+  const all = sentences(text);
+  const ok = all.map((s) => {
     const p =
       options.answered && contradictsAnswer(s.text)
         ? 'contradicts_answer'
         : problem(s.text, sources, cashflow, actions);
     if (p) adjustments.add(p);
     return p === null;
+  });
+  // A lead-in ("the order is usually:") whose following sentence was dropped, or that ends the
+  // text, introduces nothing; it is dropped too rather than left hanging.
+  const kept = all.filter((s, i) => {
+    if (!ok[i]) return false;
+    if (!/:\s*$/.test(s.text) || ok[i + 1]) return true;
+    adjustments.add('dangling_lead_in');
+    return false;
   });
   const output = kept
     .map((s) => s.text)

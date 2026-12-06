@@ -43,3 +43,15 @@ Every failure falls back to the labeled local reply and logs a content-free reas
 - the call cap or spending limit
 
 A message containing an `sk-…`-style key is refused before any provider call.
+
+## Readability
+
+OpenAI gets a short style addendum (`OPENAI_STYLE`): plain text, about 80 words, everyday words, no internal labels such as step statuses or field names. For every provider, the app also turns model markdown into plain text before the checks (emphasis removed, list items made sentences) and drops a lead-in ending in a colon when what it introduced was removed.
+
+## Tests never call providers
+
+`playwright.config.ts` starts its test server with OpenAI and Gemini forced off. That holds even when a developer's `.env.local` enables them, so browser tests never make paid calls. Unit tests stub `fetch`.
+
+## Known gap (not OpenAI-specific)
+
+Home savings stated with a pronoun ("we've saved $15,000 toward it") are not proposed as a home detail, in any mode. The home-detail reader needs the clause itself to name the home (Codex PR #57); the reply may restate the amount, but nothing is noted for review.
