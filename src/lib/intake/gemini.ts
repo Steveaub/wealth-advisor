@@ -11,7 +11,8 @@ import {
   type IntakeRequest,
   type IntakeResponse,
 } from './contracts';
-import { localDiscovery, proposedFact, proposedGoal, questions, selectedField } from './discovery';
+import { localDiscovery, proposedFact, proposedGoal, selectedField } from './discovery';
+import { questionTemplate } from './questions';
 import { intakeSummary } from './finance';
 import { readText } from './http';
 import { clarifyingQuestion, oneFieldPerAmount } from './money-meaning';
@@ -444,7 +445,9 @@ export async function converseIntake(
   const review = intent === 'current_finances';
   const suggested = data.questionField;
   if (suggested && hasAnswer(next, suggested)) adjustments.add('repeated_question');
-  let question = review ? reviewQuestion(next) : questions[selectedField(next, suggested)];
+  let question = review
+    ? reviewQuestion(next)
+    : questionTemplate(selectedField(next, suggested), next.state);
   if (data.question.trim() && !adjustments.has('repeated_question'))
     adjustments.add('question_replaced');
   // An amount whose period or tax basis cannot be used is asked about, never converted.

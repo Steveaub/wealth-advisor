@@ -216,6 +216,8 @@ export interface Result {
   /** Final engine view, for reporting. */
   context: AdvisorContext;
   replies: string[];
+  /** The app state at the end, as the browser saves it (for save-and-reload checks). */
+  app: AppState;
 }
 
 const NOW = new Date('2026-11-02T12:00:00Z');
@@ -576,6 +578,7 @@ export async function run(c: Conversation, mode: Mode, driver: Driver): Promise<
     failed,
     context,
     replies,
+    app,
   };
 }
 
