@@ -143,8 +143,7 @@ describe('mode selection and labels (spec §4.6)', () => {
       advisorTurn(local, { message: 'Hello there', turnId: 't', providerConsent: false }).mode,
     ).toBe('local');
     expect(
-      advisorTurn({ ...local, mode: 'openai' }, { message, turnId: 't', openaiConsent: true })
-        .mode,
+      advisorTurn({ ...local, mode: 'openai' }, { message, turnId: 't', openaiConsent: true }).mode,
     ).toBe('openai');
   });
 });

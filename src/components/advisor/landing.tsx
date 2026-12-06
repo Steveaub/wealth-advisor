@@ -116,9 +116,7 @@ export function Landing({
           type="checkbox"
           checked={consent}
           data-testid={TEST_IDS.fictionalConsent}
-          onChange={(e) =>
-            onConsent(e.target.checked, e.target.checked && openai)
-          }
+          onChange={(e) => onConsent(e.target.checked, e.target.checked && openai)}
         />
         <span>
           I’ll use fictional details only. This demo is not for real financial information.
