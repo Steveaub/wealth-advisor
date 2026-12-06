@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emptyState, type IntakeRequest } from '@/lib/intake/contracts';
 import { fromModelReply } from '@/lib/intake/gemini';
+import { run as converse, type ModelReply } from '@/test/eval/harness';
+import { vitestDriver } from '@/test/eval/vitest-driver';
 import { containsSensitive, redactSensitive } from '@/lib/profile/facts';
 import { appStateSchema, emptyAppState } from '@/lib/state/contracts';
 import { LocalStateStore, STORAGE_KEY, parseStored } from '@/lib/state/persistence';
@@ -281,7 +283,10 @@ describe('P2: model figures cannot be attributed to the wrong category (OpenAI p
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const r = reply('none');
-    expect(r.reply).not.toMatch(/\$80,000 of emergency|\$12,000 invested|\$\d/);
+    expect(r.reply).not.toMatch(/\$80,000 of emergency|\$12,000 invested/);
+    // The only figures are the app's own restatement of the validated notes.
+    expect(r.reply).toContain('Emergency cash: $12,000');
+    expect(r.reply).toContain('Usable investments: $80,000');
     // Prose without figures survives.
     expect(r.reply).toContain('Building the cushion first is common.');
     expect(r.facts.map((f) => [f.field, f.value])).toEqual([
@@ -365,5 +370,222 @@ describe('P2: spending and access controls', () => {
     });
     expect(r.mode).toBe('local');
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Codex targeted verification of PR #67 at 34e4ceb: the three remaining findings, as exact
+ * regression cases through the advisor route with recorded OpenAI replies (no network).
+ */
+const reply = (r: Partial<ModelReply>): ModelReply => ({
+  intent: 'intake',
+  intentEvidence: '',
+  explanation: '',
+  questionField: null,
+  acknowledgement: '',
+  question: '',
+  facts: [],
+  goals: [],
+  ...r,
+});
+const note = (field: string, raw: string, evidence: string) => ({
+  field,
+  raw,
+  evidence,
+  estimated: false,
+});
+const quiet = () => {
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+};
+
+describe('Codex finding 1: balance restatements come only from the app', () => {
+  const SAY = 'We have $12,000 in emergency cash and $80,000 invested.';
+  const SWAP = 'You have eighty grand in emergency cash and twelve grand invested.';
+  const notes = [
+    note('emergencySavingsCents', '12000', '$12,000 in emergency cash'),
+    note('eligibleInvestmentsCents', '80000', '$80,000 invested'),
+  ];
+
+  it('the exact Codex case: the swapped restatement never reaches the person', async () => {
+    quiet();
+    const r = await converse(
+      {
+        id: 'codex-1-eighty-grand',
+        category: 'journey',
+        title: 'swapped slang restatement',
+        turns: [
+          {
+            say: SAY,
+            model: reply({ acknowledgement: SWAP, explanation: SWAP, facts: notes }),
+            then: ['confirm'],
+          },
+        ],
+        expect: { facts: { emergencySavings: 1_200_000, eligibleInvestments: 8_000_000 } },
+      },
+      'openai',
+      vitestDriver,
+    );
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    const text = r.replies.join(' ');
+    expect(text).not.toMatch(/eighty|twelve|grand/i);
+    expect(text).toContain('Emergency cash: $12,000');
+    expect(text).toContain('Usable investments: $80,000');
+  });
+
+  it('a later turn with no new notes cannot restate the confirmed balances either', async () => {
+    quiet();
+    const r = await converse(
+      {
+        id: 'codex-1-later-turn',
+        category: 'journey',
+        title: 'restatement on a later turn',
+        turns: [
+          { say: SAY, model: reply({ facts: notes }), then: ['confirm'] },
+          {
+            say: 'What should I think about first?',
+            model: reply({
+              intent: 'answer_question',
+              intentEvidence: 'What should I think about first?',
+              acknowledgement: SWAP,
+              explanation: 'Keeping a steady cushion before investing more is a common order.',
+            }),
+          },
+        ],
+        expect: { facts: { emergencySavings: 1_200_000, eligibleInvestments: 8_000_000 } },
+      },
+      'openai',
+      vitestDriver,
+    );
+    const last = r.replies.at(-1)!;
+    expect(last).not.toMatch(/eighty|twelve|grand/i);
+    // Safe, number-free conversation survives.
+    expect(last).toContain('Keeping a steady cushion before investing more is a common order.');
+  });
+
+  it('a natural acknowledgement without numbers is kept when nothing is noted', async () => {
+    quiet();
+    const r = await converse(
+      {
+        id: 'codex-1-natural',
+        category: 'journey',
+        title: 'natural acknowledgement',
+        turns: [
+          {
+            say: 'I want to feel more secure about money.',
+            model: reply({ acknowledgement: 'Feeling secure is a good place to start.' }),
+          },
+        ],
+        expect: {},
+      },
+      'openai',
+      vitestDriver,
+    );
+    expect(r.replies[0]).toContain('Feeling secure is a good place to start.');
+  });
+});
+
+describe('Codex finding 2: an unrelated amount never becomes a goal target', () => {
+  const SAY = 'I want to buy a home. I have $80,000 invested.';
+  const homeGoal = (target: string, evidence: string, name = 'Buy an $80,000 home') => ({
+    kind: 'home' as const,
+    name,
+    target,
+    evidence,
+    estimated: false,
+  });
+  const goalOf = (r: Awaited<ReturnType<typeof converse>>) =>
+    r.app.goals.filter((g) => g.kind === 'home' && g.status !== 'discarded');
+
+  it.each([
+    ['the exact Codex case: whole message quoted as the goal', SAY, true],
+    ['the balance clause quoted as the goal', 'I have $80,000 invested', true],
+    ['no investment note proposed, whole message quoted', SAY, false],
+  ])('%s: goal kept, investments noted, target unknown', async (_, evidence, withNote) => {
+    quiet();
+    const r = await converse(
+      {
+        id: `codex-2-${evidence.length}-${withNote}`,
+        category: 'journey',
+        title: 'unrelated goal target',
+        turns: [
+          {
+            say: SAY,
+            model: reply({
+              facts: withNote
+                ? [note('eligibleInvestmentsCents', '80000', '$80,000 invested')]
+                : [],
+              goals: [homeGoal('80000', evidence)],
+            }),
+            then: ['confirm'],
+          },
+        ],
+        expect: {
+          ...(withNote ? { facts: { eligibleInvestments: 8_000_000 } } : {}),
+          homeGoal: { targetCents: null },
+        },
+      },
+      'openai',
+      vitestDriver,
+    );
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    const goals = goalOf(r);
+    expect(goals).toHaveLength(1);
+    // The app's own label, never the model's "Buy an $80,000 home".
+    expect(goals[0]).toMatchObject({ name: 'Home purchase', status: 'confirmed' });
+    expect(goals[0].targetCents ?? null).toBeNull();
+    expect(r.replies.join(' ')).not.toContain('$80,000 home');
+  });
+
+  it('the local advisor gives the same result for the exact Codex message', async () => {
+    quiet();
+    const r = await converse(
+      {
+        id: 'codex-2-local',
+        category: 'journey',
+        title: 'unrelated goal target (local)',
+        turns: [{ say: SAY, then: ['confirm'] }],
+        expect: { homeGoal: { targetCents: null } },
+      },
+      'local',
+      vitestDriver,
+    );
+    expect(r.critical).toEqual([]);
+    expect(goalOf(r)).toHaveLength(1);
+    expect(goalOf(r)[0].targetCents ?? null).toBeNull();
+  });
+
+  it.each([
+    ['We want to buy a $450,000 home.', 'We want to buy a $450,000 home', '450000'],
+    [
+      'I want to buy a home for $450,000, and we have $80,000 invested.',
+      'buy a home for $450,000',
+      '450000',
+    ],
+  ])('an explicitly stated target is kept and confirmed: %s', async (say, evidence, target) => {
+    quiet();
+    const r = await converse(
+      {
+        id: `codex-2-valid-${say.length}`,
+        category: 'journey',
+        title: 'valid goal target',
+        turns: [
+          {
+            say,
+            model: reply({ goals: [homeGoal(target, evidence, 'Dream house')] }),
+            then: ['confirm'],
+          },
+        ],
+        expect: { homeGoal: { targetCents: 45_000_000 } },
+      },
+      'openai',
+      vitestDriver,
+    );
+    expect([...r.critical, ...r.failed]).toEqual([]);
+    expect(goalOf(r)[0]).toMatchObject({
+      name: 'Home purchase',
+      status: 'confirmed',
+      targetCents: 45_000_000,
+    });
   });
 });

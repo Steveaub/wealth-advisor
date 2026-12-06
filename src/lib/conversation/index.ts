@@ -4,6 +4,7 @@ export const conversationRequest = z
   .object({
     message: z.string().trim().min(1).max(1200),
     consent: z.literal(true),
+    /** Retired AI follow-up opt-in, still accepted from older clients; ignored. */
     aiConsent: z.boolean().optional(),
     correctionOf: z
       .string()
@@ -22,7 +23,7 @@ export type Claim = {
   supersedes?: string;
 };
 export type ConversationResponse = {
-  mode: 'demo' | 'ai';
+  mode: 'demo';
   reply: string;
   claims: Claim[];
   notice: string;

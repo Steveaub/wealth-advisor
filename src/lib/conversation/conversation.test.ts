@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { acceptClaim, conversationRequest, discover, discardClaim } from './index';
-import { converse } from './ai';
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -79,57 +78,5 @@ describe('bounded discovery', () => {
     expect(acceptClaim([], replacement)).toEqual([]);
     expect(acceptClaim([old], replacement)).toEqual([replacement]);
     expect(discardClaim([replacement], replacement.id)).toEqual([]);
-  });
-  it('never enables paid AI from a key alone without the operator flag', async () => {
-    vi.stubEnv('AI_API_KEY', 'fake');
-    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'false');
-    const fetcher = vi.fn();
-    vi.stubGlobal('fetch', fetcher);
-    expect(
-      (await converse({ message: 'My income is variable', consent: true, aiConsent: true })).mode,
-    ).toBe('demo');
-    expect(fetcher).not.toHaveBeenCalled();
-  });
-  it('makes no model request without opt-in', async () => {
-    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'true');
-    vi.stubEnv('AI_API_KEY', 'fake');
-    const fetcher = vi.fn();
-    vi.stubGlobal('fetch', fetcher);
-    expect((await converse({ message: 'My income is variable', consent: true })).mode).toBe('demo');
-    expect(fetcher).not.toHaveBeenCalled();
-  });
-  it('falls back without credentials and on provider transport failures', async () => {
-    vi.stubEnv('AI_API_KEY', '');
-    const fetcher = vi.fn().mockRejectedValue(new Error('offline'));
-    vi.stubGlobal('fetch', fetcher);
-    const input = { message: 'My income is variable', consent: true as const, aiConsent: true };
-    expect((await converse(input)).mode).toBe('demo');
-    expect(fetcher).not.toHaveBeenCalled();
-    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'true');
-    vi.stubEnv('AI_API_KEY', 'fake');
-    expect((await converse(input)).mode).toBe('demo');
-  });
-  it('sends categories only and validates model output', async () => {
-    vi.stubEnv('AI_FOLLOWUP_ENABLED', 'true');
-    vi.stubEnv('AI_API_KEY', 'fake');
-    const fetcher = vi
-      .fn()
-      .mockResolvedValue(
-        Response.json({ choices: [{ message: { content: '{"followUp":"income"}' } }] }),
-      );
-    vi.stubGlobal('fetch', fetcher);
-    const r = await converse({
-      message: 'My income is variable and $12345',
-      consent: true,
-      aiConsent: true,
-    });
-    expect(r.mode).toBe('ai');
-    expect(fetcher.mock.calls[0][1].body).not.toContain('12345');
-    fetcher.mockResolvedValue(
-      Response.json({ choices: [{ message: { content: '{"followUp":"income","amount":999}' } }] }),
-    );
-    expect(
-      (await converse({ message: 'My income is variable', consent: true, aiConsent: true })).mode,
-    ).toBe('demo');
   });
 });

@@ -22,7 +22,15 @@ The OpenAI opt-in (`consent.openai`, sent as `openaiConsent`) is the only consen
 
 ## Figures in OpenAI prose (private beta)
 
-A correct number can still be attached to the wrong category ("$80,000 of emergency cash" when $80,000 is invested). The shared value-and-unit check cannot catch that. For the private beta, OpenAI's acknowledgement and explanation may contain **no** financial figures (dollars, percentages, months, years, ages): any such sentence is withheld (logged as `model_figure`) and the prompt tells the model not to write them. Every figure the person sees comes from the app's own lines: notes quoted from the person's words, confirmed facts and engine outputs. The `figures: 'grounded'` option remains only for the retired Gemini transport's tests.
+A correct number can still be attached to the wrong category ("eighty grand in emergency cash" when $80,000 is invested), and slang defeats any list of money words. So OpenAI prose carries **no numbers at all**: any acknowledgement or explanation sentence with a digit or a written number ("eighty", "twelve", "a hundred") is withheld, whatever word follows it (logged as `model_figure`), and the prompt tells the model not to write figures. When a turn notes amounts, the model's acknowledgement is replaced by the app's own restatement of those notes, written from the validated facts ("New notes awaiting your confirmation: Emergency cash: $12,000; Usable investments: $80,000"). Number-free acknowledgements, explanations and the app's follow-up question are kept. Every figure the person sees comes from quoted notes, confirmed facts or engine outputs. Residual limit: a number-free comparison ("more in cash than invested") is not checked against the facts.
+
+## Goals
+
+A goal proposed by OpenAI carries the app's own label for its kind (`Home purchase`, `Retirement`, `Education`, `Travel`, `Vehicle`, `Personal goal`), never the model's wording. A target amount is kept only when it is quoted in the goal's own single clause; an amount from another sentence or clause ("I want to buy a home. I have $80,000 invested.") or one this turn already notes as a balance, income or spending figure leaves the goal with its target unknown, to be asked for. The same rule applies to the local advisor.
+
+## Other endpoints
+
+`/api/conversation` (the older discovery demo) is local-only: its former AI follow-up and its `AI_FOLLOWUP_ENABLED`, `AI_API_KEY` and `aiConsent` settings were removed and have no effect. `/api/intake` is local-only. OpenAI requests come only from `/api/advisor`.
 
 ## Configuration (server-only)
 

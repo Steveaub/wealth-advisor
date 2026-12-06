@@ -13,7 +13,6 @@ export function Conversation() {
     'I earn commission. I spend more on dining after a promotion. I want to retire.',
   );
   const [consent, setConsent] = useState(false);
-  const [aiConsent, setAiConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [response, setResponse] = useState<ConversationResponse | null>(null);
   const [accepted, setAccepted] = useState<Claim[]>([]);
@@ -41,7 +40,6 @@ export function Conversation() {
     setMessage('');
     setCorrection(undefined);
     setConsent(false);
-    setAiConsent(false);
   }
   async function send(event: React.FormEvent) {
     event.preventDefault();
@@ -58,7 +56,6 @@ export function Conversation() {
         body: JSON.stringify({
           message,
           consent,
-          aiConsent,
           ...(correction ? { correctionOf: correction } : {}),
         }),
       });
@@ -121,18 +118,6 @@ export function Conversation() {
           />{' '}
           I’m using fictional details and consent to process this message.
         </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={aiConsent}
-            onChange={(e) => {
-              if (!e.target.checked) cancelPending();
-              setAiConsent(e.target.checked);
-            }}
-          />{' '}
-          Allow an optional AI follow-up using topic labels only. If unavailable, use the labeled
-          demo fallback.
-        </label>
         {correction && (
           <p className="notice">
             Write a replacement for your selected note. The original stays until you accept the
@@ -153,11 +138,7 @@ export function Conversation() {
       )}
       {response && (
         <div className="chat-response" aria-live="polite">
-          <span className="tag">
-            {response.mode === 'ai'
-              ? 'AI-SELECTED FOLLOW-UP'
-              : 'DETERMINISTIC DEMO · NOT AN AI MODEL'}
-          </span>
+          <span className="tag">DETERMINISTIC DEMO · NOT AN AI MODEL</span>
           <p>{response.reply}</p>
           <p className="muted small">{response.notice}</p>
           {response.claims.map((claim) => (

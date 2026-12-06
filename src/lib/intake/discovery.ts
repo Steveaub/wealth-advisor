@@ -143,6 +143,22 @@ export function proposedFact(
     source: 'user_report',
   };
 }
+/** The app's own goal labels; a model's goal name is never shown (Codex PR #67 finding 2). */
+export const GOAL_LABELS: Record<IntakeGoal['kind'], string> = {
+  home: 'Home purchase',
+  retirement: 'Retirement',
+  education: 'Education',
+  travel: 'Travel',
+  vehicle: 'Vehicle',
+  custom: 'Personal goal',
+};
+/**
+ * A goal's target needs its own evidence: the amount must sit in the same single clause as the
+ * goal's quote. A quote that spans sentences or joined clauses ("I want a home. I have $80,000
+ * invested.") can carry figures that belong to something else, so the goal is kept with its
+ * target unknown, to be asked about, rather than guessed. Structural, not a vocabulary list.
+ */
+const MULTI_CLAUSE = /[.!?;]\s|,\s*(?:and|but|while)\s|\s(?:and|but|while)\s+(?:i|we|my|our)\b/i;
 export function proposedGoal(
   input: IntakeRequest,
   kind: IntakeGoal['kind'],
@@ -168,8 +184,13 @@ export function proposedGoal(
   if (target !== null && kind !== 'retirement') {
     const n = numericToken(target);
     const tokens = evidence.match(/\$?\d[\d,]*(?:\.\d{1,2})?[kKmM]?\b/g) ?? [];
-    if (n === undefined || !tokens.some((t) => numericToken(t) === n)) return null;
-    targetCents = Math.round(n * 100);
+    // An unsupported target leaves the goal itself standing, with the target unknown.
+    if (
+      n !== undefined &&
+      !MULTI_CLAUSE.test(evidence.trim()) &&
+      tokens.some((t) => numericToken(t) === n)
+    )
+      targetCents = Math.round(n * 100);
   }
   return {
     id: randomUUID(),

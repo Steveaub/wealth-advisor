@@ -12,7 +12,13 @@ import {
   type IntakeRequest,
   type IntakeResponse,
 } from './contracts';
-import { localDiscovery, proposedFact, proposedGoal, selectedField } from './discovery';
+import {
+  GOAL_LABELS,
+  localDiscovery,
+  proposedFact,
+  proposedGoal,
+  selectedField,
+} from './discovery';
 import { questionTemplate } from './questions';
 import { intakeSummary } from './finance';
 import { readText } from './http';
@@ -484,19 +490,27 @@ export function fromModelReply(
   console.info(
     `[intake] ${provider.mode} facts: proposed=${fieldList(data.facts)} kept=${fieldList(facts)}`,
   );
+  // Goals carry the app's own label for their kind, never the model's wording. A target must be
+  // quoted in the goal's own clause (proposedGoal), and an amount this turn already notes as a
+  // balance, income or spending figure is never also a goal target (one amount, one meaning).
+  const noted = new Set(facts.flatMap((f) => (typeof f.value === 'number' ? [f.value] : [])));
   const goals = data.goals
     .filter((g) => g.name.trim() && !claimsAction(g.name, actions))
-    .map((g) =>
-      proposedGoal(
+    .map((g) => {
+      const kind = /retir/i.test(g.name) ? 'retirement' : g.kind;
+      return proposedGoal(
         input,
-        /retir/i.test(g.name) ? 'retirement' : g.kind,
-        g.name,
+        kind,
+        GOAL_LABELS[kind],
         g.evidence,
         g.target || null,
         g.estimated,
-      ),
-    )
-    .filter((g) => g !== null);
+      );
+    })
+    .filter((g) => g !== null)
+    .map((g) =>
+      g.targetCents !== null && noted.has(g.targetCents) ? { ...g, targetCents: null } : g,
+    );
   const next: IntakeRequest = {
     ...input,
     state: { facts: [...input.state.facts, ...facts], goals: [...input.state.goals, ...goals] },
@@ -514,12 +528,18 @@ export function fromModelReply(
   // A supported question gets the app's own answer line (added in advisor/turn.ts from the
   // engine view including this turn's notes); the model's prose may not contradict it.
   const answered = answerTopic(input.message) !== null && contextForRequest(input) !== null;
-  const acknowledgement = boundProse(data.acknowledgement, sources, adjustments, {
-    cashflow,
-    actions,
-    answered,
-    figures: provider.figures,
-  });
+  // Without model figures (OpenAI beta), a turn that notes amounts gets the app's own restatement
+  // of them in place of the model's acknowledgement, so model prose cannot restate a balance
+  // under the wrong category, in words or digits. Other turns keep the model's acknowledgement.
+  const appRestates = provider.figures === 'none' && facts.length > 0;
+  const acknowledgement = appRestates
+    ? ''
+    : boundProse(data.acknowledgement, sources, adjustments, {
+        cashflow,
+        actions,
+        answered,
+        figures: provider.figures,
+      });
   const explanation = boundProse(data.explanation, sources, adjustments, {
     cashflow,
     actions,
@@ -550,7 +570,7 @@ export function fromModelReply(
   // Deterministic parts are never trimmed; only trailing model sentences can be dropped.
   const reply = fitReply(
     [
-      { text: pendingAcknowledgement(facts), trimmable: false },
+      { text: pendingAcknowledgement(facts, appRestates), trimmable: false },
       { text: acknowledgement, trimmable: true },
       { text: explanation, trimmable: true },
       { text: intent === 'current_finances' ? runwayLine(next) : '', trimmable: false },

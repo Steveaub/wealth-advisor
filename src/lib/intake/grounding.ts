@@ -505,6 +505,17 @@ export function contradictsAnswer(sentence: string): boolean {
 const FINANCIAL_UNITS: readonly Unit[] = ['usd', 'percent', 'months', 'years', 'age'];
 export const hasFinancialFigure = (sentence: string) =>
   quantities(sentence).some((q) => FINANCIAL_UNITS.includes(q.unit));
+/**
+ * Any number at all: a digit or a written number word ("eighty", "twelve", "a hundred"),
+ * whatever word follows it. Used where model prose may carry no figures (OpenAI beta): the
+ * unit is not guessed, so new slang ("eighty grand", "12 large") needs no new rule. "one" is
+ * left out because it is mostly not a quantity ("one step", "no one").
+ */
+const NUMBER_WORD = new RegExp(
+  `\\b(?:${[...Object.keys(SMALL).filter((w) => w !== 'one'), 'hundred', ...Object.keys(SCALE)].join('|')})\\b`,
+  'i',
+);
+export const hasAnyNumber = (sentence: string) => /\d/.test(sentence) || NUMBER_WORD.test(sentence);
 
 const multiset = (qs: Quantity[]) => qs.map((q) => `${q.text.trim()}|${q.unit}|${q.period}`).sort();
 
@@ -534,7 +545,7 @@ export function boundProse(
   const all = sentences(text);
   const ok = all.map((s) => {
     const p =
-      options.figures === 'none' && hasFinancialFigure(s.text)
+      options.figures === 'none' && hasAnyNumber(s.text)
         ? 'model_figure'
         : options.answered && contradictsAnswer(s.text)
           ? 'contradicts_answer'
