@@ -1,0 +1,1 @@
+-- No seed data: profiles are created by signed-in users only. Never seed real financial data.

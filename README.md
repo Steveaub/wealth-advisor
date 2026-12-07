@@ -32,6 +32,19 @@ If Chromium is preinstalled in the cloud image, run `PLAYWRIGHT_CHROMIUM_EXECUTA
 
 Profiles, draft messages and reviewed notes stay in page memory. Only the selected action and its completion state are stored in browser session storage; reset/delete removes that action. Refresh resets hypothetical numeric inputs, so an action from custom inputs must be reviewed again. Nothing is persisted server-side. Do not enter real financial details or credentials in the public demo.
 
+## Local database (Supabase)
+
+Accounts and saved profiles are being added in slices ([docs/AUTH_PERSISTENCE_PLAN.md](docs/AUTH_PERSISTENCE_PLAN.md)); the app does not use the database yet. The schema lives in `supabase/migrations`, and its isolation tests in `supabase/tests/database`. They run on a local stack that needs Docker and no cloud project or credentials:
+
+```bash
+npm run db:start   # local Postgres, Auth and mail catcher (first run downloads images)
+npm run db:test    # row-level security, cross-user isolation and provider-fact refusal
+npm run db:reset   # re-apply migrations from empty
+npm run db:stop
+```
+
+CI runs the same tests in the `database` job.
+
 ## Acceptance journey
 
 1. Select Alex: $100,000 desired annual lifestyle, approximately $416,667 eligible portfolio, illustrative 4% rate → **2.0 funded months each year**.
