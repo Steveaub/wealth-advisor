@@ -28,6 +28,10 @@ function localSupabase() {
 }
 localSupabase();
 export const SIGNED_IN_STATE = 'tests/.auth/user.json';
+// The app reaches local Supabase through a test-only fault injector (tests/support), so browser
+// tests can make a sign-out call fail for one fictional user. Everything else passes unchanged.
+const FAULT_PROXY_PORT = 54399;
+process.env.E2E_FAULT_PROXY_URL = `http://127.0.0.1:${FAULT_PROXY_PORT}`;
 export default defineConfig({
   testDir: './tests',
   fullyParallel: false,
@@ -54,22 +58,31 @@ export default defineConfig({
       dependencies: ['setup'],
     },
   ],
-  webServer: {
-    command: 'npm run start',
-    url: 'http://127.0.0.1:3000',
-    // Many journeys share one test server; the deployed demo keeps its default of 20 a minute.
-    // Live providers stay off whatever a developer's .env.local says: tests never make paid
-    // calls (process variables win over .env files in Next.js).
-    env: {
-      ADVISOR_RATE_LIMIT_PER_MINUTE: '200',
-      OPENAI_INTAKE_ENABLED: 'false',
-      OPENAI_API_KEY: '',
-      // Local Supabase only; the app gets the publishable key, never the secret key.
-      SUPABASE_URL: process.env.SUPABASE_URL ?? '',
-      SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY ?? '',
-      APP_ORIGIN: '',
+  webServer: [
+    {
+      command: `node tests/support/auth-fault-proxy.mjs ${FAULT_PROXY_PORT} ${process.env.SUPABASE_URL}`,
+      // Any answer (Kong replies 401 without a key) means the proxy is forwarding.
+      url: `http://127.0.0.1:${FAULT_PROXY_PORT}/auth/v1/health`,
+      reuseExistingServer: false,
+      timeout: 15000,
     },
-    reuseExistingServer: false,
-    timeout: 60000,
-  },
+    {
+      command: 'npm run start',
+      url: 'http://127.0.0.1:3000',
+      // Many journeys share one test server; the deployed demo keeps its default of 20 a minute.
+      // Live providers stay off whatever a developer's .env.local says: tests never make paid
+      // calls (process variables win over .env files in Next.js).
+      env: {
+        ADVISOR_RATE_LIMIT_PER_MINUTE: '200',
+        OPENAI_INTAKE_ENABLED: 'false',
+        OPENAI_API_KEY: '',
+        // Local Supabase only; the app gets the publishable key, never the secret key.
+        SUPABASE_URL: process.env.E2E_FAULT_PROXY_URL,
+        SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY ?? '',
+        APP_ORIGIN: '',
+      },
+      reuseExistingServer: false,
+      timeout: 60000,
+    },
+  ],
 });

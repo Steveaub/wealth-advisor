@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { signIn } from '@/app/auth/actions';
-import { authErrorText } from '@/app/auth/messages';
+import { authErrorText, signedOutMessage } from '@/app/auth/messages';
 import { AuthShell, Field, authStyles as s } from '@/components/auth/auth-shell';
 
 export const metadata = { title: 'Sign in — Wealth Advisor' };
@@ -9,17 +9,12 @@ type Search = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function LoginPage({ searchParams }: { searchParams: Search }) {
   const q = await searchParams;
-  const notice =
-    q.signed_out === 'global'
-      ? 'You are signed out on every device.'
-      : q.signed_out === 'local'
-        ? 'You are signed out.'
-        : null;
+  const signedOut = signedOutMessage(q.signed_out);
   return (
     <AuthShell
       title="Sign in"
-      error={authErrorText(q.error)}
-      notice={notice}
+      error={authErrorText(q.error) ?? (signedOut?.tone === 'error' ? signedOut.text : null)}
+      notice={signedOut?.tone === 'notice' ? signedOut.text : null}
       footer={
         <>
           <Link href="/forgot-password">Forgot your password?</Link>

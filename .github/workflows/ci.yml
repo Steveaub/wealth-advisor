@@ -34,11 +34,19 @@ jobs:
       # API gateway and mail catcher); no cloud project or credentials are involved.
       - run: npx supabase start -x studio,imgproxy,storage-api,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta
       - run: npm run test:e2e
+      # Kept for every run, not only failures: a test that passed on retry still leaves its failed
+      # attempt's trace here, with the local Auth and mail-catcher logs (fictional users only).
+      - if: always()
+        run: |
+          mkdir -p test-results/local-supabase
+          docker logs supabase_auth_wealth-advisor > test-results/local-supabase/auth.log 2>&1 || true
+          docker logs supabase_inbucket_wealth-advisor > test-results/local-supabase/mailpit.log 2>&1 || true
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: browser-test-results
           path: test-results/
+          retention-days: 7
       - if: always()
         run: npx supabase stop --no-backup
   database:

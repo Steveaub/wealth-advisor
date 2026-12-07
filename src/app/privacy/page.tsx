@@ -18,19 +18,22 @@ export default function Privacy() {
           Signing in uses Supabase Auth, which keeps your email address and a hashed form of your
           password and sends the confirmation and password-reset emails. Your sign-in session is
           kept in cookies that page scripts cannot read. Your plan is not saved with your account
-          yet: it still stays in this browser, as described below. There is not yet a way to delete
-          an account from the app.
+          yet. While you are signed in it is kept only in the current browser tab, separately for
+          each account: it survives a reload but is cleared when you sign out, when another account
+          signs in on this browser, or when you close the tab. Notes saved in this browser before
+          accounts existed are left on this device and are not added to any account. There is not
+          yet a way to delete an account from the app.
         </p>
         <h2>What stays in your browser</h2>
         <p>
           The numbers, goals, compared scenarios, plan steps and progress reports you enter are kept
-          in this browser’s local storage, together with the last 12 conversation turns (with
-          anything that looks like an account number or credential redacted) and a log of event
-          types without message text. Every calculation runs in your browser. The saved session is
-          checked each time it loads; if it is damaged, from an older version or appears to contain
-          an identifier, it is discarded and you see a notice. If your browser blocks storage, the
-          session lives only in page memory and is lost on reload. “Clear everything” removes the
-          saved session from this browser.
+          in this browser tab’s session storage for your account, together with the last 12
+          conversation turns (with anything that looks like an account number or credential
+          redacted) and a log of event types without message text. Every calculation runs in your
+          browser. The saved session is checked each time it loads; if it is damaged, from an older
+          version or appears to contain an identifier, it is discarded and you see a notice. If your
+          browser blocks storage, the session lives only in page memory and is lost on reload.
+          “Clear everything” removes the saved session from this tab.
         </p>
         <h2>What a conversation sends</h2>
         <p>

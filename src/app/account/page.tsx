@@ -16,8 +16,19 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
   return (
     <AuthShell
       title="Your account"
-      lead={`Signed in as ${email}.`}
-      notice={q.updated === 'password' ? 'Password changed. Other devices were signed out.' : null}
+      lead={`Signed in as ${email}. For now your plan is kept only in this browser tab: it survives a reload, but it is cleared when you sign out or close the tab, and it is not saved to your account yet.`}
+      notice={
+        q.updated !== 'password'
+          ? null
+          : q.others === 'failed'
+            ? 'Password changed.'
+            : 'Password changed. Other devices were signed out.'
+      }
+      error={
+        q.updated === 'password' && q.others === 'failed'
+          ? 'We couldn’t confirm that your other devices were signed out. Choose “Sign out of all devices” below to make sure.'
+          : null
+      }
       footer={
         <>
           <Link href="/">Back to your plan</Link>

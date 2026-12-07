@@ -17,6 +17,9 @@ export const NOTICES = {
   memoryOnly:
     'Browser storage is unavailable, so this session is kept in memory only and will be lost on reload.',
   notSaved: 'This change could not be saved in your browser; it stays on this page until reload.',
+  // S2 interim containment: plans are not yet saved to the account (S3).
+  legacyKept:
+    'Notes saved in this browser before accounts existed were not added to your account. They are kept on this device until you can choose what to do with them in a later update.',
 } as const;
 
 type Notify = (notice: string) => void;
@@ -120,10 +123,11 @@ export class LocalStateStore implements StateStore {
   }
 }
 
-/** Uses localStorage when it works, otherwise an in-memory store with a notice. */
+/** Uses the given browser storage when it works, otherwise an in-memory store with a notice. */
 export function createStateStore(
   storage: (() => Storage | undefined) | undefined,
   notify: Notify,
+  key: string = STORAGE_KEY,
 ): StateStore {
   try {
     const s = storage?.();
@@ -131,7 +135,7 @@ export function createStateStore(
       const probe = `${STORAGE_KEY}:probe`;
       s.setItem(probe, '1');
       s.removeItem(probe);
-      return new LocalStateStore(s, notify);
+      return new LocalStateStore(s, notify, key);
     }
   } catch {
     // Fall through to memory.

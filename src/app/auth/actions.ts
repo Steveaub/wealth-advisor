@@ -2,8 +2,14 @@
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { recentlyAuthenticated } from '@/lib/supabase/access';
-import { createSupabaseServerClient, currentClaims, requestOrigin } from '@/lib/supabase/server';
-import type { AuthError } from './messages';
+import {
+  clearSessionCookies,
+  createDetachedAuthClient,
+  createSupabaseServerClient,
+  currentClaims,
+  requestOrigin,
+} from '@/lib/supabase/server';
+import type { AuthError, SignedOutOutcome } from './messages';
 
 /**
  * Server actions for sign-up, sign-in, recovery, password change and sign-out. Next.js checks
@@ -97,15 +103,59 @@ export async function updatePassword(form: FormData) {
     if (code === 'reauthentication_needed') fail('/login', 'reauthenticate');
     fail('/reset-password', 'unavailable');
   }
-  // A changed password ends every other session.
-  await supabase.auth.signOut({ scope: 'others' });
-  redirect('/account?updated=password');
+  // A changed password ends every other session. The two outcomes are reported separately:
+  // the password change stands even when revoking the other sessions fails.
+  const { error: othersError } = await supabase.auth.signOut({ scope: 'others' });
+  redirect(othersError ? '/account?updated=password&others=failed' : '/account?updated=password');
 }
 
 export async function signOut(form: FormData) {
   const scope = form.get('scope') === 'global' ? 'global' : 'local';
   const supabase = await createSupabaseServerClient();
-  // Revokes the refresh token(s) server-side and expires every session cookie chunk.
-  await supabase.auth.signOut({ scope });
-  redirect(`/login?signed_out=${scope}`);
+  // Revokes the refresh token(s) server-side; on success the library expires every cookie chunk.
+  const { error } = await supabase.auth.signOut({ scope });
+  let outcome: SignedOutOutcome = scope;
+  if (error) {
+    // Never report a revocation the server did not confirm. This device is still signed out:
+    // its cookies are removed here, and the page says what could not be confirmed.
+    await clearSessionCookies();
+    outcome = scope === 'global' ? 'global_failed' : 'local_unconfirmed';
+  }
+  redirect(`/login?signed_out=${outcome}`);
+}
+
+const LINK_DESTINATION = { email: '/', recovery: '/reset-password' } as const;
+
+/**
+ * Consumes an email link's one-time token. Only reachable as a same-origin POST from the
+ * /auth/confirm page after the person clicks (Next.js checks the Origin of server actions);
+ * opening the link itself changes nothing. The destination is fixed by the link type.
+ *
+ * The token is verified on a detached client first, so an invalid, expired or reused link leaves
+ * the current session untouched. Only then is any previous session on this device ended and the
+ * link's account signed in: switching accounts is explicit on the page that posts here.
+ */
+export async function confirmEmailLink(form: FormData) {
+  const input = z
+    .object({
+      token_hash: z.string().regex(/^[A-Za-z0-9_-]{8,512}$/),
+      type: z.enum(['email', 'recovery']),
+    })
+    .safeParse({ token_hash: form.get('token_hash'), type: form.get('type') });
+  if (!input.success) fail('/login', 'link_invalid');
+  const { data, error } = await createDetachedAuthClient().auth.verifyOtp(input.data);
+  if (error || !data.session) fail('/login', 'link_invalid');
+
+  const supabase = await createSupabaseServerClient();
+  if (await currentClaims()) {
+    // End the previous account's session on this device before signing the new one in.
+    const { error: outError } = await supabase.auth.signOut({ scope: 'local' });
+    if (outError) await clearSessionCookies();
+  }
+  const { error: setError } = await supabase.auth.setSession({
+    access_token: data.session.access_token,
+    refresh_token: data.session.refresh_token,
+  });
+  if (setError) fail('/login', 'unavailable');
+  redirect(LINK_DESTINATION[input.data.type]);
 }

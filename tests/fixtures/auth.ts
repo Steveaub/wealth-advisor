@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
 
@@ -55,12 +55,18 @@ export async function emailLink(to: string, type: 'email' | 'recovery'): Promise
       const hrefs = [...(message.HTML ?? '').matchAll(/href="([^"]+)"/g)].map((x) =>
         x[1].replace(/&amp;/g, '&'),
       );
-      const link = hrefs.find((h) => h.includes('/auth/confirm?') && h.includes(`type=${type}`));
+      // The token travels in the fragment (#), which browsers never send to servers.
+      const link = hrefs.find((h) => h.includes('/auth/confirm#') && h.includes(`type=${type}`));
       if (link) return link;
     }
     await new Promise((r) => setTimeout(r, 500));
   }
-  throw new Error(`No ${type} email arrived for the test address`);
+  // Diagnose instead of guessing: what the mail catcher holds for this address right now.
+  const all = (await (
+    await fetch(`${mailpit}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`)
+  ).json()) as { messages?: { Subject?: string }[]; messages_count?: number };
+  const subjects = (all.messages ?? []).map((m) => m.Subject).join(' | ') || 'none';
+  throw new Error(`No ${type} email arrived for the test address (messages: ${subjects})`);
 }
 
 export const isSessionCookie = (name: string) => /^sb-.+-auth-token(\.\d+)?$/.test(name);
@@ -100,4 +106,64 @@ export async function expireStoredSession(context: BrowserContext) {
   await context.clearCookies({ name: new RegExp(`^${base.replace(/[-.]/g, '\\$&')}`) });
   await context.addCookies([{ ...cookies[0], name: base, value, expires: cookies[0].expires }]);
   return { before: raw };
+}
+
+/** Opens an email link: shows the confirmation screen, consuming nothing. */
+export async function openEmailLink(page: Page, link: string) {
+  await page.goto(link);
+  await expect(page.getByRole('heading', { name: 'Continue from your email' })).toBeVisible();
+  // The token is dropped from the address bar as soon as the page has read it.
+  await expect(page).toHaveURL(/\/auth\/confirm$/);
+}
+
+/** Opens an email link and explicitly continues (the only way a token is consumed). */
+export async function followEmailLink(page: Page, link: string) {
+  await openEmailLink(page, link);
+  await page.locator('main form button[type=submit]').click();
+}
+
+/** The email shown on the account page for whoever this browser is signed in as. */
+export async function signedInEmail(page: Page) {
+  await page.goto('/account');
+  await expect(page).toHaveURL(/\/account$/);
+  const lead = (await page.locator('main section p').nth(1).textContent()) ?? '';
+  return /Signed in as (\S+@example\.test)\./.exec(lead)?.[1] ?? null;
+}
+
+/** The decoded session stored in this browser's cookies (local fictional users only). */
+function storedSession(cookies: { name: string; value: string }[]) {
+  const raw = cookies
+    .filter((c) => isSessionCookie(c.name))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((c) => c.value)
+    .join('');
+  if (!raw.startsWith('base64-')) throw new Error('Unexpected session cookie encoding');
+  return JSON.parse(Buffer.from(raw.slice(7), 'base64url').toString('utf8')) as {
+    access_token: string;
+  };
+}
+
+/** The app's opaque per-account browser-state key for whoever is signed in (mirrors server.ts). */
+export async function accountStateKey(context: BrowserContext) {
+  const { access_token } = storedSession(await context.cookies());
+  const { sub } = JSON.parse(Buffer.from(access_token.split('.')[1], 'base64url').toString()) as {
+    sub: string;
+  };
+  const marker = createHash('sha256').update(`wealth-advisor:account:${sub}`).digest('hex');
+  return `wealth-advisor:state:account:${marker.slice(0, 32)}`;
+}
+
+/** Makes the app's next sign-out call of this scope fail for this fictional user. */
+export async function failSignOut(email: string, scope: 'local' | 'global' | 'others') {
+  const proxy = localOnly(process.env.E2E_FAULT_PROXY_URL);
+  const res = await fetch(`${proxy}/__faults`, {
+    method: 'POST',
+    body: JSON.stringify({ email, scope }),
+  });
+  if (res.status !== 204) throw new Error('Could not arm the test failure');
+}
+
+export async function clearSignOutFailures() {
+  const proxy = localOnly(process.env.E2E_FAULT_PROXY_URL);
+  await fetch(`${proxy}/__faults`, { method: 'DELETE' });
 }

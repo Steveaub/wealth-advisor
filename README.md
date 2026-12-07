@@ -34,7 +34,7 @@ Profiles, draft messages and reviewed notes stay in page memory. Only the select
 
 ## Local database (Supabase)
 
-Accounts and saved profiles are being added in slices ([docs/AUTH_PERSISTENCE_PLAN.md](docs/AUTH_PERSISTENCE_PLAN.md)). Sign-in (S2) uses Supabase Auth; plans are not saved to the database yet. Every page except the sign-in pages and `/privacy` requires an account, and the app answers 503 until `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (server-only, never `NEXT_PUBLIC_`) are set, plus `APP_ORIGIN` on any deployment. The schema lives in `supabase/migrations`, and its isolation tests in `supabase/tests/database`. They run on a local stack that needs Docker and no cloud project or credentials:
+Accounts and saved profiles are being added in slices ([docs/AUTH_PERSISTENCE_PLAN.md](docs/AUTH_PERSISTENCE_PLAN.md)). Sign-in (S2) uses Supabase Auth; plans are not saved to the database yet (while signed in, a plan is kept only in the current browser tab, per account). Every page except the sign-in pages and `/privacy` requires an account, and the app answers 503 until `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (server-only, never `NEXT_PUBLIC_`) are set, plus `APP_ORIGIN` on any deployment. The schema lives in `supabase/migrations`, and its isolation tests in `supabase/tests/database`. They run on a local stack that needs Docker and no cloud project or credentials:
 
 ```bash
 npm run db:start   # local Postgres, Auth and mail catcher (first run downloads images)

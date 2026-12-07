@@ -54,6 +54,9 @@
   font-weight: 600;
 }
 .secondary {
+  display: block;
+  text-align: center;
+  text-decoration: none;
   padding: 10px 16px;
   border: 1px solid var(--green);
   border-radius: 10px;

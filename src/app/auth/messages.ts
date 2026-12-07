@@ -14,3 +14,27 @@ export type AuthError = keyof typeof AUTH_ERRORS;
 export function authErrorText(code: string | string[] | undefined): string | null {
   return typeof code === 'string' && code in AUTH_ERRORS ? AUTH_ERRORS[code as AuthError] : null;
 }
+
+/**
+ * What a sign-out actually achieved. Failures say exactly what was and wasn't done: the cookies
+ * on this device are always removed, but a server-side revocation is never claimed unconfirmed.
+ */
+export const SIGNED_OUT = {
+  local: { tone: 'notice', text: 'You are signed out.' },
+  global: { tone: 'notice', text: 'You are signed out on every device.' },
+  local_unconfirmed: {
+    tone: 'error',
+    text: 'You are signed out on this device, but we couldn’t confirm that your session was ended on our server. Sign in and sign out again, or change your password if this was a shared device.',
+  },
+  global_failed: {
+    tone: 'error',
+    text: 'You are signed out on this device, but we couldn’t sign out your other devices. Sign in and choose “Sign out of all devices” again, or change your password.',
+  },
+} as const;
+export type SignedOutOutcome = keyof typeof SIGNED_OUT;
+
+export function signedOutMessage(value: string | string[] | undefined) {
+  return typeof value === 'string' && value in SIGNED_OUT
+    ? SIGNED_OUT[value as SignedOutOutcome]
+    : null;
+}
