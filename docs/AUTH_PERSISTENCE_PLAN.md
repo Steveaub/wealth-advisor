@@ -1,6 +1,14 @@
 # Supabase authentication and secure persistence — plan (proposal, not approved)
 
-Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: **proposal awaiting founder approval**. Nothing is provisioned or implemented.
+Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: proposal. **S1 (database foundation) is implemented locally**, and the founder approved starting it. No cloud project is provisioned yet.
+
+**S1 as built:**
+- Supabase CLI `3.5.0` (pinned dev dependency) and `supabase/config.jsonc`.
+- Local auth settings: confirmations required, 12-character minimum passwords, reauthentication for password changes, TOTP MFA enabled, redirects limited to `/auth/confirm` on localhost.
+- Studio's OpenAI key is removed; realtime, storage and the edge runtime are off.
+- Migration `20261206000000_financial_profiles.sql`: the table, check constraints, a bookkeeping trigger (immutable `user_id`, server-advanced `revision`), RLS with owner-only policies for `authenticated`, and nothing for `anon`.
+- 24 pgTAP tests in `supabase/tests/database`. Removing the owner-only read condition or the provider-fact constraint makes them fail.
+- A CI `database` job runs them.
 
 First milestone: register → sign in → financial conversation → save → sign out → sign back in → resume the plan.
 

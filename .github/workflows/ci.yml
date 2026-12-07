@@ -36,3 +36,18 @@ jobs:
         with:
           name: browser-test-results
           path: test-results/
+  database:
+    # Migrations, row-level security and cross-user isolation on a throwaway local Supabase
+    # database. No cloud project or credentials are involved.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx supabase db start
+      - run: npx supabase test db
+      - if: always()
+        run: npx supabase stop --no-backup

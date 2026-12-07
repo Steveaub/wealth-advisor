@@ -18,7 +18,11 @@
     "format:check": "prettier --check src tests scripts *.ts *.mjs",
     "verify:plaid": "tsx scripts/verify-plaid.ts",
     "verify:snaptrade": "tsx scripts/verify-snaptrade.ts",
-    "check:secrets": "python3 scripts/check-secrets.py"
+    "check:secrets": "python3 scripts/check-secrets.py",
+    "db:start": "supabase start",
+    "db:stop": "supabase stop",
+    "db:reset": "supabase db reset",
+    "db:test": "supabase test db"
   },
   "dependencies": {
     "next": "^16.4.5",
@@ -35,6 +39,7 @@
     "eslint": "^9.0.0",
     "eslint-config-next": "^16.0.0",
     "prettier": "^3.9.10",
+    "supabase": "3.5.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.0",
     "vitest": "^4.0.0"
