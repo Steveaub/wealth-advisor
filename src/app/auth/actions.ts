@@ -2,18 +2,26 @@
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { recentlyAuthenticated } from '@/lib/supabase/access';
+import { bindingMatches } from '@/lib/supabase/form-binding';
 import {
   clearSessionCookies,
+  commitStagedSession,
   createDetachedAuthClient,
   createSupabaseServerClient,
+  currentAccessToken,
   currentClaims,
+  isSameOriginSubmission,
   requestOrigin,
+  retireSession,
+  stageSession,
 } from '@/lib/supabase/server';
 import type { AuthError, SignedOutOutcome } from './messages';
 
 /**
  * Server actions for sign-up, sign-in, recovery, password change and sign-out. Next.js checks
- * the Origin of every server action (CSRF). Messages are fixed codes from messages.ts: nothing a
+ * the Origin of every server action (CSRF); the session-changing actions below also require an
+ * exact same-origin Origin header themselves and a form bound to the session it was rendered for
+ * (form-binding.ts), both checked before any token, session or account is touched. Messages are fixed codes from messages.ts: nothing a
  * person typed or the provider returned is reflected back.
  */
 
@@ -29,6 +37,7 @@ function codeOf(error: unknown): string {
 }
 
 export async function signIn(form: FormData) {
+  if (!(await isSameOriginSubmission())) fail('/login', 'request_refused');
   const input = z.object({ email, password: z.string().min(1).max(128) }).safeParse({
     email: form.get('email'),
     password: form.get('password'),
@@ -46,6 +55,7 @@ export async function signIn(form: FormData) {
 }
 
 export async function signUp(form: FormData) {
+  if (!(await isSameOriginSubmission())) fail('/register', 'request_refused');
   const input = z.object({ email, password, confirm: z.string() }).safeParse({
     email: form.get('email'),
     password: form.get('password'),
@@ -72,6 +82,7 @@ export async function signUp(form: FormData) {
 }
 
 export async function requestPasswordReset(form: FormData) {
+  if (!(await isSameOriginSubmission())) fail('/forgot-password', 'request_refused');
   const input = email.safeParse(form.get('email'));
   if (input.success) {
     const origin = await requestOrigin();
@@ -84,15 +95,32 @@ export async function requestPasswordReset(form: FormData) {
   redirect('/check-email?for=reset');
 }
 
+/**
+ * Refuses a submission that is not exactly same-origin, or whose form was rendered for a
+ * different session (or for a signed-out browser) than the one present now. Returns the
+ * verified claims of the current session.
+ */
+async function requireBoundSubmission(
+  form: FormData,
+  purpose: Parameters<typeof bindingMatches>[2],
+  refusedPath: string,
+  changedError: AuthError = 'session_changed',
+) {
+  if (!(await isSameOriginSubmission())) fail(refusedPath, 'request_refused');
+  const claims = await currentClaims();
+  if (!bindingMatches(form.get('binding'), claims, purpose)) fail(refusedPath, changedError);
+  return claims;
+}
+
 /** Sensitive: needs a sign-in (or recovery link) from the last ten minutes. */
 export async function updatePassword(form: FormData) {
+  const claims = await requireBoundSubmission(form, 'update-password', '/reset-password');
+  if (!claims) redirect('/login');
   const input = z
     .object({ password, confirm: z.string() })
     .safeParse({ password: form.get('password'), confirm: form.get('confirm') });
   if (!input.success) fail('/reset-password', 'weak_password');
   if (input.data.password !== input.data.confirm) fail('/reset-password', 'password_mismatch');
-  const claims = await currentClaims();
-  if (!claims) redirect('/login');
   if (!recentlyAuthenticated(claims, new Date())) fail('/login', 'reauthenticate');
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.auth.updateUser({ password: input.data.password });
@@ -110,6 +138,8 @@ export async function updatePassword(form: FormData) {
 }
 
 export async function signOut(form: FormData) {
+  const claims = await requireBoundSubmission(form, 'sign-out', '/account');
+  if (!claims) redirect('/login');
   const scope = form.get('scope') === 'global' ? 'global' : 'local';
   const supabase = await createSupabaseServerClient();
   // Revokes the refresh token(s) server-side; on success the library expires every cookie chunk.
@@ -125,17 +155,38 @@ export async function signOut(form: FormData) {
 }
 
 const LINK_DESTINATION = { email: '/', recovery: '/reset-password' } as const;
+/** Where the honest "previous session not confirmed ended" message is shown. */
+const LINK_DESTINATION_PREVIOUS_UNCONFIRMED = {
+  email: '/account?previous=unconfirmed',
+  recovery: '/reset-password?previous=unconfirmed',
+} as const;
+/** When the link's token was used but its session could not be established. */
+const LINK_RECOVERY: Record<'email' | 'recovery', AuthError> = {
+  email: 'link_confirmed_signin',
+  recovery: 'link_used_retry',
+};
 
 /**
- * Consumes an email link's one-time token. Only reachable as a same-origin POST from the
- * /auth/confirm page after the person clicks (Next.js checks the Origin of server actions);
- * opening the link itself changes nothing. The destination is fixed by the link type.
+ * Consumes an email link's one-time token. Only reachable as an exact same-origin POST from the
+ * /auth/confirm page after the person clicks, with a form bound to the session (or signed-out
+ * state) that page was rendered for; opening the link itself changes nothing. The destination is
+ * fixed by the link type.
  *
- * The token is verified on a detached client first, so an invalid, expired or reused link leaves
- * the current session untouched. Only then is any previous session on this device ended and the
- * link's account signed in: switching accounts is explicit on the page that posts here.
+ * Order matters, so a failure never leaves the browser worse off than before:
+ * 1. origin and session binding are checked before the token is consumed;
+ * 2. the token is verified on a detached client (no cookies), so a bad link changes nothing;
+ * 3. the new session is staged and validated with the Auth server without touching cookies;
+ *    if that fails, the browser's existing session is kept and the page says what to do next;
+ * 4. only then are the new session's cookies committed, replacing the previous ones;
+ * 5. the previous account's session is retired separately, and a failure is reported honestly.
  */
 export async function confirmEmailLink(form: FormData) {
+  const before = await requireBoundSubmission(
+    form,
+    'confirm-link',
+    '/login',
+    'link_session_changed',
+  );
   const input = z
     .object({
       token_hash: z.string().regex(/^[A-Za-z0-9_-]{8,512}$/),
@@ -143,19 +194,25 @@ export async function confirmEmailLink(form: FormData) {
     })
     .safeParse({ token_hash: form.get('token_hash'), type: form.get('type') });
   if (!input.success) fail('/login', 'link_invalid');
-  const { data, error } = await createDetachedAuthClient().auth.verifyOtp(input.data);
-  if (error || !data.session) fail('/login', 'link_invalid');
+  // Read before anything changes: this is the session to retire after a successful switch.
+  const previousToken = before ? await currentAccessToken() : null;
 
-  const supabase = await createSupabaseServerClient();
-  if (await currentClaims()) {
-    // End the previous account's session on this device before signing the new one in.
-    const { error: outError } = await supabase.auth.signOut({ scope: 'local' });
-    if (outError) await clearSessionCookies();
-  }
-  const { error: setError } = await supabase.auth.setSession({
-    access_token: data.session.access_token,
-    refresh_token: data.session.refresh_token,
-  });
-  if (setError) fail('/login', 'unavailable');
-  redirect(LINK_DESTINATION[input.data.type]);
+  const { data, error } = await createDetachedAuthClient().auth.verifyOtp(input.data);
+  if (error || !data.session || !data.user) fail('/login', 'link_invalid');
+
+  // The token is used from here on. Stage the replacement without touching this browser.
+  const staged = await stageSession(
+    { access_token: data.session.access_token, refresh_token: data.session.refresh_token },
+    data.user.id,
+  );
+  if (!staged) fail(before ? '/account' : '/login', LINK_RECOVERY[input.data.type]);
+
+  await commitStagedSession(staged);
+  // Whoever was signed in before (another account, or the same one) is replaced: retire it.
+  const retired = !before || (previousToken !== null && (await retireSession(previousToken)));
+  redirect(
+    retired
+      ? LINK_DESTINATION[input.data.type]
+      : LINK_DESTINATION_PREVIOUS_UNCONFIRMED[input.data.type],
+  );
 }

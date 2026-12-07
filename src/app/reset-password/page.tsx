@@ -1,8 +1,9 @@
 import { redirect } from 'next/navigation';
 import { updatePassword } from '@/app/auth/actions';
-import { authErrorText } from '@/app/auth/messages';
+import { PREVIOUS_SESSION_UNCONFIRMED, authErrorText } from '@/app/auth/messages';
 import { AuthShell, Field, authStyles as s } from '@/components/auth/auth-shell';
 import { recentlyAuthenticated } from '@/lib/supabase/access';
+import { formBinding } from '@/lib/supabase/form-binding';
 import { currentClaims } from '@/lib/supabase/server';
 
 export const metadata = { title: 'Choose a new password — Wealth Advisor' };
@@ -19,9 +20,10 @@ export default async function ResetPasswordPage({ searchParams }: { searchParams
     <AuthShell
       title="Choose a new password"
       lead="Other devices signed in to your account will be signed out."
-      error={authErrorText(q.error)}
+      error={q.previous === 'unconfirmed' ? PREVIOUS_SESSION_UNCONFIRMED : authErrorText(q.error)}
     >
       <form action={updatePassword} className={s.form}>
+        <input type="hidden" name="binding" value={formBinding(claims, 'update-password') ?? ''} />
         <Field
           label="New password (at least 12 characters)"
           name="password"

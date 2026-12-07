@@ -25,6 +25,9 @@ Record evidence (screenshots or command output, with secret values redacted) nex
 
 ## 3. Preview access protection
 
+Product rule (F-25, approved): sign-in is required throughout the app except `/login`, `/register`, `/forgot-password`, `/check-email`, `/auth/confirm` and `/privacy`. Vercel protection is an extra layer on the preview, not a substitute.
+
+
 - [ ] The preview is behind Vercel deployment protection (no public access). Only the founder and reviewers can reach it.
 - [ ] Confirm that an unauthenticated visitor gets Vercel's protection page, not the app.
 
@@ -36,8 +39,16 @@ Record evidence (screenshots or command output, with secret values redacted) nex
 - [ ] **Authenticated response cache isolation:** protected pages and `/api/*` responses carry `Cache-Control: private, no-store` (or `no-store`) and are never served from the Vercel edge cache to another session. Check with two accounts in two browsers that neither sees the other's page or account email. Check the `x-vercel-cache` header is not `HIT` on authenticated responses.
 - [ ] **Email links:** registration and recovery emails arrive. Opening the link shows the confirmation screen without signing in. Continuing works once; reuse is refused. While signed in as another account, the switch warning names that account.
 - [ ] **Token exposure:** the confirmation request in Vercel logs shows `/auth/confirm` with no token (the fragment is never sent). The page loads no third-party resources (devtools → Network). The response has `Referrer-Policy: no-referrer`.
+- [ ] **Request bodies and tokens are not logged, traced or sent to analytics.** The continue POST to `/auth/confirm` carries the one-time token in its body, and sign-in, registration and password forms carry passwords. Confirm, and record the evidence:
+  - Vercel runtime and request logs show method, path and status for these POSTs, never request bodies, form fields, `Cookie` or `Authorization` headers, or `sb-…-auth-token` values (search the logs for a test token hash and a test password after a run).
+  - No log drain, OpenTelemetry/tracing integration, Speed Insights or Web Analytics is enabled on the project; if one is ever added, it must be shown to exclude bodies, cookies and auth headers before it is turned on.
+  - The app adds no analytics or third-party scripts (`/auth/confirm`, `/login`, `/register`, `/reset-password`: devtools → Network shows same-origin requests only).
+  - App errors (`console.error` on the server) for auth failures contain no tokens or passwords; Supabase's own Auth logs for `wealth-advisor-dev` show no token hash or password in request paths.
+- [ ] **Session-bound forms:** with two tabs, a sign-out or password form rendered for one account and submitted after the other tab switched accounts is refused with "You signed in or out in another tab…", and the current account is unchanged. A confirmation page opened before a sign-in elsewhere is refused and the link still works when reopened.
+- [ ] **Strict Origin:** a replayed confirmation POST with no Origin (e.g. `curl` with the action header and a test token) is refused (`request_refused`) and the test token stays usable; a foreign Origin is refused.
 - [ ] **Duplicate registration:** registering an address that already has an account shows the same "Check your email" page as a new address (no enumeration). Record what Supabase sends to the existing address, if anything.
 - [ ] **Shared browser:** two accounts in one browser never see each other's plan (the interim tab-only storage), and a stale tab resets on account change.
+- [ ] **Sign-in everywhere:** signed out, every other page redirects to `/login` and every `/api/*` route answers 401; only the six public pages above render.
 - [ ] **Fail closed:** temporarily removing `APP_ORIGIN` on a throwaway preview gives 503 on protected pages.
 
 ## 5. Alpha rollout (`wealth-advisor-alpha`, auto-deploys from `main`)

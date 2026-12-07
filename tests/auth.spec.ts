@@ -5,6 +5,7 @@ import {
   emailLink,
   expectCookiePolicy,
   expireStoredSession,
+  failSessionValidation,
   failSignOut,
   fictionalEmail,
   fictionalPassword,
@@ -434,6 +435,289 @@ test.describe('when the provider fails to revoke', () => {
       'That email and password don’t match an account we can sign in.',
     );
     await signInThroughUi(page, email, next);
+  });
+});
+
+/**
+ * Keeps a tab from noticing an account change made in another tab (the client-side reset in
+ * session-scope.tsx), so the test reaches the server-side check that must hold on its own:
+ * this is the window between another tab's change and this tab's reaction, or a tab whose
+ * scripts are not running.
+ */
+async function freezeTab(page: Page) {
+  await page.addInitScript(() => {
+    const stop = (e: Event) => e.stopImmediatePropagation();
+    window.addEventListener('storage', stop, true);
+    window.addEventListener('focus', stop, true);
+    document.addEventListener('visibilitychange', stop, true);
+  });
+}
+
+const SESSION_CHANGED =
+  'You signed in or out in another tab or window, so nothing was changed. Check which account is signed in and try again.';
+
+test.describe('a form rendered for one session never acts on another', () => {
+  test('sign-out: a stale form does not sign out the account now signed in', async ({
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('bind-out-a');
+    const b = await createConfirmedUser('bind-out-b');
+    await freezeTab(page);
+    await signInThroughUi(page, a.email, a.password);
+    await page.goto('/account');
+
+    // Another tab replaces A with B, then the stale form rendered for A is used.
+    const other = await context.newPage();
+    const switchTo = async (user: { email: string; password: string }) => {
+      await other.goto('/account');
+      await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+      await expect(other).toHaveURL(/\/login\?signed_out=local$/);
+      await signInThroughUi(other, user.email, user.password);
+    };
+    await switchTo(b);
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page).toHaveURL(/\/account\?error=session_changed$/);
+    await expect(alert(page)).toHaveText(SESSION_CHANGED);
+    expect(await signedInEmail(other)).toBe(b.email);
+
+    // This page was just rendered for B. Another tab switches back to A; B's stale
+    // "Sign out of all devices" must not sign A out anywhere.
+    await switchTo(a);
+    await page.getByRole('button', { name: 'Sign out of all devices' }).click();
+    await expect(page).toHaveURL(/\/account\?error=session_changed$/);
+    expect(await signedInEmail(other)).toBe(a.email);
+    await other.close();
+  });
+
+  test('password change: a stale form does not change the password of the account now signed in', async ({
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('bind-pw-a');
+    const b = await createConfirmedUser('bind-pw-b');
+    await freezeTab(page);
+    await signInThroughUi(page, a.email, a.password);
+    await page.goto('/reset-password');
+
+    const other = await context.newPage();
+    await other.goto('/account');
+    await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signInThroughUi(other, b.email, b.password);
+
+    const next = fictionalPassword();
+    await page.getByLabel('New password (at least 12 characters)').fill(next);
+    await page.getByLabel('Confirm new password').fill(next);
+    await page.getByRole('button', { name: 'Save new password' }).click();
+    await expect(page).toHaveURL(/\/reset-password\?error=session_changed$/);
+    await expect(alert(page)).toHaveText(SESSION_CHANGED);
+    expect(await signedInEmail(other)).toBe(b.email);
+    await other.close();
+
+    // Neither password changed.
+    for (const user of [a, b]) {
+      const check = await context.browser()!.newContext();
+      await signInThroughUi(await check.newPage(), user.email, user.password);
+      await check.close();
+    }
+  });
+
+  test('email link opened signed out: refused unused once someone signs in elsewhere', async ({
+    browser,
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('bind-link-a');
+    const elsewhere = await browser.newContext();
+    const b = await registerElsewhere(elsewhere, 'bind-link-b');
+    await elsewhere.close();
+    await freezeTab(page);
+    await openEmailLink(page, b.link);
+    await expect(page.getByRole('button', { name: 'Confirm my email' })).toBeVisible();
+
+    const other = await context.newPage();
+    await signInThroughUi(other, a.email, a.password);
+
+    await page.getByRole('button', { name: 'Confirm my email' }).click();
+    await expect(page).toHaveURL(/\/login\?error=link_session_changed$/);
+    await expect(alert(page)).toHaveText(
+      'You signed in or out in another tab or window, so the link was not used. Open the link from your email again.',
+    );
+    expect(await signedInEmail(other)).toBe(a.email);
+
+    // The link was not consumed: opened again, it names A and switches explicitly.
+    await openEmailLink(page, b.link);
+    await page.getByRole('button', { name: `Sign out of ${a.email} and continue` }).click();
+    await expect(page).toHaveURL(/\/$/);
+    expect(await signedInEmail(page)).toBe(b.email);
+    await other.close();
+  });
+
+  test('email link opened as one account: refused unused after a switch to another', async ({
+    browser,
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('bind-sw-a');
+    const c = await createConfirmedUser('bind-sw-c');
+    const elsewhere = await browser.newContext();
+    const b = await registerElsewhere(elsewhere, 'bind-sw-b');
+    await elsewhere.close();
+    await freezeTab(page);
+    await signInThroughUi(page, a.email, a.password);
+    await openEmailLink(page, b.link);
+
+    const other = await context.newPage();
+    await other.goto('/account');
+    await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signInThroughUi(other, c.email, c.password);
+
+    // The page still says A; continuing must not sign C out or use the link.
+    await page.getByRole('button', { name: `Sign out of ${a.email} and continue` }).click();
+    await expect(page).toHaveURL(/\/login\?error=link_session_changed$/);
+    expect(await signedInEmail(other)).toBe(c.email);
+    await openEmailLink(page, b.link);
+    await page.getByRole('button', { name: `Sign out of ${c.email} and continue` }).click();
+    await expect(page).toHaveURL(/\/$/);
+    expect(await signedInEmail(page)).toBe(b.email);
+    await other.close();
+  });
+
+  test('a confirmation POST without an exact same-origin Origin is refused before the token is used', async ({
+    browser,
+    page,
+    playwright,
+  }) => {
+    const elsewhere = await browser.newContext();
+    const b = await registerElsewhere(elsewhere, 'origin');
+    await elsewhere.close();
+    // Capture the browser's own submission (without letting it reach the server), then replay it
+    // outside the browser, where the Origin header can really be omitted or forged.
+    await openEmailLink(page, b.link);
+    const appOrigin = new URL(page.url()).origin;
+    let captured: { headers: Record<string, string>; body: Buffer } | null = null;
+    await page.route('**/auth/confirm', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      captured = { headers: route.request().headers(), body: route.request().postDataBuffer()! };
+      await route.abort();
+    });
+    await page.getByRole('button', { name: 'Confirm my email' }).click();
+    await expect.poll(() => captured).not.toBeNull();
+    await page.unroute('**/auth/confirm');
+    const { headers, body } = captured!;
+    expect(headers['next-action']).toBeTruthy();
+
+    for (const origin of [null, 'null', 'https://evil.example.test', `${appOrigin}.evil.test`]) {
+      const api = await playwright.request.newContext({ baseURL: appOrigin });
+      const replay: Record<string, string> = {
+        'next-action': headers['next-action'],
+        'content-type': headers['content-type'],
+        accept: 'text/x-component',
+      };
+      if (origin) replay.origin = origin;
+      const res = await api.post('/auth/confirm', { headers: replay, data: body, maxRedirects: 0 });
+      // Nothing is ever signed in. A missing Origin reaches the action, because the framework
+      // tolerates it, and the action refuses it itself; a "null" or foreign Origin is refused
+      // by the framework first.
+      expect(res.headers()['set-cookie'] ?? '', String(origin)).not.toMatch(/sb-.+-auth-token=/);
+      if (origin === null)
+        expect(res.headers()['x-action-redirect']).toMatch(/^\/login\?error=request_refused;/);
+      else expect(res.status(), origin).toBeGreaterThanOrEqual(400);
+      await api.dispose();
+    }
+    expect(await sessionCookies(page.context())).toHaveLength(0);
+
+    // The token was never consumed: the real, same-origin click still works.
+    await page.goto('about:blank');
+    await followEmailLink(page, b.link);
+    await expect(page).toHaveURL(/\/$/);
+    expect(await signedInEmail(page)).toBe(b.email);
+  });
+});
+
+test.describe('account switching keeps the existing session until the new one is established', () => {
+  test('if the new session cannot be established, the old one stays signed in and usable', async ({
+    browser,
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('stage-a');
+    await signInThroughUi(page, a.email, a.password);
+    const elsewhere = await browser.newContext();
+    const b = await registerElsewhere(elsewhere, 'stage-b');
+    await elsewhere.close();
+    const before = (await sessionCookies(context)).map((c) => [c.name, c.value]);
+    await failSessionValidation(b.email);
+
+    await openEmailLink(page, b.link);
+    await page.getByRole('button', { name: `Sign out of ${a.email} and continue` }).click();
+    await expect(page).toHaveURL(/\/account\?error=link_confirmed_signin$/);
+    await expect(alert(page)).toHaveText(
+      'Your email address is confirmed, but we couldn’t sign you in with the link. Nothing else changed on this device. Sign in with your password.',
+    );
+    expect((await sessionCookies(context)).map((c) => [c.name, c.value])).toEqual(before);
+    expect(await signedInEmail(page)).toBe(a.email);
+
+    // A's session was not revoked: it still refreshes.
+    await expireStoredSession(context);
+    expect(await signedInEmail(page)).toBe(a.email);
+
+    // Recovery path: the token is used, but B's address is confirmed and B signs in normally.
+    await clearSignOutFailures();
+    await followEmailLink(page, b.link);
+    await expect(page).toHaveURL(/\/login\?error=link_invalid$/);
+    expect(await signedInEmail(page)).toBe(a.email);
+    const check = await browser.newContext();
+    await signInThroughUi(await check.newPage(), b.email, b.password);
+    await check.close();
+  });
+
+  test('a recovery link that cannot establish a session leaves a signed-out browser signed out', async ({
+    page,
+    context,
+  }) => {
+    const { email } = await createConfirmedUser('stage-recover');
+    await requestReset(page, email);
+    const link = await emailLink(email, 'recovery');
+    await failSessionValidation(email);
+    await followEmailLink(page, link);
+    await expect(page).toHaveURL(/\/login\?error=link_used_retry$/);
+    await expect(alert(page)).toHaveText(
+      'This reset link was used, but we couldn’t sign you in with it. Nothing else changed on this device. Request a new reset link.',
+    );
+    expect(await sessionCookies(context)).toHaveLength(0);
+  });
+
+  test('if the previous session cannot be retired, the switch is reported honestly', async ({
+    browser,
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('retire-a');
+    await signInThroughUi(page, a.email, a.password);
+    const aCookies = await sessionCookies(context);
+    const elsewhere = await browser.newContext();
+    const b = await registerElsewhere(elsewhere, 'retire-b');
+    await elsewhere.close();
+    await failSignOut(a.email, 'local');
+
+    await openEmailLink(page, b.link);
+    await page.getByRole('button', { name: `Sign out of ${a.email} and continue` }).click();
+    await expect(page).toHaveURL(/\/account\?previous=unconfirmed$/);
+    await expect(alert(page)).toHaveText(
+      'You are now signed in with the account from your email link. We couldn’t confirm that the previous account’s session was ended on our server, though it is signed out on this device. Sign in to that account and choose “Sign out of all devices” to make sure.',
+    );
+    expect(await signedInEmail(page)).toBe(b.email);
+    await expectCookiePolicy(context);
+
+    // As reported, A's session was not ended and still refreshes elsewhere.
+    const replay = await browser.newContext();
+    await replay.addCookies(aCookies);
+    await expireStoredSession(replay);
+    const replayPage = await replay.newPage();
+    await replayPage.goto('/account');
+    await expect(replayPage).toHaveURL(/\/account$/);
+    await replay.close();
   });
 });
 

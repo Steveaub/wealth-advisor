@@ -92,3 +92,17 @@ export function enforceCookiePolicy<T extends Record<string, unknown>>(
 ): T & SessionCookieOptions {
   return { ...(options ?? ({} as T)), ...sessionCookieOptions(origin) };
 }
+
+/**
+ * Strict same-origin check for state-changing requests: the Origin header must be present and
+ * exactly equal to the trusted origin. A missing, "null" or different Origin is refused. Used by
+ * the auth server actions in addition to (not instead of) Next.js's own server-action check.
+ */
+export function isSameOriginRequest(
+  originHeader: string | null | undefined,
+  host: string | null | undefined,
+  configured: string | undefined = process.env.APP_ORIGIN,
+): boolean {
+  const trusted = trustedOrigin(host, configured);
+  return Boolean(trusted && originHeader && originHeader === trusted.origin);
+}

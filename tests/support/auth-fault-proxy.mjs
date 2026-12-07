@@ -1,11 +1,13 @@
 /**
  * Test-only fault injector between the app under test and the LOCAL Supabase stack. It forwards
- * every request unchanged, except sign-out calls (`/auth/v1/logout`) that a test has asked to
- * fail for one fictional user (matched by the email claim in the bearer token) and scope. This
- * lets browser tests exercise real provider failures without any hook in application code.
+ * every request unchanged, except sign-out calls (`/auth/v1/logout`, per scope) and session
+ * validation calls (`GET /auth/v1/user`) that a test has asked to fail for one fictional user
+ * (matched by the email claim in the bearer token). This lets browser tests exercise real provider
+ * failures without any hook in application code.
  *
  *   node tests/support/auth-fault-proxy.mjs <listen-port> <local-supabase-url>
- *   POST   /__faults  {"email":"x@example.test","scope":"local|global|others"}  arm one failure
+ *   POST   /__faults  {"email":"x@example.test","scope":"local|global|others"}  fail a sign-out
+ *   POST   /__faults  {"email":"x@example.test","endpoint":"user"}            fail validation
  *   DELETE /__faults                                                          disarm all
  *
  * Loopback only: refuses a non-local target and listens on 127.0.0.1.
@@ -17,7 +19,7 @@ const upstream = new URL(target ?? '');
 if (!/^(127\.0\.0\.1|localhost)$/.test(upstream.hostname) || upstream.protocol !== 'http:')
   throw new Error('The fault proxy only forwards to a local Supabase stack');
 
-/** Armed failures: `${email}|${scope}`. Each fails every matching call until disarmed. */
+/** Armed failures: `${email}|${scope}` or `${email}|user`. Each fails until disarmed. */
 const faults = new Set();
 
 function emailFrom(authorization) {
@@ -42,10 +44,19 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   if (url.pathname === '/__faults') {
     if (req.method === 'POST') {
-      const { email, scope } = JSON.parse(await readBody(req));
-      faults.add(`${email}|${scope}`);
+      const { email, scope, endpoint } = JSON.parse(await readBody(req));
+      faults.add(`${email}|${endpoint === 'user' ? 'user' : scope}`);
     } else if (req.method === 'DELETE') faults.clear();
     res.writeHead(204).end();
+    return;
+  }
+  if (
+    url.pathname === '/auth/v1/user' &&
+    req.method === 'GET' &&
+    faults.has(`${emailFrom(req.headers.authorization)}|user`)
+  ) {
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ code: 'unexpected_failure', message: 'Injected test failure' }));
     return;
   }
   if (url.pathname === '/auth/v1/logout') {

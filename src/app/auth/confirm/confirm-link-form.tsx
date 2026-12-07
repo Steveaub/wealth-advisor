@@ -27,7 +27,13 @@ const COPY = {
   },
 } as const;
 
-export function ConfirmLinkForm({ signedInAs }: { signedInAs: string | null }) {
+export function ConfirmLinkForm({
+  signedInAs,
+  binding,
+}: {
+  signedInAs: string | null;
+  binding: string;
+}) {
   const [link, setLink] = useState<EmailLink | null | undefined>(undefined);
   useEffect(() => {
     // The fragment exists only in the browser: read it after hydration (and again if a new link
@@ -67,6 +73,7 @@ export function ConfirmLinkForm({ signedInAs }: { signedInAs: string | null }) {
       ) : null}
       <input type="hidden" name="token_hash" value={link.token_hash} />
       <input type="hidden" name="type" value={link.type} />
+      <input type="hidden" name="binding" value={binding} />
       <button type="submit" className={s.primary}>
         {signedInAs ? `Sign out of ${signedInAs} and continue` : copy.action}
       </button>

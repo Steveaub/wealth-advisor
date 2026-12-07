@@ -8,6 +8,16 @@ export const AUTH_ERRORS = {
   link_invalid: 'That link has expired or was already used. Request a new one.',
   reauthenticate: 'For your security, sign in again to continue.',
   unavailable: 'That didn’t work. Try again in a moment.',
+  request_refused:
+    'That request couldn’t be verified, so nothing was changed. Reload the page and try again.',
+  session_changed:
+    'You signed in or out in another tab or window, so nothing was changed. Check which account is signed in and try again.',
+  link_session_changed:
+    'You signed in or out in another tab or window, so the link was not used. Open the link from your email again.',
+  link_confirmed_signin:
+    'Your email address is confirmed, but we couldn’t sign you in with the link. Nothing else changed on this device. Sign in with your password.',
+  link_used_retry:
+    'This reset link was used, but we couldn’t sign you in with it. Nothing else changed on this device. Request a new reset link.',
 } as const;
 export type AuthError = keyof typeof AUTH_ERRORS;
 
@@ -38,3 +48,10 @@ export function signedOutMessage(value: string | string[] | undefined) {
     ? SIGNED_OUT[value as SignedOutOutcome]
     : null;
 }
+
+/**
+ * Shown after an account switch from an email link when the previous account's session could
+ * not be confirmed ended on the server. Its cookies are gone from this device either way.
+ */
+export const PREVIOUS_SESSION_UNCONFIRMED =
+  'You are now signed in with the account from your email link. We couldn’t confirm that the previous account’s session was ended on our server, though it is signed out on this device. Sign in to that account and choose “Sign out of all devices” to make sure.';

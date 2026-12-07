@@ -1,7 +1,9 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { signOut } from '@/app/auth/actions';
+import { PREVIOUS_SESSION_UNCONFIRMED, authErrorText } from '@/app/auth/messages';
 import { AuthShell, authStyles as s } from '@/components/auth/auth-shell';
+import { formBinding } from '@/lib/supabase/form-binding';
 import { currentClaims } from '@/lib/supabase/server';
 
 export const metadata = { title: 'Your account — Wealth Advisor' };
@@ -27,7 +29,9 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
       error={
         q.updated === 'password' && q.others === 'failed'
           ? 'We couldn’t confirm that your other devices were signed out. Choose “Sign out of all devices” below to make sure.'
-          : null
+          : q.previous === 'unconfirmed'
+            ? PREVIOUS_SESSION_UNCONFIRMED
+            : authErrorText(q.error)
       }
       footer={
         <>
@@ -37,6 +41,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
       }
     >
       <form action={signOut} className={s.form}>
+        <input type="hidden" name="binding" value={formBinding(claims, 'sign-out') ?? ''} />
         <button type="submit" name="scope" value="local" className={s.primary}>
           Sign out
         </button>

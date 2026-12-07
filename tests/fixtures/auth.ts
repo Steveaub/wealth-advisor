@@ -163,6 +163,16 @@ export async function failSignOut(email: string, scope: 'local' | 'global' | 'ot
   if (res.status !== 204) throw new Error('Could not arm the test failure');
 }
 
+/** Makes the Auth server's session validation (GET /user) fail for this fictional user. */
+export async function failSessionValidation(email: string) {
+  const proxy = localOnly(process.env.E2E_FAULT_PROXY_URL);
+  const res = await fetch(`${proxy}/__faults`, {
+    method: 'POST',
+    body: JSON.stringify({ email, endpoint: 'user' }),
+  });
+  if (res.status !== 204) throw new Error('Could not arm the test failure');
+}
+
 export async function clearSignOutFailures() {
   const proxy = localOnly(process.env.E2E_FAULT_PROXY_URL);
   await fetch(`${proxy}/__faults`, { method: 'DELETE' });
