@@ -122,7 +122,8 @@ export function ChatPane({
             history,
             state: toIntakeState(app.ledger, app.goals),
             consent: true,
-            openaiConsent: app.consent.openai === true,
+            // YC demo release: no AI opt-in is offered, so OpenAI is never requested.
+            openaiConsent: false,
           },
           app,
           customAmount,
@@ -266,27 +267,6 @@ export function ChatPane({
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        {/* The separate OpenAI opt-in, here too so a returning session can give or withdraw it. */}
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={app.consent.openai === true}
-            disabled={!consent}
-            data-testid={TEST_IDS.chatOpenaiConsent}
-            onChange={(e) =>
-              dispatch({
-                type: 'consent',
-                fictionalOnly: consent,
-                openai: e.target.checked,
-              })
-            }
-          />
-          <span>
-            Use OpenAI for replies: sends this fictional conversation, your notes and the app’s
-            figures to OpenAI’s API. Turning this off stops future sending; it cannot recall what
-            was already sent.
-          </span>
-        </label>
       </form>
     </div>
   );

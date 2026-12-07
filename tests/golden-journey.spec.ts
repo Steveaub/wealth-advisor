@@ -165,17 +165,23 @@ test('finances-first: blank travel is preliminary, never zero; same figures once
   await expect(page.getByTestId(T.freedomBlocked)).toBeVisible();
 });
 
-test('scripted replies are never labeled AI, even when OpenAI was requested', async ({ page }) => {
+test('YC demo: no AI opt-in is offered and no advisor request asks for OpenAI', async ({
+  page,
+}) => {
+  const asked: unknown[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/advisor') && r.method() === 'POST')
+      asked.push(JSON.parse(r.postData() ?? '{}').openaiConsent);
+  });
   await page.goto('/');
   await page.getByTestId(T.fictionalConsent).check();
-  await page.getByText('Optional: use AI for the conversation').click();
-  await page.getByTestId(T.openaiConsent).check();
-  // Gemini retired: no Gemini opt-in is offered.
+  await expect(page.getByText('Optional: use AI for the conversation')).toHaveCount(0);
+  await expect(page.getByTestId(T.openaiConsent)).toHaveCount(0);
   await expect(page.getByText(/Gemini/)).toHaveCount(0);
   await page.getByTestId(T.startWithGoal).click();
+  await expect(page.getByTestId(T.chatOpenaiConsent)).toHaveCount(0);
   await send(page, step('goal'));
-  await expect(page.getByTestId(T.modeNotice).last()).toContainText(
-    'switched to the scripted demo advisor',
-  );
   await expect(page.getByTestId(T.modeBadge).filter({ hasText: /Gemini|OpenAI/ })).toHaveCount(0);
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.every((v) => v === false)).toBe(true);
 });

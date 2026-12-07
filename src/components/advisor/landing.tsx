@@ -1,5 +1,4 @@
 'use client';
-import Link from 'next/link';
 import { useState } from 'react';
 import { TEST_IDS } from '@/lib/testids';
 import styles from './advisor.module.css';
@@ -144,30 +143,6 @@ export function Landing({
           load the demo household
         </button>
       </p>
-      <details>
-        <summary>Optional: use AI for the conversation</summary>
-        <p className={styles.muted}>
-          Without this opt-in (or with no key on the server), replies come from a labeled demo
-          advisor, never presented as AI. Your session is kept only in this browser.
-        </p>
-        <p className={styles.muted}>
-          With this opt-in, your fictional messages, recent conversation, profile notes and the
-          app’s calculated figures and plan steps are sent to OpenAI’s API. Each AI reply is labeled
-          OpenAI, and you can turn the opt-in off later in the chat. Clearing here cannot recall
-          what was already sent. Never enter real names, account numbers or credentials.{' '}
-          <Link href="/privacy">Demo data notice</Link>
-        </p>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={openai}
-            disabled={!consent}
-            data-testid={TEST_IDS.openaiConsent}
-            onChange={(e) => onConsent(consent, e.target.checked)}
-          />
-          <span>Allow sending this fictional conversation to OpenAI.</span>
-        </label>
-      </details>
     </section>
   );
 }

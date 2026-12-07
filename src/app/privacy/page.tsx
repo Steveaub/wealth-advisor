@@ -31,33 +31,16 @@ export default function Privacy() {
           records the app calculates from (your numbers, goals, options and plan steps, without the
           quotes they were noted from), so the advisor can ask about what is still missing and
           explain your figures. The server does not store profiles or messages in a database and
-          does not log their contents; its logs hold only content-free diagnostics, such as why it
-          fell back from OpenAI. Nothing the advisor proposes is used until you confirm it.
+          does not log their contents; its logs hold only content-free diagnostics. Nothing the
+          advisor proposes is used until you confirm it.
         </p>
-        <h2>Who answers: scripted, local or AI (OpenAI)</h2>
+        <h2>Who answers: scripted or local, never AI</h2>
         <p>
-          Every advisor reply is labeled with what produced it. Without the OpenAI opt-in, or when
-          the operator has not enabled OpenAI, replies come from the scripted demo advisor
-          (pre-written replies for this fictional walkthrough; no AI model is used) or from a local
-          rule-based fallback. Neither is presented as AI, and neither uses a paid model as a
-          substitute. If OpenAI was requested but could not answer, the reply says so and names the
-          reason. The figures you see always come from the app’s own calculations and your confirmed
-          notes, never from model text. OpenAI is the only AI provider; the app no longer sends
-          anything to Google’s Gemini.
-        </p>
-        <h2>Optional OpenAI opt-in</h2>
-        <p>
-          Only after your OpenAI opt-in, and only when the operator has enabled OpenAI, are your
-          fictional message, recent conversation, active profile notes and the app’s calculated
-          figures and plan steps sent to OpenAI’s API; those replies are labeled OpenAI. You can
-          turn the opt-in off in the chat at any time; until then, or without it, the advisor
-          answers locally. The app asks OpenAI not to store the request for later use; provider
-          processing and retention follow OpenAI’s API terms, and “Clear everything” cannot recall
-          data already sent. The older /intake page never uses an AI provider.{' '}
-          <a href="https://openai.com/policies/" target="_blank" rel="noreferrer">
-            Read OpenAI’s policies
-          </a>
-          .
+          This YC demo does not use an AI model. Every advisor reply is labeled with what produced
+          it: the scripted demo advisor (pre-written replies for this fictional walkthrough) or a
+          local rule-based fallback. Neither is presented as AI. No AI opt-in is offered, and
+          nothing you type is sent to OpenAI, Google’s Gemini or any other AI provider. The figures
+          you see always come from the app’s own calculations and your confirmed notes.
         </p>
         <h2>No real accounts or monitoring</h2>
         <p>
