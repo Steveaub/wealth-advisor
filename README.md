@@ -34,7 +34,7 @@ Profiles, draft messages and reviewed notes stay in page memory. Only the select
 
 ## Local database (Supabase)
 
-Accounts and saved profiles are being added in slices ([docs/AUTH_PERSISTENCE_PLAN.md](docs/AUTH_PERSISTENCE_PLAN.md)); the app does not use the database yet. The schema lives in `supabase/migrations`, and its isolation tests in `supabase/tests/database`. They run on a local stack that needs Docker and no cloud project or credentials:
+Accounts and saved profiles are being added in slices ([docs/AUTH_PERSISTENCE_PLAN.md](docs/AUTH_PERSISTENCE_PLAN.md)). Sign-in (S2) uses Supabase Auth; plans are not saved to the database yet. Every page except the sign-in pages and `/privacy` requires an account, and the app answers 503 until `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (server-only, never `NEXT_PUBLIC_`) are set, plus `APP_ORIGIN` on any deployment. The schema lives in `supabase/migrations`, and its isolation tests in `supabase/tests/database`. They run on a local stack that needs Docker and no cloud project or credentials:
 
 ```bash
 npm run db:start   # local Postgres, Auth and mail catcher (first run downloads images)
@@ -44,6 +44,8 @@ npm run db:stop
 ```
 
 CI runs the same tests in the `database` job.
+
+Browser tests need the local stack running (`npm run db:start`). Playwright reads its URL, publishable key and mail catcher from `supabase status`, creates fictional `@example.test` users with the local secret key (never passed to the app), and refuses any non-local Supabase URL. For `npm run dev`, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env.local` to the values `npx supabase status` prints; confirmation and reset emails appear in the local mail catcher at http://127.0.0.1:54324. Open the app at http://127.0.0.1:3000 so email links match the redirect allow list.
 
 ## Acceptance journey
 

@@ -1,4 +1,33 @@
+import { execSync } from 'node:child_process';
 import { defineConfig, devices } from '@playwright/test';
+
+/**
+ * Browser tests run against a local Supabase stack (`npm run db:start`), never a cloud project.
+ * Its URL, publishable key and mail catcher come from the environment (CI) or `supabase status`.
+ * The local secret key is used only by the test setup to create fictional confirmed users; it is
+ * never passed to the app under test.
+ */
+function localSupabase() {
+  if (process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY) return;
+  let out = '';
+  try {
+    out = execSync('npx supabase status -o env', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString();
+  } catch {
+    throw new Error('Start the local Supabase stack first: npm run db:start');
+  }
+  const value = (key: string) => out.match(new RegExp(`^${key}="?([^"\\n]*)"?$`, 'm'))?.[1];
+  const url = value('API_URL');
+  if (!url || !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url))
+    throw new Error('Browser tests only run against a local Supabase stack');
+  process.env.SUPABASE_URL = url;
+  process.env.SUPABASE_PUBLISHABLE_KEY = value('PUBLISHABLE_KEY') ?? '';
+  process.env.E2E_SUPABASE_SECRET_KEY = value('SECRET_KEY') ?? '';
+  process.env.E2E_MAILPIT_URL = value('MAILPIT_URL') ?? 'http://127.0.0.1:54324';
+}
+localSupabase();
+export const SIGNED_IN_STATE = 'tests/.auth/user.json';
 export default defineConfig({
   testDir: './tests',
   fullyParallel: false,
@@ -12,8 +41,18 @@ export default defineConfig({
       : {},
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    // Signs a fictional confirmed user in once; the journeys reuse that session.
+    { name: 'setup', testMatch: /auth\.setup\.ts/, use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'desktop',
+      use: { ...devices['Desktop Chrome'], storageState: SIGNED_IN_STATE },
+      dependencies: ['setup'],
+    },
+    {
+      name: 'mobile',
+      use: { ...devices['Pixel 7'], storageState: SIGNED_IN_STATE },
+      dependencies: ['setup'],
+    },
   ],
   webServer: {
     command: 'npm run start',
@@ -25,6 +64,10 @@ export default defineConfig({
       ADVISOR_RATE_LIMIT_PER_MINUTE: '200',
       OPENAI_INTAKE_ENABLED: 'false',
       OPENAI_API_KEY: '',
+      // Local Supabase only; the app gets the publishable key, never the secret key.
+      SUPABASE_URL: process.env.SUPABASE_URL ?? '',
+      SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY ?? '',
+      APP_ORIGIN: '',
     },
     reuseExistingServer: false,
     timeout: 60000,

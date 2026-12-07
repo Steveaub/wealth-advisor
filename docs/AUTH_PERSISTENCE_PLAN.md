@@ -1,6 +1,6 @@
 # Supabase authentication and secure persistence — plan
 
-Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: proposal. **S1 (database foundation) is implemented locally**, and the founder approved starting it. No cloud project is provisioned yet.
+Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: S1 merged (`de00fa1`) and applied to the free `wealth-advisor-dev` project; **S2 (authentication) implemented on `feat/s2-authentication`, awaiting independent review.** S3–S5 not started.
 
 **S1 as built:**
 - Supabase CLI `3.5.0` (pinned dev dependency) and `supabase/config.jsonc`.
@@ -11,6 +11,17 @@ Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: prop
 - 38 pgTAP tests in `supabase/tests/database`. Removing the owner-only read condition, dropping the provider-fact constraint, re-opening direct writes to signed-in users, or dropping the version constraints each makes them fail.
 - **Open S3 blocker #77 (profile reset race):** `revision` alone can't tell one profile's life from the next, so a stale save or delayed create after "Delete my data" could restore deleted data. S3 must add a profile generation (or equivalent) before persistence is exposed.
 - A CI `database` job runs them.
+- **Cloud:** applied to `wealth-advisor-dev` (Free plan) after merge `de00fa1`; the same pgTAP suite plus a catalog check passed there (44/44), with fictional data only and no residue.
+
+**S2 (authentication) as built** on `feat/s2-authentication` (PR pending independent review; not merged):
+- **Server-only Supabase.** The browser has no Supabase client. `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` are read at runtime by server code only (no `NEXT_PUBLIC_` values). Config fails closed on plain HTTP outside loopback and on a `sb_secret_` key in the publishable slot.
+- **Cookies** are forced to `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` everywhere except plain-HTTP loopback (`src/lib/supabase/config.ts`), overriding the library defaults (`httpOnly: false`) on every write, chunks included.
+- **`src/proxy.ts`** refreshes sessions with `getClaims()`, writes refreshed cookies with that policy and the library's no-cache headers, and protects every route except `/login`, `/register`, `/forgot-password`, `/check-email`, `/privacy` and `/auth/confirm`. Pages redirect to `/login`; API routes answer 401 `no-store`. Without auth config or a trusted origin (`APP_ORIGIN`, or a loopback Host locally) it answers 503: it fails closed. Every page now renders per request, so no signed-in page can be prerendered or shared-cached.
+- **Email links** use the token-hash flow: `/auth/confirm?token_hash=…&type=email|recovery` (templates in `supabase/templates`). The destination is fixed by `type`, so there is no open redirect; malformed or reused links go to `/login?error=link_invalid`.
+- **Server actions** (`src/app/auth/actions.ts`) show only fixed, app-authored messages. Registration and password-reset requests always answer the same way (no account enumeration). Passwords are 12–128 characters.
+- **Revocation:** "Sign out" is `signOut({ scope: 'local' })`; "Sign out of all devices" is `global`. A password change requires authentication within 10 minutes (`amr` timestamps) and then runs `signOut({ scope: 'others' })`. A revoked session's access token can stay valid until it expires (up to 1 hour) because `getClaims` verifies it locally; its next refresh is refused.
+- **Tests:** unit tests for config, cookie policy, trusted origin, route access, recent authentication and the proxy; Playwright (`tests/auth.spec.ts`) against the real `@supabase/ssr` and the local Auth server and mail catcher. They cover signed-out redirects and 401s, forged links, register → unconfirmed sign-in refused → email link → signed in, cookie attributes on every chunk, `document.cookie` holding no session, single-use links, **refresh** (the stored session is marked expired so `proxy.ts` refreshes it with the refresh token, rather than shortening `jwt_expiry`), sign-out clearing every chunk, replayed cookies refused after sign-out, global sign-out, and recovery (no enumeration, new password works, old one refused, other sessions refused on refresh). The existing journeys run signed in as a fictional confirmed user (`tests/auth.setup.ts`). CI starts a local stack for them; no cloud credentials are used.
+- **Not done in S2:** cloud auth settings for `wealth-advisor-dev` (templates, Site URL, redirect allow list, password policy, MFA) are not pushed; deployments are not configured (see Founder decisions). Account deletion, email change and MFA enrollment UI come later.
 
 First milestone: register → sign in → financial conversation → save → sign out → sign back in → resume the plan.
 
@@ -113,8 +124,9 @@ Storing the existing `AppState` as one validated document reuses `appStateSchema
 
 | Variable | Where | Slice | Notes |
 | --- | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | browser + server | S2 | Project URL; public. |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | browser + server | S2 | `sb_publishable_…`; public by design; safe only because of RLS. |
+| `SUPABASE_URL` | server only (runtime) | S2 | Project URL. Not `NEXT_PUBLIC_`: the browser never calls Supabase. |
+| `SUPABASE_PUBLISHABLE_KEY` | server only (runtime) | S2 | `sb_publishable_…`; public by design and safe only because of RLS, but kept server-side since nothing in the browser needs it. A `sb_secret_` value here is refused. |
+| `APP_ORIGIN` | server only | S2 | Required on every deployment (exact public HTTPS origin); without it only loopback hosts are trusted and auth answers 503. |
 | `SUPABASE_SECRET_KEY` | server only | S3 | `sb_secret_…`; the server-only key for profile saves (`save_financial_profile`), deletes, account deletion (`auth.admin.deleteUser`) and, later, the token vault. Imported only from `server-only` modules. Never `NEXT_PUBLIC_`, never in tests' output. |
 | `PROVIDER_TOKEN_ENCRYPTION_KEY` | server only | S5 | 32 random bytes, base64. |
 
@@ -197,5 +209,6 @@ Each slice is its own PR with docs and an independent review. The existing provi
 ## Founder decisions needed
 
 1. Create the free project `wealth-advisor-dev` (us-east-1) in the **Wealth Advisor** organization, not Homepilot.ai, after verifying availability and a $0 cost. Synthetic data only.
-2. Signed-out experience on production: require sign-in everywhere except `/privacy` (recommended), or keep a public fictional demo route.
+2. Signed-out experience on production: require sign-in everywhere except `/privacy` (recommended), or keep a public fictional demo route. **S2 implements the recommended option; confirm or change it before merge.**
+3. **Deployment after S2 merges:** `main` auto-deploys to `wealth-advisor-alpha`. Until `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `APP_ORIGIN` are set there and the cloud auth settings are configured, every protected page on that deployment answers 503 (fail closed). The frozen YC deployment is an immutable build and is unaffected.
 3. A custom SMTP sender before inviting anyone outside the Supabase team (later; not needed for the founder milestone).

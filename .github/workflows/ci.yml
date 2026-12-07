@@ -30,12 +30,17 @@ jobs:
       - run: npm run check
       - run: npm audit --omit=dev
       - run: npx playwright install --with-deps chromium
+      # Browser tests sign fictional users in against a throwaway local Supabase stack (Auth,
+      # API gateway and mail catcher); no cloud project or credentials are involved.
+      - run: npx supabase start -x studio,imgproxy,storage-api,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: browser-test-results
           path: test-results/
+      - if: always()
+        run: npx supabase stop --no-backup
   database:
     # Migrations, row-level security and cross-user isolation on a throwaway local Supabase
     # database. No cloud project or credentials are involved.

@@ -13,6 +13,14 @@ export default function Privacy() {
           credentials, private financial history or sensitive personal information. The model is not
           personalized investment, tax or legal advice.
         </p>
+        <h2>Your account</h2>
+        <p>
+          Signing in uses Supabase Auth, which keeps your email address and a hashed form of your
+          password and sends the confirmation and password-reset emails. Your sign-in session is
+          kept in cookies that page scripts cannot read. Your plan is not saved with your account
+          yet: it still stays in this browser, as described below. There is not yet a way to delete
+          an account from the app.
+        </p>
         <h2>What stays in your browser</h2>
         <p>
           The numbers, goals, compared scenarios, plan steps and progress reports you enter are kept
