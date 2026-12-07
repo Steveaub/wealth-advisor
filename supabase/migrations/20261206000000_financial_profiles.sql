@@ -11,9 +11,13 @@ create table public.financial_profiles (
   updated_at     timestamptz not null default now(),
 
   constraint state_is_object check (jsonb_typeof(state) = 'object'),
+  -- Only explicitly supported document versions are stored. A new AppState version needs a
+  -- migration that widens this list. The application validates the complete document first.
+  constraint supported_schema_version check (schema_version in (1)),
+  -- The document's own schemaVersion must be present, numeric and equal to the stored version.
+  -- Missing, null, string and other non-numeric values compare false, never unknown.
   constraint state_schema_matches check (
-    jsonb_typeof(state -> 'schemaVersion') = 'number'
-    and (state ->> 'schemaVersion')::int = schema_version
+    coalesce(state -> 'schemaVersion' = to_jsonb(schema_version), false)
   ),
   constraint state_size check (octet_length(state::text) < 262144),
   -- #73: a document written by a client can never carry provider-sourced facts or verified
@@ -97,14 +101,15 @@ begin
     raise exception 'invalid save request' using errcode = '22023';
   end if;
   if p_expected_revision = 0 then
-    insert into public.financial_profiles (user_id, state, schema_version)
-    values (p_user_id, p_state, coalesce((p_state ->> 'schemaVersion')::int, 0))
+    -- schema_version keeps its default (the one supported version); the constraints refuse a
+    -- document whose own version differs, without casting client-supplied text.
+    insert into public.financial_profiles (user_id, state)
+    values (p_user_id, p_state)
     on conflict (user_id) do nothing
     returning revision into saved;
   else
     update public.financial_profiles
-       set state = p_state,
-           schema_version = coalesce((p_state ->> 'schemaVersion')::int, 0)
+       set state = p_state
      where user_id = p_user_id
        and revision = p_expected_revision
     returning revision into saved;

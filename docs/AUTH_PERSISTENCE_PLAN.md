@@ -7,7 +7,9 @@ Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: prop
 - Local auth settings: confirmations required, 12-character minimum passwords, reauthentication for password changes, TOTP MFA enabled, redirects limited to `/auth/confirm` on localhost.
 - Studio's OpenAI key is removed; realtime, storage and the edge runtime are off.
 - Migration `20261206000000_financial_profiles.sql`: the table, check constraints, and a bookkeeping trigger (immutable `user_id`, server-advanced `revision`). RLS gives signed-in users an owner-only **read**, and nothing for `anon`. All writes go through `save_financial_profile`, a compare-and-set function only the server can call (see §4).
-- 31 pgTAP tests in `supabase/tests/database`. Removing the owner-only read condition, dropping the provider-fact constraint, or re-opening direct writes to signed-in users each makes them fail.
+- The schema version must be present, numeric and explicitly supported (`schema_version in (1)`, and the document's `schemaVersion` equal to it). Missing, null, string, malformed, fractional, structured and unsupported values are refused as constraint violations, without casting client text. The application still validates the complete AppState first.
+- 38 pgTAP tests in `supabase/tests/database`. Removing the owner-only read condition, dropping the provider-fact constraint, re-opening direct writes to signed-in users, or dropping the version constraints each makes them fail.
+- **Open S3 blocker #77 (profile reset race):** `revision` alone can't tell one profile's life from the next, so a stale save or delayed create after "Delete my data" could restore deleted data. S3 must add a profile generation (or equivalent) before persistence is exposed.
 - A CI `database` job runs them.
 
 First milestone: register → sign in → financial conversation → save → sign out → sign back in → resume the plan.
@@ -127,12 +129,37 @@ New dependencies: `@supabase/supabase-js` and `@supabase/ssr` (runtime), plus `s
 2. **S2 — Authentication.** `lib/supabase/{browser,server,proxy}.ts`, `proxy.ts`, and the `/login`, `/register`, `/auth/confirm`, `/forgot-password`, `/reset-password` pages, plus a POST sign-out.
    - Protected: `/`, `/api/advisor`, `/api/intake`, `/api/conversation`, `/api/profile`.
    - Public: auth pages, `/privacy`, static assets.
-   - *Accept:* signed-out pages redirect to `/login` and APIs return 401; identity comes only from `getClaims`; Playwright covers register → confirm (local mail catcher) → sign in → sign out → reset.
+   - *Accept:*
+     - Signed-out pages redirect to `/login`, and APIs return 401.
+     - Identity comes only from `getClaims`.
+     - Playwright covers register → confirm (local mail catcher) → sign in → sign out → reset.
+   - **Session-cookie verification against the real `@supabase/ssr` and local Auth.** Record the actual `Set-Cookie` headers and assert:
+     - every session cookie, including each `.0`/`.1` chunk, is `HttpOnly`, `SameSite=Lax` and `Path=/`, and `Secure` whenever served over HTTPS (asserted from the attributes the code sets, since local runs use HTTP);
+     - the same attributes persist after a **token refresh** (run with a short local `jwt_expiry` so `proxy.ts` refreshes during the test);
+     - **sign-out** expires every session cookie and chunk, the browser jar keeps none, and `document.cookie` never exposes a session value.
+   - **Session revocation:** sign-out revokes the session server-side (`signOut({ scope: 'local' })` for this device). A "sign out everywhere" action (`scope: 'global'`) revokes every refresh token, and a password change or reset signs out other sessions. Access tokens are short-lived (1 hour default), and revoked refresh tokens can't be reused (rotation on).
+   - **Recent authentication for sensitive operations:** changing the password or email, deleting the account, "Delete my data", and (S5) every provider-linking route require a sign-in within the last 10 minutes (checked from the session's `auth_time`/AMR claims on the server), and AAL2 where MFA is enrolled. Otherwise the server answers 401 with a re-authenticate prompt. `secure_password_change` stays on.
 3. **S3 — Server persistence.** `/api/profile` GET/PUT/DELETE, the remote store, the one-time browser-session choice, and account deletion.
-   - *Accept:* the milestone journey passes end to end in Playwright; user B's session cannot read or overwrite A's profile (API and database); engine outputs are identical before and after a save/load round trip (golden scenarios); forged provider facts are refused with a notice; no financial data is in `localStorage` while signed in.
+   - **Rules:**
+     - The user's identity comes **only** from the authenticated server session (`getClaims().sub`), never from a body, query or header.
+     - The server validates the **complete** document (`appStateSchema`, the sensitive scan, the provider-fact refusal) **before** calling the privileged `save_financial_profile`. The RPC is never called with unvalidated input.
+     - **#77 is resolved before profile persistence is exposed:** a profile generation (or equivalent), a delete-and-recreate regression test, and a real two-session concurrent-write test.
+   - *Accept:*
+     - The milestone journey passes end to end in Playwright.
+     - User B's session cannot read or overwrite A's profile (API and database).
+     - Engine outputs are identical before and after a save/load round trip (golden scenarios).
+     - Forged provider facts are refused with a notice.
+     - No financial data is in `localStorage` while signed in.
+     - #77's tests pass.
 4. **S4 — Request provenance (#74).** The advisor and intake routes require a session. A single provenance validator covers `state.facts` and `advisor`, and trusted provenance is assigned server-side only.
-   - *Accept:* negative tests for relabelled imports on each route.
+   - Identity comes only from the authenticated session here too. Server-authoritative provenance applies to **every** advisor request path (`/api/advisor`, `/api/intake`, `/api/conversation`, and any added later): client-supplied values are always 'stated', and only server records can carry `provider_import`/`provider_verified`.
+   - *Accept:* negative tests for relabelled imports on each route, plus a test that a newly added route can't skip the shared validator.
 5. **S5 — Provider vault and Sandbox linking (#75).** Separate approval needed. Covers the §3 provider tables, §6 vault, MFA-gated routes, review UI, import confirmations and the freshness/revocation resolver. Sandbox only.
+   - **Removal jobs** keep an **immutable decryption context**: the AES-GCM AAD stays bound to the original `user_id|connection_id` and `key_version`, which are stored in the job row and never rewritten, even when the user is later deleted (`user_id` set null on the foreign key, but the AAD copy is kept). They also keep the **removal reference** `/item/remove` needs (the encrypted access token, environment and item reference). Key rotation must keep old key versions until every job using them is finished.
+   - *Accept:*
+     - A test where **remote removal fails, then the account is deleted, then a retry succeeds**. The token decrypts with the preserved context, the Item is removed, and the job and ciphertext are deleted.
+     - Read paths refuse the revoked connection throughout.
+     - #73–#75 remain release blockers until independently verified.
 
 Each slice is its own PR with docs and an independent review. The existing provider-import guards stay unchanged until S4/S5 are implemented and independently verified.
 
@@ -164,6 +191,7 @@ Each slice is its own PR with docs and an independent review. The existing provi
 - **Profile:** deleted with the account (`on delete cascade`) and erasable via "Delete my data" (`DELETE /api/profile`). Conversation turns stay capped at the last 12, as today.
 - **Provider data:** on revocation, accounts and balances are deleted immediately and the connection stops counting. The encrypted token is kept only in a removal job until Plaid confirms the Item is removed (or it's escalated), then deleted. Audit events record that a revocation happened, without amounts.
 - **Backups:** the free tier's backup and log retention must be confirmed and stated in `/privacy` before outside users. A deleted row can persist in platform backups until they expire.
+- **No promises before verification:** no customer-facing privacy or deletion promise (in `/privacy`, the UI or marketing) is made until the actual retention and deletion behaviour has been verified end to end. That covers the profile delete, account deletion cascade, removal jobs, platform backups and logs.
 - **Inactivity:** a free project pauses after inactivity. That's acceptable for the milestone and is a known limitation before any beta.
 
 ## Founder decisions needed

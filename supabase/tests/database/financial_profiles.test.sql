@@ -2,7 +2,7 @@
 -- Runs with `supabase test db` against the local stack only. Users and data are fictional.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(38);
 
 insert into auth.users (id, email, aud, role)
 values
@@ -114,10 +114,41 @@ select throws_ok(
   $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111', '[]'::jsonb, 2) $$,
   '23514', null, 'a non-object document is refused'
 );
+-- Schema version: present, numeric and explicitly supported (1), or refused.
+select throws_ok(
+  $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111',
+       pg_temp.doc() - 'schemaVersion', 2) $$,
+  '23514', null, 'a document with no schemaVersion is refused'
+);
+select throws_ok(
+  $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111',
+       pg_temp.doc('{"schemaVersion":null}'), 2) $$,
+  '23514', null, 'a null schemaVersion is refused'
+);
 select throws_ok(
   $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111',
        pg_temp.doc('{"schemaVersion":"1"}'), 2) $$,
-  '23514', null, 'a document without a numeric schemaVersion is refused'
+  '23514', null, 'a string schemaVersion is refused'
+);
+select throws_ok(
+  $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111',
+       pg_temp.doc('{"schemaVersion":"abc"}'), 2) $$,
+  '23514', null, 'a malformed schemaVersion is refused as a constraint violation, not a cast error'
+);
+select throws_ok(
+  $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111',
+       pg_temp.doc('{"schemaVersion":1.5}'), 2) $$,
+  '23514', null, 'a fractional schemaVersion is refused'
+);
+select throws_ok(
+  $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111',
+       pg_temp.doc('{"schemaVersion":{"v":1}}'), 2) $$,
+  '23514', null, 'a structured schemaVersion is refused'
+);
+select throws_ok(
+  $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111',
+       pg_temp.doc('{"schemaVersion":2}'), 2) $$,
+  '23514', null, 'an unsupported schemaVersion is refused'
 );
 select throws_ok(
   $$ select public.save_financial_profile('11111111-1111-4111-8111-111111111111',
@@ -171,6 +202,12 @@ select throws_ok(
   $$ update public.financial_profiles set user_id = '22222222-2222-4222-8222-222222222222'
      where user_id = '11111111-1111-4111-8111-111111111111' $$,
   '42501', null, 'a profile cannot be reassigned to another user, even by the owner role'
+);
+select throws_ok(
+  $$ update public.financial_profiles
+        set schema_version = 2, state = pg_temp.doc('{"schemaVersion":2}')
+      where user_id = '22222222-2222-4222-8222-222222222222' $$,
+  '23514', null, 'an unsupported stored version is refused even when document and column agree'
 );
 delete from auth.users where id = '11111111-1111-4111-8111-111111111111';
 select results_eq(
