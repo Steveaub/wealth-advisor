@@ -60,25 +60,58 @@ for each row execute function public.financial_profiles_bookkeeping();
 
 revoke all on function public.financial_profiles_bookkeeping() from public, anon, authenticated;
 
--- Default deny: RLS on, nothing for anonymous visitors, owner-only access for signed-in users.
+-- Default deny. Signed-in users may only READ their own profile with their session. Every write
+-- goes through the application server, which validates the whole document with appStateSchema
+-- first and then calls save_financial_profile with the server-only secret key. A user holding
+-- their own session token therefore cannot write to the table directly and skip that validation.
 alter table public.financial_profiles enable row level security;
 
-revoke all on table public.financial_profiles from public, anon, authenticated;
-grant select, insert, update, delete on table public.financial_profiles to authenticated;
+revoke all on table public.financial_profiles from public, anon, authenticated, service_role;
+grant select on table public.financial_profiles to authenticated;
+-- The server reads and deletes (account reset, "delete my data"); it never inserts or updates
+-- directly, only through save_financial_profile's compare-and-set.
+grant select, delete on table public.financial_profiles to service_role;
 
 create policy "Owners read their profile"
   on public.financial_profiles for select to authenticated
   using ((select auth.uid()) = user_id);
 
-create policy "Owners create their profile"
-  on public.financial_profiles for insert to authenticated
-  with check ((select auth.uid()) = user_id);
+-- Atomic compare-and-set save, callable only by the server (service_role). Creates the profile
+-- when expected_revision is 0 and none exists; otherwise updates only at the expected revision.
+-- Returns the new revision, or null when the revision no longer matches (the caller answers 409).
+-- Table constraints (#73, shape, size) still apply to every write.
+create function public.save_financial_profile(
+  p_user_id uuid,
+  p_state jsonb,
+  p_expected_revision bigint
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  saved bigint;
+begin
+  if p_user_id is null or p_state is null or p_expected_revision is null or p_expected_revision < 0 then
+    raise exception 'invalid save request' using errcode = '22023';
+  end if;
+  if p_expected_revision = 0 then
+    insert into public.financial_profiles (user_id, state, schema_version)
+    values (p_user_id, p_state, coalesce((p_state ->> 'schemaVersion')::int, 0))
+    on conflict (user_id) do nothing
+    returning revision into saved;
+  else
+    update public.financial_profiles
+       set state = p_state,
+           schema_version = coalesce((p_state ->> 'schemaVersion')::int, 0)
+     where user_id = p_user_id
+       and revision = p_expected_revision
+    returning revision into saved;
+  end if;
+  return saved;
+end;
+$$;
 
-create policy "Owners update their profile"
-  on public.financial_profiles for update to authenticated
-  using ((select auth.uid()) = user_id)
-  with check ((select auth.uid()) = user_id);
-
-create policy "Owners delete their profile"
-  on public.financial_profiles for delete to authenticated
-  using ((select auth.uid()) = user_id);
+revoke all on function public.save_financial_profile(uuid, jsonb, bigint) from public, anon, authenticated;
+grant execute on function public.save_financial_profile(uuid, jsonb, bigint) to service_role;

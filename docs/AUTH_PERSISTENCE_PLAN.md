@@ -1,4 +1,4 @@
-# Supabase authentication and secure persistence — plan (proposal, not approved)
+# Supabase authentication and secure persistence — plan
 
 Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: proposal. **S1 (database foundation) is implemented locally**, and the founder approved starting it. No cloud project is provisioned yet.
 
@@ -6,8 +6,8 @@ Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: prop
 - Supabase CLI `3.5.0` (pinned dev dependency) and `supabase/config.jsonc`.
 - Local auth settings: confirmations required, 12-character minimum passwords, reauthentication for password changes, TOTP MFA enabled, redirects limited to `/auth/confirm` on localhost.
 - Studio's OpenAI key is removed; realtime, storage and the edge runtime are off.
-- Migration `20261206000000_financial_profiles.sql`: the table, check constraints, a bookkeeping trigger (immutable `user_id`, server-advanced `revision`), RLS with owner-only policies for `authenticated`, and nothing for `anon`.
-- 24 pgTAP tests in `supabase/tests/database`. Removing the owner-only read condition or the provider-fact constraint makes them fail.
+- Migration `20261206000000_financial_profiles.sql`: the table, check constraints, and a bookkeeping trigger (immutable `user_id`, server-advanced `revision`). RLS gives signed-in users an owner-only **read**, and nothing for `anon`. All writes go through `save_financial_profile`, a compare-and-set function only the server can call (see §4).
+- 31 pgTAP tests in `supabase/tests/database`. Removing the owner-only read condition, dropping the provider-fact constraint, or re-opening direct writes to signed-in users each makes them fail.
 - A CI `database` job runs them.
 
 First milestone: register → sign in → financial conversation → save → sign out → sign back in → resume the plan.
@@ -20,13 +20,16 @@ First milestone: register → sign in → financial conversation → save → si
 - **Advisor request:** `requestSchema` carries `state.facts` (`source: 'user_report'`) plus an optional `advisor` state. Only `advisor` goes through the provider guard in `state-wire.ts` (#74). Guards: same origin, JSON, size, rate limit, consent.
 - **Plaid:** server-only Sandbox adapter, lifecycle, transaction ledger and account review (`src/lib/integrations`). No routes, no token storage, no persisted connections. Confirmed imported facts are never re-checked (#75).
 - **Supabase:** none in code or dependencies. The docs anticipate "optional Supabase PostgreSQL with Auth/RLS" (ARCHITECTURE.md, P-01).
-- **Account:** organization "Homepilot.ai", **free plan**. Two existing projects, both paused. A new project costs **$0/month** (checked read-only via the Supabase MCP `get_cost`).
+- **Account:** the founder created a dedicated **Wealth Advisor** organization for this project; Homepilot.ai is not used. Homepilot.ai is on the free plan, with two paused projects that don't count toward the two-active-free-project limit, and a new project there costs $0/month (checked read-only via the Supabase MCP). The Wealth Advisor organization's plan and cost must be checked the same way before provisioning.
 - **Tooling:** Docker 29 is available locally and on GitHub Actions, so the Supabase CLI local stack can run the tests.
 
 ## 2. Authentication method
 
 - **Supabase Auth with email + password**, plus mandatory email confirmation and password reset by email. One method, no OAuth apps to register, and it sends fewer emails than magic links.
-- **Sessions:** `@supabase/ssr` cookie sessions (httpOnly, `SameSite=Lax`, `Secure` in production).
+- **Sessions:** `@supabase/ssr` cookie sessions.
+  - By default those cookies (`sb-<project-ref>-auth-token`, split into `.0`/`.1` chunks when large) are **readable by JavaScript**, because the library's browser client needs them. They are `SameSite=Lax`, `Path=/`, and `Secure` only when set over HTTPS.
+  - **Decision:** all Supabase calls go through server code (route handlers and server actions). The browser never talks to Supabase. So we set `httpOnly: true` and `secure` in production through the library's cookie options. An injected script then can't read the session.
+  - **S2 must verify this against the real library and local stack**, not assume it. A Playwright test records the actual `Set-Cookie` names and attributes after sign-in, refresh and sign-out, asserts `HttpOnly`, `SameSite=Lax` and the cookie removed on sign-out, and asserts `document.cookie` holds no session. If the library can't work with `httpOnly`, S2 stops and reports instead of weakening it.
   - Next 16 `proxy.ts` refreshes tokens.
   - Every server route derives identity from `supabase.auth.getClaims()`, which verifies the JWT. A posted `userId` is never trusted.
   - Mutating routes keep the existing same-origin check (CSRF).
@@ -67,14 +70,19 @@ Storing the existing `AppState` as one validated document reuses `appStateSchema
 ## 4. Row-level security
 
 - RLS is **enabled on every table**, with no policies for `anon` (default deny), and `revoke all ... from anon` on these tables.
-- `financial_profiles`: `select`/`insert`/`update`/`delete` policies for the `authenticated` role, `using ((select auth.uid()) = user_id)` and the same `with check`. The app reads and writes profiles with the **user's own session** (publishable key + cookie), so the database enforces isolation even if app code has a bug. The server additionally validates every document.
+- `financial_profiles` (built in S1):
+  - **Reads:** the `authenticated` role has only `select`, with `using ((select auth.uid()) = user_id)`. The server reads with the user's own session, so the database enforces isolation even if app code has a bug.
+  - **Writes are server-only.** The publishable key and a user's own session token could otherwise write straight to the table through the Data API and skip `appStateSchema`. So signed-in users have no insert, update or delete privilege at all, even on their own row.
+  - The server validates the whole document first. Then it calls `save_financial_profile(user_id, state, expected_revision)` with the secret key, using the `user_id` from `getClaims()`. This `security definer` function, executable only by `service_role`, does an atomic compare-and-set and returns `null` on a revision conflict (the route answers 409).
+  - Even the secret key can't insert or update around that function. The database constraints (#73, shape, size) still apply to every write.
+  - **Deletes:** "Delete my data" and account deletion run on the server.
 - `provider_connections`, `provider_accounts`, `imported_fact_confirmations`: owner **select** only. All writes go through server routes after consent and ownership checks.
 - `provider_secrets`: RLS on, **no policies at all**, and all grants revoked from `anon`/`authenticated`. Only server code holding the secret key can touch it, and it only ever sees ciphertext.
 - **Tests:** pgTAP (`supabase test db`) for user A versus user B (select, update, delete, insert-as-other) and for anonymous access. The check constraint rejects forged provider facts. Route-level tests use two real local users.
 
 ## 5. Browser-to-server persistence migration
 
-- **Signed in:** the profile loads from `GET /api/profile`. Saves are debounced `PUT /api/profile {state, revision}`; the server re-validates with `appStateSchema`, the sensitive scan and the provider-fact refusal, and a revision mismatch returns 409. `localStorage` is **not** used for financial data while signed in (shared-device safety). `StateStore` gets an async remote implementation.
+- **Signed in:** the profile loads from `GET /api/profile`. Saves are debounced `PUT /api/profile {state, revision}`. The server re-validates with `appStateSchema`, the sensitive scan and the provider-fact refusal, then saves through `save_financial_profile`. A revision mismatch returns 409. `localStorage` is **not** used for financial data while signed in (shared-device safety). `StateStore` gets an async remote implementation.
 - **Existing browser-only sessions are never imported automatically.** After first sign-in, if this browser holds a saved session and the account has no profile, the person sees a one-time choice: *Bring these notes into my account* or *Start fresh*.
   - Bringing them in sends the document through the **same** `PUT` validation. Nothing gets more trust than a fresh save.
   - Provider-sourced or provider-verified records are refused with a visible notice ("N items could not be brought over"), never silently filtered or kept (#73).
@@ -87,11 +95,17 @@ Storing the existing `AppState` as one validated document reuses `appStateSchema
 - Access tokens are created and used only in server route handlers (`server-only` modules). They are never returned to the browser, put in client state, logged, or included in OpenAI prompts. Advisor prompts receive totals and labels only, as today.
 - **Encryption:** AES-256-GCM with `node:crypto` (no new dependency). The key is in `PROVIDER_TOKEN_ENCRYPTION_KEY`, server env only, separate from the database. A database leak alone yields ciphertext. The AAD is `user_id|connection_id`, so a ciphertext copied to another row fails to decrypt. `key_version` allows rotation.
 - **Binding:** every connection row has `user_id` from `getClaims()`. Link-token, exchange, sync, review and revoke routes require an authenticated session and **AAL2 MFA**. Network policy stays fixed to `sandbox.plaid.com`.
-- **Revocation:**
-  1. Mark the connection revoked and delete the secret row in one transaction.
-  2. Call Plaid `/item/remove` (retryable job; the existing removal-only path).
-  3. Delete that connection's accounts and balances.
-  4. Imported confirmations referencing it stop counting immediately (#75).
+- **Revocation with secure retries.** The encrypted token is the only way to remove the Item at Plaid, so it must survive until removal succeeds. But it must never be usable for reading data again.
+  1. **One transaction:**
+     - Set the connection to `revoked`, which immediately blocks every read path.
+     - Delete its accounts and balances.
+     - Move the encrypted token from `provider_secrets` into a `provider_removal_jobs` row (`connection_id`, `ciphertext`, `iv`, `key_version`, `attempts`, `next_attempt_at`, `last_error_code`, `created_at`). Its RLS has no policies and all grants are revoked, so only the server sees it.
+     - Imported confirmations referencing the connection stop counting from this moment (#75).
+  2. **Removal:** the server calls Plaid `/item/remove` through the existing removal-only path (`plaid-lifecycle.server.ts` accepts revoked, owned connections for removal only). Success deletes the job row and with it the last copy of the token.
+  3. **Retries:** failures keep the job with exponential backoff. Retries run on the person's next visit and from an authenticated admin/cron route; no new paid scheduler is needed on the free tier. Only a status code is recorded, never a provider body.
+  4. **Escalation:** after a capped number of attempts (for example 10 over 7 days), the job is flagged for manual removal in the Plaid dashboard. The ciphertext is then deleted, and the incident procedure records it.
+  5. **Code rule:** no code path may decrypt a removal-job token for anything except `/item/remove`. Tests assert that sync, accounts and balance reads refuse revoked connections even while a removal job exists.
+  6. **Account deletion:** account deletion first revokes every connection, which creates the removal jobs. Removal-job rows are **not** cascade-deleted with the user (`user_id ... on delete set null`), so deleting an account can't orphan a live Plaid Item.
 
 ## 7. Environment variables
 
@@ -99,7 +113,7 @@ Storing the existing `AppState` as one validated document reuses `appStateSchema
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | browser + server | S2 | Project URL; public. |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | browser + server | S2 | `sb_publishable_…`; public by design; safe only because of RLS. |
-| `SUPABASE_SECRET_KEY` | server only | S3 | `sb_secret_…`; needed only for account deletion (`auth.admin.deleteUser`) and, later, the token vault. Never `NEXT_PUBLIC_`, never in tests' output. |
+| `SUPABASE_SECRET_KEY` | server only | S3 | `sb_secret_…`; the server-only key for profile saves (`save_financial_profile`), deletes, account deletion (`auth.admin.deleteUser`) and, later, the token vault. Imported only from `server-only` modules. Never `NEXT_PUBLIC_`, never in tests' output. |
 | `PROVIDER_TOKEN_ENCRYPTION_KEY` | server only | S5 | 32 random bytes, base64. |
 
 The legacy `anon`/`service_role` keys are not used; Supabase retires them at the end of 2026. Auth redirect URLs (Site URL plus an allow list for `http://localhost:3000` and the production alias) are dashboard settings, not env vars. Adding these to Vercel needs founder approval and doesn't affect the frozen YC deployments, which are immutable builds. Local development and CI use the CLI stack's own local keys, so no cloud credentials go into CI.
@@ -137,15 +151,23 @@ Each slice is its own PR with docs and an independent review. The existing provi
   - An `imported_fact_confirmations` row counts only while every referenced connection is active with `accounts:read` consent, the balances are within the freshness window (7 days, the current `reconcile` default), and the recomputed total equals the confirmed value.
   - Otherwise the field shows as stale, revoked or changed with a reason, and the person's own value (if any) stands. It is never silently kept.
 
+## Standing constraints (unchanged by this plan)
+
+- **Frozen YC demo:** `release/yc-demo-2` stays at `9868ce2`. Its deployment, domains, protection exceptions and the redirect rule are untouched, and no env vars are added to it. It is an immutable build, so auth on `main` can't change it.
+- **Hosted OpenAI stays disabled:** `OPENAI_HOSTED_ACCESS_CONFIRMED` stays unset on deployments.
+- **No real Plaid connectivity:** only `sandbox.plaid.com`, and no Production, Development or Trial connections.
+- **Existing guards stay:** the provider-import guard in `state-wire.ts` and every release blocker (#68–#71, #73–#75) remain open until fixed and independently verified. Auth doesn't relax them.
+- **S5 (provider vault and linking) needs separate founder approval.**
+
 ## Retention and deletion
 
 - **Profile:** deleted with the account (`on delete cascade`) and erasable via "Delete my data" (`DELETE /api/profile`). Conversation turns stay capped at the last 12, as today.
-- **Provider data:** on revocation, tokens are deleted immediately and accounts and balances are deleted; audit events record that a revocation happened, without amounts.
+- **Provider data:** on revocation, accounts and balances are deleted immediately and the connection stops counting. The encrypted token is kept only in a removal job until Plaid confirms the Item is removed (or it's escalated), then deleted. Audit events record that a revocation happened, without amounts.
 - **Backups:** the free tier's backup and log retention must be confirmed and stated in `/privacy` before outside users. A deleted row can persist in platform backups until they expire.
 - **Inactivity:** a free project pauses after inactivity. That's acceptable for the milestone and is a known limitation before any beta.
 
 ## Founder decisions needed
 
-1. Create a dedicated free project (for example `wealth-advisor`, us-east-1) in the Homepilot.ai organization: **$0/month**.
+1. Create the free project `wealth-advisor-dev` (us-east-1) in the **Wealth Advisor** organization, not Homepilot.ai, after verifying availability and a $0 cost. Synthetic data only.
 2. Signed-out experience on production: require sign-in everywhere except `/privacy` (recommended), or keep a public fictional demo route.
 3. A custom SMTP sender before inviting anyone outside the Supabase team (later; not needed for the founder milestone).
