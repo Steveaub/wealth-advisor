@@ -9,7 +9,16 @@ Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: prop
 - Migration `20261206000000_financial_profiles.sql`: the table, check constraints, and a bookkeeping trigger (immutable `user_id`, server-advanced `revision`). RLS gives signed-in users an owner-only **read**, and nothing for `anon`. All writes go through `save_financial_profile`, a compare-and-set function only the server can call (see §4).
 - The schema version must be present, numeric and explicitly supported (`schema_version in (1)`, and the document's `schemaVersion` equal to it). Missing, null, string, malformed, fractional, structured and unsupported values are refused as constraint violations, without casting client text. The application still validates the complete AppState first.
 - 38 pgTAP tests in `supabase/tests/database`. Removing the owner-only read condition, dropping the provider-fact constraint, re-opening direct writes to signed-in users, or dropping the version constraints each makes them fail.
-- **Open S3 blocker #77 (profile reset race):** `revision` alone can't tell one profile's life from the next, so a stale save or delayed create after "Delete my data" could restore deleted data. S3 must add a profile generation (or equivalent) before persistence is exposed.
+- **S3 blocker #77 (profile reset race):** `revision` alone can't tell one profile's life from the next, so a stale save or delayed create after "Delete my data" could restore deleted data. Database part addressed in S3.1 (below), pending independent review. The API and client acceptance tests (two real authenticated sessions) come with S3.2–S3.4.
+
+**S3.1 as built** (database only; branch `feat/s3-profile-generation`, from `main`; no API or client uses it yet):
+- Migration `20261210000000_profile_generation.sql` adds `generation uuid` (random, chosen by the database on insert). A save must match the user, the generation **and** the revision in the same `UPDATE` that writes, so the check and the write are atomic.
+- `ensure_financial_profile(user_id)` → `(generation, revision, state)`: returns the profile, creating the empty one first. It is the only way a profile is created; concurrent calls create one row and all return it.
+- `save_financial_profile(user_id, generation, expected_revision, state)` → the new revision, or `null` on a mismatch or a missing profile. There is no create path any more (`expected_revision` must be ≥ 1); the old `(uuid, jsonb, bigint)` signature is dropped.
+- `reset_financial_profile(user_id, generation)` → `(generation, revision)`, or no row when the generation is stale: "Delete my data" replaces the document with the empty one and rotates the generation, **in place**. The row is never deleted, so the revision keeps rising and the row is its own tombstone: a stale save, a stale reset or a delayed create can't bring old data back. A reset needs the current generation but not the latest revision, so it succeeds even if the person's tab hasn't seen their last save.
+- The empty document is `financial_profiles_empty_state()` (internal, nobody may execute it directly); `src/lib/state/empty-state-alignment.test.ts` checks it equals `emptyAppState()`.
+- `service_role` loses `delete`: only deleting the account removes a profile (`on delete cascade`). All three functions are `security definer` with an empty `search_path`, executable only by `service_role`.
+- Tests: 81 pgTAP tests (generation mismatch, cross-account generation, sequential races, stale and repeated resets, delayed creates and saves before and after reset and account deletion, privileges, #73, versions, isolation, cascade), and `supabase/tests/concurrency.sh`, which races two real database sessions (ensure/ensure, save/save, reset/stale save, reset/reset) and shows the second one really waited. CI runs both.
 - A CI `database` job runs them.
 
 First milestone: register → sign in → financial conversation → save → sign out → sign back in → resume the plan.
@@ -75,9 +84,9 @@ Storing the existing `AppState` as one validated document reuses `appStateSchema
 - `financial_profiles` (built in S1):
   - **Reads:** the `authenticated` role has only `select`, with `using ((select auth.uid()) = user_id)`. The server reads with the user's own session, so the database enforces isolation even if app code has a bug.
   - **Writes are server-only.** The publishable key and a user's own session token could otherwise write straight to the table through the Data API and skip `appStateSchema`. So signed-in users have no insert, update or delete privilege at all, even on their own row.
-  - The server validates the whole document first. Then it calls `save_financial_profile(user_id, state, expected_revision)` with the secret key, using the `user_id` from `getClaims()`. This `security definer` function, executable only by `service_role`, does an atomic compare-and-set and returns `null` on a revision conflict (the route answers 409).
-  - Even the secret key can't insert or update around that function. The database constraints (#73, shape, size) still apply to every write.
-  - **Deletes:** "Delete my data" and account deletion run on the server.
+  - The server validates the whole document first. Then it calls `save_financial_profile(user_id, generation, expected_revision, state)` with the secret key, using the `user_id` from the verified session. This `security definer` function, executable only by `service_role`, does an atomic compare-and-set on generation and revision and returns `null` on a conflict (the route answers 409). Profiles are created only by `ensure_financial_profile` (S3.1).
+  - Even the secret key can't insert, update or delete around those functions. The database constraints (#73, shape, size) still apply to every write.
+  - **Deletes:** "Delete my data" is `reset_financial_profile` (empties the document and rotates the generation in place); account deletion removes the row by cascade. Both run on the server.
 - `provider_connections`, `provider_accounts`, `imported_fact_confirmations`: owner **select** only. All writes go through server routes after consent and ownership checks.
 - `provider_secrets`: RLS on, **no policies at all**, and all grants revoked from `anon`/`authenticated`. Only server code holding the secret key can touch it, and it only ever sees ciphertext.
 - **Tests:** pgTAP (`supabase test db`) for user A versus user B (select, update, delete, insert-as-other) and for anonymous access. The check constraint rejects forged provider facts. Route-level tests use two real local users.
@@ -188,7 +197,7 @@ Each slice is its own PR with docs and an independent review. The existing provi
 
 ## Retention and deletion
 
-- **Profile:** deleted with the account (`on delete cascade`) and erasable via "Delete my data" (`DELETE /api/profile`). Conversation turns stay capped at the last 12, as today.
+- **Profile:** deleted with the account (`on delete cascade`) and erasable via "Delete my data" (`DELETE /api/profile`), which empties the stored document in place; the row keeps only the user id, generation, revision and timestamps. Conversation turns stay capped at the last 12, as today.
 - **Provider data:** on revocation, accounts and balances are deleted immediately and the connection stops counting. The encrypted token is kept only in a removal job until Plaid confirms the Item is removed (or it's escalated), then deleted. Audit events record that a revocation happened, without amounts.
 - **Backups:** the free tier's backup and log retention must be confirmed and stated in `/privacy` before outside users. A deleted row can persist in platform backups until they expire.
 - **No promises before verification:** no customer-facing privacy or deletion promise (in `/privacy`, the UI or marketing) is made until the actual retention and deletion behaviour has been verified end to end. That covers the profile delete, account deletion cascade, removal jobs, platform backups and logs.

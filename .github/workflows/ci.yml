@@ -49,5 +49,7 @@ jobs:
       - run: npm ci
       - run: npx supabase db start
       - run: npx supabase test db
+      # Real concurrent sessions (#77): ensure, save and reset races between two connections.
+      - run: bash supabase/tests/concurrency.sh
       - if: always()
         run: npx supabase stop --no-backup
