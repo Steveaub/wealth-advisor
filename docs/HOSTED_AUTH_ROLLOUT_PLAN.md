@@ -1,6 +1,6 @@
 # Hosted authentication rollout plan (S2)
 
-Status: **Phase A approved in principle (December 7, 2026); Supabase diff below awaits final approval. Nothing applied.** Vercel inventory and branch-scoped variables are handled separately (ChatGPT has Vercel access). PR #78 at `8eba104` was approved by Codex (final security review) and is not merged. No cloud setting changes until the founder approves each phase below. This plan makes [HOSTED_AUTH_CHECKLIST.md](HOSTED_AUTH_CHECKLIST.md) concrete; the checklist stays the record of evidence.
+Status: **Phase A Supabase settings applied to the dev project on December 7, 2026, after custom SMTP (§3a), and tested on the protected preview alias. Phase B is blocked by Resend click and open tracking (§3a, §9). The hosted database is still on S1 only: the S3.1 and S3.2a migrations are not applied.** (Originally: Phase A approved in principle December 7, 2026.) Vercel inventory and branch-scoped variables are handled separately (ChatGPT has Vercel access). PR #78 at `8eba104` was approved by Codex (final security review) and is not merged. No cloud setting changes until the founder approves each phase below. This plan makes [HOSTED_AUTH_CHECKLIST.md](HOSTED_AUTH_CHECKLIST.md) concrete; the checklist stays the record of evidence.
 
 Out of scope and untouched throughout: YC Demo 2 and Demo 3 (branches, deployments, domains), the three deployment-protection exceptions, firewall v5, hosted OpenAI, live financial providers, custom SMTP, S3 persistence (#77 and active-session verification stay mandatory before S3).
 

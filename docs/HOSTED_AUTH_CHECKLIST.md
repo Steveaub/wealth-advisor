@@ -1,6 +1,6 @@
 # Hosted authentication: protected-preview checklist (S2)
 
-Status: **preparation only. Nothing here has been done.** No cloud configuration changes and no deployment until the S2 remediation is independently approved and the founder authorizes each step. Use the free `wealth-advisor-dev` Supabase project and fictional `@example.test`-style data only. The frozen YC deployment (`release/yc-demo-2` @ `9868ce2`, its domains, protection exceptions and redirect rule) is never touched.
+Status: **Phase A run on the protected preview alias (December 7, 2026); the email-tracking item failed and is a Phase B release blocker ([HOSTED_AUTH_ROLLOUT_PLAN.md](HOSTED_AUTH_ROLLOUT_PLAN.md) §3a).** Everything below stays required for each later phase. No cloud configuration changes and no deployment until the S2 remediation is independently approved and the founder authorizes each step. Use the free `wealth-advisor-dev` Supabase project and fictional `@example.test`-style data only. The frozen YC deployments (Demo 3 `release/yc-demo-3` @ `d3a7369`, which the YC link redirects to, and Demo 2 `release/yc-demo-2` @ `9868ce2`, kept for rollback), their domains, protection exceptions and redirect rule are never touched.
 
 Record evidence (screenshots or command output, with secret values redacted) next to each item in the PR or a follow-up issue. Never paste key values.
 

@@ -1,6 +1,10 @@
 # Supabase authentication and secure persistence — plan
 
-Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: S1 merged (`de00fa1`) and applied to the free `wealth-advisor-dev` project; **S2 (authentication) implemented on `feat/s2-authentication`, awaiting independent review.** S3–S5 not started.
+Baseline: main `4324467` (§1 describes the code at that baseline). Status (December 11, 2026):
+- **S1** merged (`de00fa1`, #76) and applied to the free `wealth-advisor-dev` project. The hosted database is still on S1 only.
+- **S2 (authentication)** implemented on `feat/s2-authentication` (PR #78), which now includes current `main`; not merged. Phase A hosted settings were applied to the dev project; Phase B is blocked ([HOSTED_AUTH_ROLLOUT_PLAN.md](HOSTED_AUTH_ROLLOUT_PLAN.md)).
+- **S3.1** (profile generation, #79, `d812f40`) and **S3.2a** (session-bound server-only RPCs, #80, `8902c13`) merged, database only; neither migration is applied to a hosted project. The **S3.2b** API acceptance requirements are recorded (#81, `86f2470`); S3.2b implementation has not started.
+- S3.3–S5 not started. Issue #77 stays open until the API and client acceptance tests pass.
 
 **S1 as built:**
 - Supabase CLI `3.5.0` (pinned dev dependency) and `supabase/config.jsonc`.
@@ -9,9 +13,9 @@ Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: S1 m
 - Migration `20261206000000_financial_profiles.sql`: the table, check constraints, and a bookkeeping trigger (immutable `user_id`, server-advanced `revision`). RLS gave signed-in users an owner-only **read** (removed in S3.2a: profiles are now server-only), and nothing for `anon`. All writes go through `save_financial_profile`, a compare-and-set function only the server can call (see §4).
 - The schema version must be present, numeric and explicitly supported (`schema_version in (1)`, and the document's `schemaVersion` equal to it). Missing, null, string, malformed, fractional, structured and unsupported values are refused as constraint violations, without casting client text. The application still validates the complete AppState first.
 - 38 pgTAP tests in `supabase/tests/database`. Removing the owner-only read condition, dropping the provider-fact constraint, re-opening direct writes to signed-in users, or dropping the version constraints each makes them fail.
-- **S3 blocker #77 (profile reset race):** `revision` alone can't tell one profile's life from the next, so a stale save or delayed create after "Delete my data" could restore deleted data. Database part addressed in S3.1 (below), pending independent review. The API and client acceptance tests (two real authenticated sessions) come with S3.2–S3.4.
+- **S3 blocker #77 (profile reset race):** `revision` alone can't tell one profile's life from the next, so a stale save or delayed create after "Delete my data" could restore deleted data. Database part addressed in S3.1 and S3.2a (below), both merged. The API and client acceptance tests (two real authenticated sessions) come with S3.2–S3.4.
 
-**S3.1 as built** (database only; branch `feat/s3-profile-generation`, from `main`; no API or client uses it yet):
+**S3.1 as built** (database only; merged in #79 as `d812f40`; no API or client uses it yet):
 - Migration `20261210000000_profile_generation.sql` adds `generation uuid` (random, chosen by the database on insert). A save must match the user, the generation **and** the revision in the same `UPDATE` that writes, so the check and the write are atomic.
 - `ensure_financial_profile(user_id)` → `(generation, revision, state)`: returns the profile, creating the empty one first. It is the only way a profile is created; concurrent calls create one row and all return it.
 - `save_financial_profile(user_id, generation, expected_revision, state)` → the new revision, or `null` on a mismatch or a missing profile. There is no create path any more (`expected_revision` must be ≥ 1); the old `(uuid, jsonb, bigint)` signature is dropped.
@@ -42,7 +46,7 @@ Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: S1 m
 - **Hosted preview:** follow [HOSTED_AUTH_CHECKLIST.md](HOSTED_AUTH_CHECKLIST.md); nothing there is done yet.
 - **Not done in S2:** cloud auth settings for `wealth-advisor-dev` (templates, Site URL, redirect allow list, password policy, MFA) are not pushed; deployments are not configured (see Founder decisions). Account deletion, email change and MFA enrollment UI come later.
 
-**S3.2a as built** (database only; branch `feat/s3-2a-db-authorization`, from `main` `d812f40`; no API route or client uses it yet). Migration `20261211000000_profile_session_authorization.sql`. Founder decisions: server-only access, stronger user-row locking, lock order user → session → profile, one-hour JWT expiry kept, S3.1 internalized, recent authentication required for resets in the API slice.
+**S3.2a as built** (database only; merged in #80 as `8902c13`; no API route or client uses it yet). Migration `20261211000000_profile_session_authorization.sql`. Founder decisions: server-only access, stronger user-row locking, lock order user → session → profile, one-hour JWT expiry kept, S3.1 internalized, recent authentication required for resets in the API slice.
 
 - **Server-only profile access.** `anon`, `authenticated` and `service_role` have **no** privilege on `public.financial_profiles` (not even `select`), and the owner-read policy is dropped. RLS stays enabled with no policy, so the table is default-deny even if a privilege is granted by mistake. The Data API answers 403/401 `42501` for every application role; the table owner (database administration) keeps full access.
 - **RPC contracts** (the only functions any application role can execute; `service_role` only; `security definer`, `search_path = ''`, `lock_timeout = 2s`):
@@ -129,6 +133,8 @@ Baseline: main `4324467`. Branch: `feat/supabase-auth-persistence`. Status: S1 m
 First milestone: register → sign in → financial conversation → save → sign out → sign back in → resume the plan.
 
 ## 1. Existing infrastructure
+
+Snapshot at the plan's baseline (`4324467`), kept for context; the status at the top of this document supersedes it.
 
 - **Auth:** none. No login, no `proxy.ts`/middleware, no session cookies. Docs say the app has no login and host protection stands in ([DEPLOYMENT.md](DEPLOYMENT.md)).
 - **Persistence:** one `AppState` JSON document (`src/lib/state/contracts.ts`: ledger, goals, scenarios, actions, progress, last 12 turns, events, consent). It is saved to `localStorage` by `LocalStateStore` (`persistence.ts`), validated with `appStateSchema`, and scanned for sensitive values. `parseStored` refuses `provider_verified` progress but accepts `provider_import` ledger facts (#73).
@@ -282,8 +288,8 @@ Each slice is its own PR with docs and an independent review. The existing provi
 
 ## 9. Release blockers
 
-- **#77, profile reset race.** Mandatory before S3 exposes persistence (see S1 status above).
-- **Active-session verification (S3, mandatory).** Before any sensitive financial operation, confirm the session is still active with Supabase Auth instead of trusting a locally validated JWT alone; proven by replaying a revoked session without forcing token expiry (S3 acceptance above).
+- **#77, profile reset race.** Mandatory before S3 exposes persistence. The database part is merged (S3.1, S3.2a); the API and client acceptance tests (S3.2b onward) remain.
+- **Active-session verification (S3, mandatory).** Before any sensitive financial operation, confirm the session is still active with Supabase Auth instead of trusting a locally validated JWT alone; proven by replaying a revoked session without forcing token expiry (S3 acceptance above). The database side is merged in S3.2a (every profile RPC checks the session in `auth.sessions`); the API replay test belongs to S3.2b.
 - **#73, saved sessions.** Fixed in S1/S3:
   - Client-written documents can never contain provider-sourced facts or provider-verified progress. This is enforced by the server validator **and** the database check constraint.
   - The browser-session import refuses them visibly.
@@ -301,7 +307,7 @@ Each slice is its own PR with docs and an independent review. The existing provi
 
 ## Standing constraints (unchanged by this plan)
 
-- **Frozen YC demo:** `release/yc-demo-2` stays at `9868ce2`. Its deployment, domains, protection exceptions and the redirect rule are untouched, and no env vars are added to it. It is an immutable build, so auth on `main` can't change it.
+- **Frozen YC demos:** the YC link redirects to Demo 3 (`release/yc-demo-3`, `d3a7369`); Demo 2 (`release/yc-demo-2`, `9868ce2`) is kept for rollback. Their deployments, domains, protection exceptions and the redirect rule are untouched, and no env vars are added to them. They are immutable builds, so auth on `main` can't change them.
 - **Hosted OpenAI stays disabled:** `OPENAI_HOSTED_ACCESS_CONFIRMED` stays unset on deployments.
 - **No real Plaid connectivity:** only `sandbox.plaid.com`, and no Production, Development or Trial connections.
 - **Existing guards stay:** the provider-import guard in `state-wire.ts` and every release blocker (#68–#71, #73–#75) remain open until fixed and independently verified. Auth doesn't relax them.

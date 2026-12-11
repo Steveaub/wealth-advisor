@@ -45,7 +45,7 @@ npm run db:stop
 
 CI runs the same tests in the `database` job.
 
-Browser tests need the local stack running (`npm run db:start`). Playwright reads its URL, publishable key and mail catcher from `supabase status`, creates fictional `@example.test` users with the local secret key (never passed to the app), and refuses any non-local Supabase URL. For `npm run dev`, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env.local` to the values `npx supabase status` prints; confirmation and reset emails appear in the local mail catcher at http://127.0.0.1:54324. Open the app at http://127.0.0.1:3000 so email links match the redirect allow list.
+Browser tests need the local stack running (`npm run db:start`). Playwright reads its URL, publishable key and mail catcher from the environment or, if they are not set, from `supabase status`, creates fictional `@example.test` users with the local secret key (never passed to the app), and refuses any non-local Supabase or mail-catcher URL from either source before starting the test servers. For `npm run dev`, set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env.local` to the values `npx supabase status` prints; confirmation and reset emails appear in the local mail catcher at http://127.0.0.1:54324. Open the app at http://127.0.0.1:3000 so email links match the redirect allow list.
 
 ## Acceptance journey
 
