@@ -187,7 +187,7 @@
     "enabled": true,
     // The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
     // in emails.
-    "site_url": "http://localhost:3000",
+    "site_url": "http://127.0.0.1:3000",
     // The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
     // "external_url": "",
     // A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
@@ -283,22 +283,27 @@
       //   "sender_name": "Admin"
       // },
 
-      // Uncomment to customize email template
-      // "template": {
-      //   "invite": {
-      //     "subject": "You have been invited",
-      //     "content_path": "./supabase/templates/invite.html"
-      //   }
-      // },
+      // Token-hash links to the app's /auth/confirm, so links work on any device (S2).
+      // {{ .RedirectTo }} is the app's /auth/confirm URL, checked against additional_redirect_urls.
+      "template": {
+        "confirmation": {
+          "subject": "Confirm your Wealth Advisor account",
+          "content_path": "./supabase/templates/confirmation.html"
+        },
+        "recovery": {
+          "subject": "Reset your Wealth Advisor password",
+          "content_path": "./supabase/templates/recovery.html"
+        }
+      },
 
-      // Uncomment to customize notification email template
-      // "notification": {
-      //   "password_changed": {
-      //     "enabled": true,
-      //     "subject": "Your password has been changed",
-      //     "content_path": "./supabase/templates/password_changed_notification.html"
-      //   }
-      // },
+      // Tell the person when their password changes, so an unexpected change is noticed.
+      "notification": {
+        "password_changed": {
+          "enabled": true,
+          "subject": "Your Wealth Advisor password was changed",
+          "content_path": "./supabase/templates/password_changed_notification.html"
+        }
+      },
     },
 
     "sms": {

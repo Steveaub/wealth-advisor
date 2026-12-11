@@ -14,3 +14,5 @@ next-env.d.ts
 *.tsbuildinfo
 playwright-report/
 test-results/
+# Playwright signed-in session for fictional local test users
+tests/.auth/
