@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process';
 import { defineConfig, devices } from '@playwright/test';
+import { resolveLocalSupabase } from './tests/support/local-supabase';
 
 /**
  * Browser tests run against a local Supabase stack (`npm run db:start`), never a cloud project.
@@ -7,26 +8,17 @@ import { defineConfig, devices } from '@playwright/test';
  * The local secret key is used only by the test setup to create fictional confirmed users; it is
  * never passed to the app under test.
  */
-function localSupabase() {
-  if (process.env.SUPABASE_URL && process.env.SUPABASE_PUBLISHABLE_KEY) return;
-  let out = '';
+// Validated here, at config load, so a non-local URL (from the environment or from
+// `supabase status`) stops the run before any test service starts.
+resolveLocalSupabase(process.env, () => {
   try {
-    out = execSync('npx supabase status -o env', {
+    return execSync('npx supabase status -o env', {
       stdio: ['ignore', 'pipe', 'ignore'],
     }).toString();
   } catch {
     throw new Error('Start the local Supabase stack first: npm run db:start');
   }
-  const value = (key: string) => out.match(new RegExp(`^${key}="?([^"\\n]*)"?$`, 'm'))?.[1];
-  const url = value('API_URL');
-  if (!url || !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url))
-    throw new Error('Browser tests only run against a local Supabase stack');
-  process.env.SUPABASE_URL = url;
-  process.env.SUPABASE_PUBLISHABLE_KEY = value('PUBLISHABLE_KEY') ?? '';
-  process.env.E2E_SUPABASE_SECRET_KEY = value('SECRET_KEY') ?? '';
-  process.env.E2E_MAILPIT_URL = value('MAILPIT_URL') ?? 'http://127.0.0.1:54324';
-}
-localSupabase();
+});
 export const SIGNED_IN_STATE = 'tests/.auth/user.json';
 // The app reaches local Supabase through a test-only fault injector (tests/support), so browser
 // tests can make a sign-out call fail for one fictional user. Everything else passes unchanged.

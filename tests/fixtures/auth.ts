@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
+import { localOrigin } from '../support/local-supabase';
 
 /**
  * Helpers for browser tests against the LOCAL Supabase stack only. Every user is fictional
@@ -8,11 +9,7 @@ import { createClient } from '@supabase/supabase-js';
  * sign-up; it is never sent to the app.
  */
 
-function localOnly(url: string | undefined) {
-  if (!url || !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url))
-    throw new Error('Auth test helpers only run against a local Supabase stack');
-  return url;
-}
+const localOnly = (url: string | undefined) => localOrigin('Auth test helper URL', url);
 
 export const fictionalEmail = (label: string) =>
   `${label}-${Date.now()}-${randomBytes(3).toString('hex')}@example.test`;
