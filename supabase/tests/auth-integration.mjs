@@ -31,6 +31,9 @@ if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(API))
 
 const PASSWORD = `Fictional-${Math.random().toString(36).slice(2)}-Aa1!`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Every HTTP call is bounded, so a stuck request fails the run instead of hanging it.
+const fetch = (url, init = {}) =>
+  globalThis.fetch(url, { signal: AbortSignal.timeout(20000), ...init });
 let failures = 0;
 let count = 0;
 const check = (name, actual, expected) => {
@@ -66,6 +69,7 @@ const sql = (text) =>
     {
       input: text,
       encoding: 'utf8',
+      timeout: 30000,
     },
   ).trim();
 
@@ -221,6 +225,24 @@ const profileRow = (userId) =>
   sql(
     `select coalesce((select generation || ' ' || revision from public.financial_profiles where user_id = '${userId}'), 'none');`,
   ).split(' ');
+
+// ---------- cleanup, also on interruption
+function endHeldSessions() {
+  sql(
+    `select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name = 'auth_it_holder';`,
+  );
+}
+/** Removes fictional users left behind by this or an interrupted earlier run (local database only). */
+function removeLeftoverUsers() {
+  sql(`delete from auth.users where email like 'auth-it-%@example.test';`);
+}
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    endHeldSessions();
+    removeLeftoverUsers();
+    process.exit(1);
+  });
+}
 
 // ---------- tests
 try {
@@ -468,7 +490,11 @@ try {
       `begin; set role service_role; select status from public.save_financial_profile('${s.user}', '${s.session}', '${generation}', 1, '{"schemaVersion":1,"mode":"demo"}'); reset role;`,
     );
     let refreshed = null;
+    let sameRefreshed = null;
     const pendingRefresh = auth.refresh(other).then((status) => (refreshed = status));
+    // A refresh of the session in use: Auth's FOR UPDATE SKIP LOCKED skips the row this save holds
+    // FOR KEY SHARE and retries in Auth (up to 5 s) instead of waiting in the database.
+    const pendingSameRefresh = auth.refresh(s).then((status) => (sameRefreshed = status));
     const waited = await authBlockedBy(pid);
     check(
       'a token refresh of the same account waits for the in-flight save (user row lock)',
@@ -480,16 +506,23 @@ try {
       await auth.signOut(third),
       204,
     );
+    check(
+      'a refresh of the session in use has not completed while the save is open',
+      sameRefreshed,
+      null,
+    );
     await held.run('commit;');
     held.close();
-    await Promise.race([pendingRefresh, sleep(15000)]);
+    await Promise.race([Promise.all([pendingRefresh, pendingSameRefresh]), sleep(15000)]);
     check('the delayed refresh then completed', refreshed, 200);
+    check('the refresh of the session in use then completed (Auth retry loop)', sameRefreshed, 200);
+    check('that session is still active after the refresh', await getStatus(s), 'ok');
   }
 } finally {
+  // End any held transaction first: its row locks would otherwise make the account deletions wait.
+  endHeldSessions();
   for (const u of users) await auth.deleteUser(u).catch(() => {});
-  sql(
-    `select count(pg_terminate_backend(pid)) from pg_stat_activity where application_name = 'auth_it_holder';`,
-  );
+  removeLeftoverUsers();
   const left = sql(`select count(*) from auth.users where email like 'auth-it-%@example.test';`);
   check('cleanup: no fictional users remain', left, '0');
 }
