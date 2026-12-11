@@ -37,8 +37,9 @@ jobs:
           name: browser-test-results
           path: test-results/
   database:
-    # Migrations, row-level security and cross-user isolation on a throwaway local Supabase
-    # database. No cloud project or credentials are involved.
+    # Migrations, row-level security, server-only profile access and session authorization on a
+    # throwaway local Supabase stack (database, Auth and Data API). No cloud project or
+    # credentials are involved; all users are fictional.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,9 +48,13 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx supabase db start
+      - run: npx supabase start -x studio,imgproxy,storage-api,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta
       - run: npx supabase test db
-      # Real concurrent sessions (#77): ensure, save and reset races between two connections.
+      # Real concurrent sessions (#77, S3.2a): profile races and revocation in both orders, lock
+      # timeouts, rollback and cross-account independence, proven with pg_blocking_pids.
       - run: bash supabase/tests/concurrency.sh
+      # The real Auth server and Data API: direct access denied, every revocation path refused,
+      # and Auth operations waiting for in-flight profile operations.
+      - run: node supabase/tests/auth-integration.mjs
       - if: always()
         run: npx supabase stop --no-backup
