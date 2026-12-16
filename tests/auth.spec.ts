@@ -506,6 +506,8 @@ test.describe('a form rendered for one session never acts on another', () => {
     const other = await context.newPage();
     await other.goto('/account');
     await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    // Wait for the sign-out to land: a /login rendered before it is bound to the old session.
+    await expect(other).toHaveURL(/\/login\?signed_out=local$/);
     await signInThroughUi(other, b.email, b.password);
 
     const next = fictionalPassword();
@@ -573,6 +575,8 @@ test.describe('a form rendered for one session never acts on another', () => {
     const other = await context.newPage();
     await other.goto('/account');
     await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    // Wait for the sign-out to land: a /login rendered before it is bound to the old session.
+    await expect(other).toHaveURL(/\/login\?signed_out=local$/);
     await signInThroughUi(other, c.email, c.password);
 
     // The page still says A; continuing must not sign C out or use the link.
