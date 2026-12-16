@@ -159,7 +159,7 @@ describe('proxy: typed refresh outcomes', () => {
 
   /** Runs the proxy while auth-js's own backoff (up to 30 s for network/5xx) plays out. */
   async function withLibraryBackoff(run: () => Promise<Response>) {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       const pending = run();
       await vi.advanceTimersByTimeAsync(60_000);
@@ -195,8 +195,64 @@ describe('proxy: typed refresh outcomes', () => {
     const res = await withLibraryBackoff(() => proxy(expiredSessionRequest('/')));
     expect(res.status).toBe(503);
     expect(sessionCookieWrites(res)).toEqual([]);
-    // auth-js retries these itself (bounded by its 30 s window); the proxy adds no retry.
-    expect(calls.length).toBeGreaterThan(1);
+    // auth-js retries these itself; the response budget caps SDK and app retries together
+    // at two refresh requests per check (S3.2b-1, T-B6).
+    expect(calls).toHaveLength(2);
+  });
+
+  /** A refresh request that never answers until the budget aborts it (a hung Auth server). */
+  const hangs = (input: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_, reject) =>
+      init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true }),
+    );
+
+  it('a hung refresh answers 503 within the 8 s budget, with at most two refresh requests (T-B1, T-B3)', async () => {
+    configure();
+    const calls: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push(Date.now());
+        return hangs(input, init);
+      }),
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const start = Date.now();
+      let res: Response | undefined;
+      void proxy(expiredSessionRequest('/api/advisor')).then((r) => (res = r));
+      while (!res) await vi.advanceTimersByTimeAsync(50);
+      const elapsed = Date.now() - start;
+      expect(elapsed).toBeGreaterThanOrEqual(6_000);
+      expect(elapsed).toBeLessThanOrEqual(8_500);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: SIGN_IN_UNCHECKED, code: 'auth_unavailable' });
+      expect(sessionCookieWrites(res)).toEqual([]);
+      expect(calls.length).toBeLessThanOrEqual(2);
+      // Nothing is sent after the phase ended, however long the library keeps retrying.
+      const sent = calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toHaveLength(sent);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a first refresh attempt that hangs and a second that answers: signed in (best-effort recovery, T-B4)', async () => {
+    configure();
+    let n = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/auth/v1/user')) return Promise.resolve(user());
+        return ++n === 1 ? hangs(input, init) : Promise.resolve(refreshed());
+      }),
+    );
+    const res = await withLibraryBackoff(() => proxy(expiredSessionRequest('/account')));
+    expect(res.status).toBe(200);
+    expect(n).toBe(2);
+    expect(sessionCookieWrites(res).some((c) => c.startsWith(`${COOKIE}=base64-`))).toBe(true);
   });
 
   it('a transient failure on a public page lets it through without touching cookies', async () => {

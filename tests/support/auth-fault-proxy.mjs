@@ -9,6 +9,11 @@
  *   POST   /__faults  {"email":"x@example.test","scope":"local|global|others"}  fail a sign-out
  *   POST   /__faults  {"email":"x@example.test","endpoint":"user"}            fail validation
  *   POST   /__faults  {"refresh_token":"…","status":409|400}                 fail that refresh
+ *   POST   /__faults  {"refresh_token":"…","mode":"hold"}           that refresh never answers
+ *   POST   /__faults  {"refresh_token":"…","mode":"withhold-once"}  forward the next refresh to
+ *                     Auth (which may rotate the token), drop Auth's answer, never respond; then
+ *                     forward normally (an interrupted refresh whose outcome the app cannot know)
+ *   GET    /__faults?refresh_token=…                       {"count": refresh requests seen}
  *   DELETE /__faults                                       disarm all sign-out/validation faults
  *   DELETE /__faults?refresh_token=…                       disarm that refresh fault
  *
@@ -26,8 +31,10 @@ if (!/^(127\.0\.0\.1|localhost)$/.test(upstream.hostname) || upstream.protocol !
 
 /** Armed failures: `${email}|${scope}` or `${email}|user`. Each fails until disarmed. */
 const faults = new Set();
-/** Armed refresh failures: refresh token → HTTP status. */
+/** Armed refresh failures: refresh token → HTTP status, 'hold' or 'withhold-once'. */
 const refreshFaults = new Map();
+/** Refresh requests seen per refresh token (only while any refresh fault is armed). */
+const refreshCounts = new Map();
 
 function emailFrom(authorization) {
   const token = /^Bearer (.+)$/.exec(authorization ?? '')?.[1];
@@ -57,9 +64,24 @@ const server = http.createServer(async (req, res) => {
         endpoint,
         refresh_token: token,
         status,
+        mode,
       } = JSON.parse(await readBody(req));
-      if (token) refreshFaults.set(token, [409, 400].includes(status) ? status : 500);
-      else faults.add(`${email}|${endpoint === 'user' ? 'user' : scope}`);
+      if (token) {
+        refreshCounts.set(token, 0);
+        refreshFaults.set(
+          token,
+          ['hold', 'withhold-once'].includes(mode)
+            ? mode
+            : [409, 400].includes(status)
+              ? status
+              : 500,
+        );
+      } else faults.add(`${email}|${endpoint === 'user' ? 'user' : scope}`);
+    } else if (req.method === 'GET') {
+      const token = url.searchParams.get('refresh_token') ?? '';
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ count: refreshCounts.get(token) ?? 0 }));
+      return;
     } else if (req.method === 'DELETE') {
       // A refresh fault is disarmed only by its own token, so tests running in parallel
       // (whose cleanup disarms every sign-out fault) cannot disarm it mid-test.
@@ -98,7 +120,29 @@ const server = http.createServer(async (req, res) => {
     try {
       token = JSON.parse(body).refresh_token ?? '';
     } catch {}
+    if (refreshCounts.has(token)) refreshCounts.set(token, refreshCounts.get(token) + 1);
     const status = refreshFaults.get(token);
+    if (status === 'hold') {
+      // Never answers; the app's own budget must give up. Dropped when the app aborts.
+      req.on('close', () => res.destroy());
+      return;
+    }
+    if (status === 'withhold-once') {
+      refreshFaults.delete(token);
+      const sent = http.request({
+        hostname: upstream.hostname,
+        port: upstream.port,
+        path: req.url,
+        method: req.method,
+        headers: { ...req.headers, host: upstream.host },
+      });
+      // Auth processes the refresh (and may rotate the token); its answer is discarded.
+      sent.on('response', (up) => up.resume());
+      sent.on('error', () => {});
+      sent.end(body);
+      req.on('close', () => res.destroy());
+      return;
+    }
     if (status) {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(

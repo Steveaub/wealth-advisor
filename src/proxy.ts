@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { isApiRoute, routeAccess } from '@/lib/supabase/access';
+import { createAuthPhase } from '@/lib/supabase/auth-budget';
 import { authOutcome, withRefreshRetry, type AuthOutcome } from '@/lib/supabase/auth-outcome';
 import { authConfig, enforceCookiePolicy, trustedOrigin } from '@/lib/supabase/config';
 
@@ -15,6 +16,9 @@ import { authConfig, enforceCookiePolicy, trustedOrigin } from '@/lib/supabase/c
  *    reached, answers 5xx, rate-limits, or a same-session refresh collides (HTTP 409, retried
  *    once), protected routes answer 503 with Retry-After and the session cookies are left exactly
  *    as they were. Only an authoritative refusal removes them.
+ * 5. bounds the whole check by the authentication response budget (auth-budget.ts, S3.2b-1):
+ *    per-attempt timeouts, an 8 s deadline and at most two refresh requests, so a hung Auth
+ *    server answers 503 promptly instead of holding the request for auth-js's 30 s backoff.
  */
 type Pending = {
   cookies: { name: string; value: string; options: Record<string, unknown> }[];
@@ -35,26 +39,30 @@ export async function proxy(request: NextRequest) {
   // wants to write; nothing reaches the request or response until the outcome is known.
   const original = request.cookies.getAll();
   let pending: Pending = { cookies: [], headers: {} };
-  const outcome: AuthOutcome = await withRefreshRetry(async () => {
-    pending = { cookies: [], headers: {} };
-    const supabase = createServerClient(config.url, config.publishableKey, {
-      cookieOptions: enforceCookiePolicy({}, origin),
-      cookies: {
-        getAll: () => original,
-        setAll: (toSet, cacheHeaders) => {
-          for (const c of toSet) pending.cookies.push(c as Pending['cookies'][number]);
-          Object.assign(pending.headers, cacheHeaders ?? {});
+  const phase = createAuthPhase();
+  const outcome: AuthOutcome = await phase.run(() =>
+    withRefreshRetry(async () => {
+      pending = { cookies: [], headers: {} };
+      const supabase = createServerClient(config.url, config.publishableKey, {
+        global: { fetch: phase.fetch },
+        cookieOptions: enforceCookiePolicy({}, origin),
+        cookies: {
+          getAll: () => original,
+          setAll: (toSet, cacheHeaders) => {
+            for (const c of toSet) pending.cookies.push(c as Pending['cookies'][number]);
+            Object.assign(pending.headers, cacheHeaders ?? {});
+          },
         },
-      },
-    });
-    // getClaims verifies the token and refreshes an expired session; do not run code between
-    // creating the client and this call (Supabase SSR guidance).
-    try {
-      return authOutcome(await supabase.auth.getClaims());
-    } catch (thrown) {
-      return authOutcome({ thrown });
-    }
-  });
+      });
+      // getClaims verifies the token and refreshes an expired session; do not run code between
+      // creating the client and this call (Supabase SSR guidance).
+      try {
+        return authOutcome(await supabase.auth.getClaims());
+      } catch (thrown) {
+        return authOutcome({ thrown });
+      }
+    }),
+  );
 
   if (outcome.kind === 'unavailable') {
     // The session may still be valid: keep every cookie as it is and fail closed.

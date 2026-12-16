@@ -52,6 +52,20 @@ Product rule (F-25, approved): sign-in is required throughout the app except `/l
 - [ ] **Sign-in everywhere:** signed out, every other page redirects to `/login` and every `/api/*` route answers 401; only the six public pages above render.
 - [ ] **Fail closed:** temporarily removing `APP_ORIGIN` on a throwaway preview gives 503 on protected pages.
 
+### 4a. Profile API prerequisites (S3.2b; [spec](specs/S3_2B_PROFILE_API.md) §6). Record each before any hosted profile API
+
+- [ ] **H1, JWT signing algorithm:** the hosted project signs access tokens with ES256 (asymmetric, JWKS) or legacy HS256. With HS256, every authentication phase costs one `GET /auth/v1/user`; it fits the budget but must be recorded.
+- [ ] **H2, PostgREST pool acquisition timeout:** record the hosted value. If it is not 10 s, update `recheckAfterMs` (15 s) before S3.2b-2 ships.
+- [ ] **H3, database deadline and rollback evidence:**
+  - the migration `20261216000000_profile_api_deadline.sql` is permitted on the hosted project, needs separate founder approval, and a probe confirms a > 2.5 s Data API call as `service_role` is cancelled with `57014`;
+  - no other hosted service relies on `service_role` without a deadline;
+  - the database does not use synchronous replication.
+
+  Until H3 is recorded, every database error on a profile write there is classified `unknown`.
+- [ ] **H4, function duration:** `vercel inspect <deployment> --json` shows the profile route's `maxDuration` (30 s) on the deployed plan.
+- [ ] **H5, secret key:** `SUPABASE_SECRET_KEY` exists only as a server-side Vercel variable in the protected preview scope (founder-entered, with approval). It is never exposed to the client or logs. Applies from S3.2b-2.
+- [ ] **Auth budget:** on the protected preview, a protected page with a deliberately expired session still refreshes normally, and server logs show no `auth_deadline` or `auth_attempt_timeout` under normal conditions.
+
 ## 5. Alpha rollout (`wealth-advisor-alpha`, deploys from `release/alpha`)
 
 Alpha's Production branch is `release/alpha` (since December 15, 2026). S2 is merged into `main` (December 16, `27b3f57`), which builds only protected Previews; alpha changes only when `release/alpha` is fast-forwarded to an approved `main` commit. After that move, alpha requires sign-in and answers 503 until it is configured.

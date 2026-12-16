@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createServerClient } from '@supabase/ssr';
 import { createClient, type JwtPayload as JwtClaims } from '@supabase/supabase-js';
 import { cookies, headers } from 'next/headers';
+import { createAuthPhase } from './auth-budget';
 import { authOutcome, withRefreshRetry, type AuthOutcome } from './auth-outcome';
 import { authConfig, enforceCookiePolicy, isSameOriginRequest, trustedOrigin } from './config';
 
@@ -40,6 +41,8 @@ export async function createSupabaseServerClient() {
   if (!config) throw new Error('Sign-in is not configured');
   const origin = await requestOrigin();
   return createServerClient(config.url, config.publishableKey, {
+    // Per-attempt timeouts and an 8 s budget for everything this client does (auth-budget.ts).
+    global: { fetch: createAuthPhase().fetch },
     cookieOptions: enforceCookiePolicy({}, origin),
     cookies: {
       getAll: () => store.getAll(),
@@ -61,7 +64,8 @@ export type Claims = JwtClaims & { sub: string };
  * The typed authentication outcome for this request (auth-outcome.ts). Identity comes only from
  * here. Cookie writes the library wants (a refreshed session, or the removal after an
  * authoritative refusal) are applied only for `signed_in`/`signed_out`: a transient failure never
- * changes this browser's cookies. A same-session refresh collision is retried once.
+ * changes this browser's cookies. A same-session refresh collision is retried once, and the whole
+ * check runs inside one authentication budget phase (auth-budget.ts).
  */
 export async function currentAuth(): Promise<AuthOutcome<Claims>> {
   serverOnly();
@@ -71,25 +75,29 @@ export async function currentAuth(): Promise<AuthOutcome<Claims>> {
   const origin = await requestOrigin();
   const original = store.getAll();
   let pending: { name: string; value: string; options: Record<string, unknown> }[] = [];
-  const outcome = await withRefreshRetry<Claims>(async () => {
-    pending = [];
-    const supabase = createServerClient(config.url, config.publishableKey, {
-      cookieOptions: enforceCookiePolicy({}, origin),
-      cookies: {
-        getAll: () => original,
-        setAll: (toSet) => {
-          for (const c of toSet) pending.push(c as (typeof pending)[number]);
+  const phase = createAuthPhase();
+  const outcome = await phase.run(() =>
+    withRefreshRetry<Claims>(async () => {
+      pending = [];
+      const supabase = createServerClient(config.url, config.publishableKey, {
+        global: { fetch: phase.fetch },
+        cookieOptions: enforceCookiePolicy({}, origin),
+        cookies: {
+          getAll: () => original,
+          setAll: (toSet) => {
+            for (const c of toSet) pending.push(c as (typeof pending)[number]);
+          },
         },
-      },
-    });
-    try {
-      return authOutcome<Claims>(
-        (await supabase.auth.getClaims()) as { data: { claims?: Claims } | null; error: unknown },
-      );
-    } catch (thrown) {
-      return authOutcome<Claims>({ thrown });
-    }
-  });
+      });
+      try {
+        return authOutcome<Claims>(
+          (await supabase.auth.getClaims()) as { data: { claims?: Claims } | null; error: unknown },
+        );
+      } catch (thrown) {
+        return authOutcome<Claims>({ thrown });
+      }
+    }),
+  );
   if (outcome.kind !== 'unavailable') {
     try {
       for (const { name, value, options } of pending)
@@ -145,6 +153,7 @@ export function createDetachedAuthClient() {
   const config = authConfig();
   if (!config) throw new Error('Sign-in is not configured');
   return createClient(config.url, config.publishableKey, {
+    global: { fetch: createAuthPhase().fetch },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }
@@ -175,6 +184,7 @@ export async function stageSession(
   const origin = await requestOrigin();
   const collected: CookieToSet[] = [];
   const staging = createServerClient(config.url, config.publishableKey, {
+    global: { fetch: createAuthPhase().fetch },
     cookieOptions: enforceCookiePolicy({}, origin),
     cookies: {
       getAll: () => [],

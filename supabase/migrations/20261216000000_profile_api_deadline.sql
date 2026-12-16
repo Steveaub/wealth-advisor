@@ -1,0 +1,19 @@
+-- S3.2b-1: a server-side deadline for every profile RPC call (docs/specs/S3_2B_PROFILE_API.md
+-- §3.2, founder decision D2; acceptance requirement 1).
+--
+-- The profile API calls the S3.2a RPCs through the Data API with the secret key, so PostgREST
+-- runs each call as `service_role` and applies that role's settings to the request's
+-- transaction. A function-level `set statement_timeout` does not bound the running call, and
+-- PostgREST has no per-request timeout header, so the deadline belongs to the role.
+--
+-- 2.5 s: above each RPC's own 2 s lock_timeout (a lock wait reports 55P03 first), below Auth's
+-- 5 s same-session refresh window (a profile call never holds the session row long enough to
+-- make a refresh fail with 409), and below the app's 4 s client timeout, so a cancellation
+-- (57014, whole transaction rolled back) normally arrives before the client gives up.
+--
+-- Scope (risk R2): this applies to every Data API request made as `service_role`. Today only the
+-- profile API uses that role; any future caller inherits the 2.5 s limit and must be designed
+-- for it. Direct database sessions (migrations, psql, `set role`) are not affected.
+-- Applying this to a hosted project is a hosted migration and needs its own founder approval
+-- (hosted check H3).
+alter role service_role set statement_timeout = '2500ms';

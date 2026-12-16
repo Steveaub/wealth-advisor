@@ -518,7 +518,49 @@ try {
     check('the refresh of the session in use then completed (Auth retry loop)', sameRefreshed, 200);
     check('that session is still active after the refresh', await getStatus(s), 'ok');
   }
+
+  // S3.2b-1 (T-D1b): the service_role deadline bounds a real Data API call made with the server
+  // key. A temporary sleep function stands in for a slow RPC (the profile RPCs' own 2 s
+  // lock_timeout would otherwise report 55P03 first); it is removed in the finally below.
+  {
+    sql(`create function public.auth_it_slow(p_seconds float8) returns text language sql as $$
+           select pg_sleep(p_seconds); select current_setting('statement_timeout') $$;
+         revoke all on function public.auth_it_slow(float8) from public, anon, authenticated;
+         grant execute on function public.auth_it_slow(float8) to service_role;
+         notify pgrst, 'reload schema';`);
+    const call = async (seconds) => {
+      const started = Date.now();
+      const r = await dataApi(
+        'rpc/auth_it_slow',
+        { apikey: SERVER_KEY, Authorization: `Bearer ${SERVER_KEY}` },
+        { p_seconds: seconds },
+      );
+      return { ...r, ms: Date.now() - started };
+    };
+    let quick = await call(0.05);
+    for (let i = 0; i < 20 && quick.status === 404; i++) {
+      await sleep(250);
+      quick = await call(0.05);
+    }
+    check(
+      'deadline: a short server call runs under the 2.5 s statement_timeout',
+      quick.payload,
+      '2500ms',
+    );
+    const slow = await call(3);
+    check(
+      'deadline: a 3 s server call is cancelled with 57014',
+      `${slow.status} ${slow.code}`,
+      '500 57014',
+    );
+    check(
+      "deadline: it is cancelled at about 2.5 s, not the login role's 8 s",
+      slow.ms >= 2400 && slow.ms < 3500,
+      true,
+    );
+  }
 } finally {
+  sql(`drop function if exists public.auth_it_slow(float8); notify pgrst, 'reload schema';`);
   // End any held transaction first: its row locks would otherwise make the account deletions wait.
   endHeldSessions();
   for (const u of users) await auth.deleteUser(u).catch(() => {});
