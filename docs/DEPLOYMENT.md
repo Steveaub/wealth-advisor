@@ -1,10 +1,10 @@
 # Demo deployment
 
-The application is production-buildable locally. No external deployment has been performed; no hosting project/credentials are available in this task. These instructions prepare a fictional-data preview, not a real-account service.
+The application is production-buildable locally. Fictional-data deployments exist on Vercel: alpha (from `release/alpha`), protected previews (including `main`) and the frozen YC demos; see [HOSTED_AUTH_ROLLOUT_PLAN.md](HOSTED_AUTH_ROLLOUT_PLAN.md). These instructions prepare a fictional-data preview, not a real-account service.
 
 ## Reviewed preview
 
-For a **private founder preview**, follow [FOUNDER_PREVIEW.md](FOUNDER_PREVIEW.md). Host-level authentication/access protection is required: the application has no login, and an unlisted URL is not private. Confirm protection covers every deployment alias, `/privacy`, assets and `/api/conversation`. If the existing host cannot enforce this without buying services, use a local-only evaluation until an approved option is available. Do not publish an unprotected preview.
+For a **private founder preview**, follow [FOUNDER_PREVIEW.md](FOUNDER_PREVIEW.md). Host-level authentication/access protection is required: `main` includes sign-in (S2), but alpha and older builds do not, a preview without its Supabase variables fails closed rather than protecting itself, and an unlisted URL is not private. Confirm protection covers every deployment alias, `/privacy`, assets and `/api/conversation`. If the existing host cannot enforce this without buying services, use a local-only evaluation until an approved option is available. Do not publish an unprotected preview.
 
 1. Review the development branch and checks before merging. A preview can use the branch directly if repository/host permissions allow it.
 2. Import this GitHub repository into a Vercel project (Next.js preset, repository root) or an equivalent Node.js 24 host. Install with `npm ci`, build with `npm run build`, start with `npm run start` on a Node host. Do not use a static-only export: the conversation route needs the Node runtime.
