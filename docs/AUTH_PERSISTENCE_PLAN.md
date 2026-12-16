@@ -3,6 +3,7 @@
 Baseline: main `4324467` (§1 describes the code at that baseline). Status (December 16, 2026):
 - **S1** merged (`de00fa1`, #76) and applied to the free `wealth-advisor-dev` project. The hosted database is still on S1 only.
 - **S2 (authentication)** merged into `main` (PR #78, `27b3f57`, December 16, 2026). **Not on alpha:** Vercel's Production branch is `release/alpha` (still at `86f2470`, pre-S2), and `main` builds only protected Previews ([HOSTED_AUTH_ROLLOUT_PLAN.md](HOSTED_AUTH_ROLLOUT_PLAN.md) §7). Phase A hosted settings were applied to the dev project; Phase B is blocked.
+- **S2 hardening complete** (PR #85, approved head `c389fec`, merged into `main` on December 16, 2026): typed authentication outcomes, transient refresh handling, and defined, session-bound password account switching (below). Also on `main` only, not on alpha.
 - **S3.1** (profile generation, #79, `d812f40`) and **S3.2a** (session-bound server-only RPCs, #80, `8902c13`) merged, database only; neither migration is applied to a hosted project. The **S3.2b** API acceptance requirements are recorded (#81, `86f2470`); S3.2b implementation has not started.
 - S3.3–S5 not started. Issue #77 stays open until the API and client acceptance tests pass.
 
@@ -44,7 +45,7 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
   - The existing journeys run signed in as a fictional confirmed user (`tests/auth.setup.ts`). CI starts a local stack for them; no cloud credentials are used.
 - **CI flake under investigation:** one CI run (`47735599231`) needed a retry of the registration test: "No email arrived" after the sign-up itself succeeded. Locally it did not reproduce (61/61 over 6 repeats on 2 workers); local mail rate limits are effectively off (`GOTRUE_RATE_LIMIT_EMAIL_SENT=360000`) and the first email after an Auth cold start uses the right template, so both are ruled out. Retries, timeouts and assertions are unchanged. The helper now reports what the mail catcher held when it gives up, and CI keeps traces plus the Auth and mail-catcher logs for every run, so the next occurrence identifies the cause.
 
-**S2 hardening (typed authentication outcomes and password account switching; branch `feat/s2-auth-hardening`, PR #85, under review, not merged).** The two deferred S2 review requirements, implemented before S3.2b exposes persistence and before any external-user release:
+**S2 hardening (typed authentication outcomes and password account switching; complete: PR #85, approved by ChatGPT and Codex at `c389fec`, merged into `main` December 16, 2026; not on alpha).** The two deferred S2 review requirements, implemented before S3.2b exposes persistence and before any external-user release:
 
 - **Typed outcomes** (`src/lib/supabase/auth-outcome.ts`). Every session read answers one of three outcomes instead of "claims or null":
   - `signed_in` (verified claims);

@@ -2,7 +2,7 @@
 
 **Current status (December 16, 2026).** This supersedes the Assignment 002 snapshot below, which is kept for history.
 
-- `main` includes S1 (database foundation), **S2 (Supabase authentication with server-only sessions)**, and the database parts of S3.1 and S3.2a (profile generation; session-bound, server-only profile RPCs). Details, tests and blockers: [AUTH_PERSISTENCE_PLAN.md](AUTH_PERSISTENCE_PLAN.md).
+- `main` includes S1 (database foundation), **S2 (Supabase authentication with server-only sessions)** including the S2 hardening (typed authentication outcomes, transient refresh handling and session-bound password account switching, PR #85), and the database parts of S3.1 and S3.2a (profile generation; session-bound, server-only profile RPCs). Details, tests and blockers: [AUTH_PERSISTENCE_PLAN.md](AUTH_PERSISTENCE_PLAN.md).
 - **Not yet built:** the profile API and client persistence (S3.2b onward; issue #77 stays open), provider linking (S4/S5) and live connections.
 - **Deployments:** alpha (`wealth-advisor-alpha.vercel.app`) deploys from `release/alpha`, which is still pre-S2. `main` builds protected Previews only. The YC demos are frozen builds. See [HOSTED_AUTH_ROLLOUT_PLAN.md](HOSTED_AUTH_ROLLOUT_PLAN.md) §7.
 - No hosted database migration beyond S1 has been applied.
