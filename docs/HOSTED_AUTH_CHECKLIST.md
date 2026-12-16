@@ -56,8 +56,8 @@ Product rule (F-25, approved): sign-in is required throughout the app except `/l
 
 Alpha's Production branch is `release/alpha` (since December 15, 2026). S2 is merged into `main` (December 16, `27b3f57`), which builds only protected Previews; alpha changes only when `release/alpha` is fast-forwarded to an approved `main` commit. After that move, alpha requires sign-in and answers 503 until it is configured.
 
-1. [ ] The founder approves the merge and the rollout window.
-2. [ ] **Before merging,** set the alpha environment's `APP_ORIGIN`, `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (Production scope of that project), and add `<alpha origin>/auth/confirm` to the redirect allow list. Set the Site URL deliberately: one Site URL per Supabase project, so choose preview or alpha, or use a separate project.
+1. [ ] The founder approves the rollout window and the `main` commit to advance `release/alpha` to.
+2. [ ] **Before advancing `release/alpha`,** set the alpha environment's `APP_ORIGIN`, `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (Production scope of that project), and add `<alpha origin>/auth/confirm` to the redirect allow list. Set the Site URL deliberately: one Site URL per Supabase project, so choose preview or alpha, or use a separate project.
 3. [ ] Fast-forward `release/alpha` to the approved `main` commit (founder approval); wait for the alpha deployment; repeat the §4 checks that apply (cookies, sign-in, sign-out, email links, cache isolation).
 4. [ ] Confirm the YC demo URL still 307-redirects to the frozen release and is unaffected.
 

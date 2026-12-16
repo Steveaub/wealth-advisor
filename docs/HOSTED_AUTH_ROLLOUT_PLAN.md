@@ -171,9 +171,9 @@ Supabase stays on the Free plan and Supabase Auth keeps sending every authentica
 
 Then redeploy the branch's latest deployment (`8eba104`) so the variables apply.
 
-### Phase B: Production environment (alpha), before merging
+### Phase B: Production environment (alpha), before advancing `release/alpha`
 
-Same three names, with `APP_ORIGIN=https://wealth-advisor-alpha.vercel.app`. The current pre-S2 alpha build ignores them, so they can be set ahead of the merge without effect.
+Same three names, with `APP_ORIGIN=https://wealth-advisor-alpha.vercel.app`. The pre-S2 build alpha serves ignores them, so they can be set before `release/alpha` advances without effect.
 
 ### Never set
 
@@ -236,7 +236,7 @@ Same three names, with `APP_ORIGIN=https://wealth-advisor-alpha.vercel.app`. The
 
 Record evidence (screenshots or redacted command output) per item in a PR #78 comment.
 
-## 7. Alpha rollout, merge sequence and rollback
+## 7. Alpha rollout, release sequence and rollback
 
 **Release-branch architecture (since December 15–16, 2026).** Vercel's Production branch is **`release/alpha`**, not `main` (changed by the founder on December 15). So:
 
@@ -257,7 +257,7 @@ Sequence to put S2 on alpha:
 
 **Close public registration (decided):** once the founder's account and the fictional second account exist and §6 item 8 (duplicate registration) has been recorded, turn **Allow new users to sign up** off (`auth.enable_signup=false`). This is a separate small diff, approved like the others. It is project-wide, so it also closes registration on the preview. Existing users keep signing in and using recovery. The registration page then reports a generic failure, which is acceptable for a founder-only alpha; a friendlier "registration closed" page can come with beta onboarding.
 
-**Effect on alpha:** after the merge, alpha requires sign-in for everything except the six public pages. With built-in email, only Supabase organization members can complete registration.
+**Effect on alpha:** once `release/alpha` advances to a commit with S2, alpha requires sign-in for everything except the six public pages. With built-in email, only Supabase organization members can complete registration.
 
 **Rollback:**
 
@@ -296,4 +296,4 @@ Decided (December 7, 2026):
 Open:
 1. ~~Final approval of the exact Supabase diff~~ Approved; blocked by the Free-tier template restriction; resolved by custom SMTP via Resend's free plan (§3a). The push reruns after the founder saves the SMTP settings.
 2. **Phase B blocker:** a verified sending domain in Resend with click and open tracking both off and verified on a real email (§3a), and Resend added to the privacy disclosures (#70). The shared `resend.dev` sender tracks clicks and opens and cannot be used beyond founder-only testing.
-3. A rollout window for phase B and the merge (not started).
+3. A rollout window for phase B and for advancing `release/alpha` (not started).
