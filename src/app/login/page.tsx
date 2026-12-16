@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { signIn } from '@/app/auth/actions';
 import { authErrorText, signedOutMessage } from '@/app/auth/messages';
 import { AuthShell, Field, authStyles as s } from '@/components/auth/auth-shell';
+import { authConfig } from '@/lib/supabase/config';
+import { currentAuth } from '@/lib/supabase/server';
 
 export const metadata = { title: 'Sign in — Wealth Advisor' };
 
@@ -10,9 +12,22 @@ type Search = Promise<Record<string, string | string[] | undefined>>;
 export default async function LoginPage({ searchParams }: { searchParams: Search }) {
   const q = await searchParams;
   const signedOut = signedOutMessage(q.signed_out);
+  // Signing in while signed in replaces this device's session (signIn in actions.ts): say so.
+  const outcome = authConfig() ? await currentAuth().catch(() => null) : null;
+  const signedInAs =
+    outcome?.kind === 'signed_in'
+      ? typeof outcome.claims.email === 'string'
+        ? outcome.claims.email
+        : 'another account'
+      : null;
   return (
     <AuthShell
       title="Sign in"
+      lead={
+        signedInAs
+          ? `You are signed in as ${signedInAs}. Signing in again, with this or another account, signs ${signedInAs} out on this device first.`
+          : undefined
+      }
       error={authErrorText(q.error) ?? (signedOut?.tone === 'error' ? signedOut.text : null)}
       notice={signedOut?.tone === 'notice' ? signedOut.text : null}
       footer={

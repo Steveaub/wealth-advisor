@@ -2,6 +2,7 @@
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { recentlyAuthenticated } from '@/lib/supabase/access';
+import { classifyAuthError } from '@/lib/supabase/auth-outcome';
 import { bindingMatches } from '@/lib/supabase/form-binding';
 import {
   clearSessionCookies,
@@ -9,7 +10,7 @@ import {
   createDetachedAuthClient,
   createSupabaseServerClient,
   currentAccessToken,
-  currentClaims,
+  currentAuth,
   isSameOriginSubmission,
   requestOrigin,
   retireSession,
@@ -36,6 +37,15 @@ function codeOf(error: unknown): string {
   return typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
 }
 
+/**
+ * Password sign-in, including while another session (the same account or another one) is on
+ * this device. Defined behavior (docs/AUTH_PERSISTENCE_PLAN.md, "Account switching"):
+ * 1. a failed sign-in (wrong password, unconfirmed address, rate limit, outage) changes nothing:
+ *    the credentials are checked on a detached client that never touches this browser's cookies;
+ * 2. the new session is staged and validated before any cookie changes, as for email links;
+ * 3. only then are its cookies committed, replacing whatever session was here;
+ * 4. the session that was here before is retired server-side, and a failure is reported honestly.
+ */
 export async function signIn(form: FormData) {
   if (!(await isSameOriginSubmission())) fail('/login', 'request_refused');
   const input = z.object({ email, password: z.string().min(1).max(128) }).safeParse({
@@ -43,15 +53,36 @@ export async function signIn(form: FormData) {
     password: form.get('password'),
   });
   if (!input.success) fail('/login', 'invalid_credentials');
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.signInWithPassword(input.data);
+  const before = await currentAuth();
+  // Auth could not say whether a session is here: switching now could orphan it, so wait.
+  if (before.kind === 'unavailable') fail('/login', 'auth_unavailable');
+  // Read before anything changes: this is the session to retire after a successful sign-in.
+  const previousToken = before.kind === 'signed_in' ? await currentAccessToken() : null;
+
+  const { data, error } = await createDetachedAuthClient().auth.signInWithPassword(input.data);
   if (error) {
     const code = codeOf(error);
     if (code === 'email_not_confirmed') fail('/login', 'email_not_confirmed');
     if (code === 'over_request_rate_limit') fail('/login', 'rate_limited');
+    // An outage is not a wrong password.
+    if (classifyAuthError(error).kind === 'unavailable') fail('/login', 'auth_unavailable');
     fail('/login', 'invalid_credentials');
   }
-  redirect('/');
+  if (!data.session || !data.user) fail('/login', 'signin_incomplete');
+
+  const staged = await stageSession(
+    { access_token: data.session.access_token, refresh_token: data.session.refresh_token },
+    data.user.id,
+  );
+  if (!staged) {
+    // Nothing changed here; do not leave the unused new session alive on the server.
+    await retireSession(data.session.access_token);
+    fail('/login', 'signin_incomplete');
+  }
+  await commitStagedSession(staged);
+  if (before.kind === 'signed_out') redirect('/');
+  const retired = previousToken !== null && (await retireSession(previousToken));
+  redirect(retired ? '/' : '/account?previous=unconfirmed_password');
 }
 
 export async function signUp(form: FormData) {
@@ -107,7 +138,11 @@ async function requireBoundSubmission(
   changedError: AuthError = 'session_changed',
 ) {
   if (!(await isSameOriginSubmission())) fail(refusedPath, 'request_refused');
-  const claims = await currentClaims();
+  const outcome = await currentAuth();
+  // Auth could not answer: refuse before any token, session or account is touched, and keep the
+  // session (an outage is never a sign-out).
+  if (outcome.kind === 'unavailable') fail(refusedPath, 'auth_unavailable');
+  const claims = outcome.kind === 'signed_in' ? outcome.claims : null;
   if (!bindingMatches(form.get('binding'), claims, purpose)) fail(refusedPath, changedError);
   return claims;
 }

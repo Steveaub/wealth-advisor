@@ -8,6 +8,10 @@ export const AUTH_ERRORS = {
   link_invalid: 'That link has expired or was already used. Request a new one.',
   reauthenticate: 'For your security, sign in again to continue.',
   unavailable: 'That didn’t work. Try again in a moment.',
+  auth_unavailable:
+    'We couldn’t reach the sign-in service, so nothing was changed. If you were signed in, you still are. Try again in a moment.',
+  signin_incomplete:
+    'We couldn’t finish signing you in, so nothing changed on this device. Try again in a moment.',
   request_refused:
     'That request couldn’t be verified, so nothing was changed. Reload the page and try again.',
   session_changed:
@@ -55,3 +59,14 @@ export function signedOutMessage(value: string | string[] | undefined) {
  */
 export const PREVIOUS_SESSION_UNCONFIRMED =
   'You are now signed in with the account from your email link. We couldn’t confirm that the previous account’s session was ended on our server, though it is signed out on this device. Sign in to that account and choose “Sign out of all devices” to make sure.';
+
+/** The same, after signing in with a password while another session was on this device. */
+export const PREVIOUS_SESSION_UNCONFIRMED_PASSWORD =
+  'You are now signed in. We couldn’t confirm that the session previously on this device was ended on our server, though it is signed out here. Sign in to that account and choose “Sign out of all devices” to make sure.';
+
+/** The message for the `previous` query value an account switch redirects with, if any. */
+export function previousSessionMessage(value: string | string[] | undefined): string | null {
+  if (value === 'unconfirmed') return PREVIOUS_SESSION_UNCONFIRMED;
+  if (value === 'unconfirmed_password') return PREVIOUS_SESSION_UNCONFIRMED_PASSWORD;
+  return null;
+}

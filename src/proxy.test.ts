@@ -7,7 +7,10 @@ function request(path: string, host = '127.0.0.1:3000') {
   return new NextRequest(`http://${host}${path}`, { headers: { host } });
 }
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 function configure() {
   vi.stubEnv('SUPABASE_URL', 'http://127.0.0.1:54321');
@@ -49,5 +52,170 @@ describe('proxy', () => {
     configure();
     for (const p of ['/login', '/register', '/privacy', '/auth/confirm'])
       expect((await proxy(request(p))).status, p).toBe(200);
+  });
+});
+
+/**
+ * A browser holding an expired session, so the proxy must refresh it through the real
+ * @supabase/ssr + auth-js code path; the Auth server's answers are stubbed with fetch.
+ */
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+const jwt = (exp: number) =>
+  `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: 'user-1', exp, session_id: 's1' })}.sig`;
+const COOKIE = 'sb-127-auth-token';
+const now = () => Math.floor(Date.now() / 1000);
+
+function expiredSessionRequest(path: string) {
+  const session = {
+    access_token: jwt(now() - 60),
+    refresh_token: 'fictional-refresh',
+    expires_at: now() - 60,
+    expires_in: 3600,
+    token_type: 'bearer',
+    user: { id: 'user-1', aud: 'authenticated' },
+  };
+  const req = request(path);
+  req.cookies.set(COOKIE, `base64-${b64(session)}`);
+  return req;
+}
+
+const answer = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+const refreshed = () =>
+  answer(200, {
+    access_token: jwt(now() + 3600),
+    refresh_token: 'fictional-refresh-2',
+    expires_in: 3600,
+    expires_at: now() + 3600,
+    token_type: 'bearer',
+    user: { id: 'user-1', aud: 'authenticated' },
+  });
+const user = () => answer(200, { id: 'user-1', aud: 'authenticated' });
+
+/** Routes stubbed Auth calls: refresh answers come from the queue, /user always succeeds. */
+function stubAuth(...refreshAnswers: (() => Response | Promise<Response>)[]) {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('grant_type=refresh_token')) {
+        calls.push('refresh');
+        const next = refreshAnswers.shift();
+        if (!next) throw new Error('unexpected extra refresh');
+        return next();
+      }
+      if (url.endsWith('/auth/v1/user')) return user();
+      throw new Error(`unexpected call ${url}`);
+    }),
+  );
+  return calls;
+}
+
+const sessionCookieWrites = (res: Response) =>
+  (res.headers.getSetCookie?.() ?? []).filter((c) => c.startsWith('sb-'));
+
+describe('proxy: typed refresh outcomes', () => {
+  const conflict = () =>
+    answer(409, {
+      code: 'conflict',
+      message: 'Too many concurrent token refresh requests on the same session',
+    });
+
+  it('a same-session refresh 409 is retried once and then succeeds', async () => {
+    configure();
+    const calls = stubAuth(conflict, refreshed);
+    const res = await proxy(expiredSessionRequest('/account'));
+    expect(res.status).toBe(200);
+    expect(calls).toEqual(['refresh', 'refresh']);
+    expect(sessionCookieWrites(res).some((c) => c.startsWith(`${COOKIE}=base64-`))).toBe(true);
+  });
+
+  it('a persistent 409 answers 503 and never clears or rewrites the session cookies', async () => {
+    configure();
+    const calls = stubAuth(conflict, conflict);
+    const page = await proxy(expiredSessionRequest('/account'));
+    expect(page.status).toBe(503);
+    expect(page.headers.get('retry-after')).toBe('2');
+    expect(page.headers.get('cache-control')).toBe('no-store');
+    expect(page.headers.get('location')).toBeNull();
+    expect(sessionCookieWrites(page)).toEqual([]);
+    expect(calls).toHaveLength(2);
+
+    stubAuth(conflict, conflict);
+    const api = await proxy(expiredSessionRequest('/api/advisor'));
+    expect(api.status).toBe(503);
+    expect(await api.json()).toMatchObject({ code: 'auth_unavailable' });
+    expect(sessionCookieWrites(api)).toEqual([]);
+  });
+
+  /** Runs the proxy while auth-js's own backoff (up to 30 s for network/5xx) plays out. */
+  async function withLibraryBackoff(run: () => Promise<Response>) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    try {
+      const pending = run();
+      await vi.advanceTimersByTimeAsync(60_000);
+      return await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+  const repeat = (fail: () => Response) => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls.push('refresh');
+        return fail();
+      }),
+    );
+    return calls;
+  };
+
+  it.each([
+    ['Auth answers 500', () => answer(500, { code: 'unexpected_failure', message: 'x' })],
+    ['Auth answers 503 without a body', () => new Response('', { status: 503 })],
+    [
+      'Auth cannot be reached',
+      (): Response => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+  ])('%s: 503, not a sign-out, cookies kept', async (_label, fail) => {
+    configure();
+    const calls = repeat(fail);
+    const res = await withLibraryBackoff(() => proxy(expiredSessionRequest('/')));
+    expect(res.status).toBe(503);
+    expect(sessionCookieWrites(res)).toEqual([]);
+    // auth-js retries these itself (bounded by its 30 s window); the proxy adds no retry.
+    expect(calls.length).toBeGreaterThan(1);
+  });
+
+  it('a transient failure on a public page lets it through without touching cookies', async () => {
+    configure();
+    repeat(() => answer(500, { message: 'x' }));
+    const res = await withLibraryBackoff(() => proxy(expiredSessionRequest('/login')));
+    expect(res.status).toBe(200);
+    expect(sessionCookieWrites(res)).toEqual([]);
+  });
+
+  it('an authoritative refusal signs out: redirect or 401, and the cookies are removed', async () => {
+    configure();
+    const revoked = () =>
+      answer(400, { code: 'refresh_token_not_found', message: 'Invalid Refresh Token' });
+    stubAuth(revoked);
+    const page = await proxy(expiredSessionRequest('/account'));
+    expect(page.status).toBe(307);
+    expect(page.headers.get('location')).toBe('http://127.0.0.1:3000/login');
+    const cleared = sessionCookieWrites(page);
+    expect(cleared.length).toBeGreaterThan(0);
+    for (const c of cleared) expect(c).toMatch(/Max-Age=0/i);
+
+    stubAuth(revoked);
+    const api = await proxy(expiredSessionRequest('/api/advisor'));
+    expect(api.status).toBe(401);
   });
 });

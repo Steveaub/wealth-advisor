@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { createServerClient } from '@supabase/ssr';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type JwtPayload as JwtClaims } from '@supabase/supabase-js';
 import { cookies, headers } from 'next/headers';
+import { authOutcome, withRefreshRetry, type AuthOutcome } from './auth-outcome';
 import { authConfig, enforceCookiePolicy, isSameOriginRequest, trustedOrigin } from './config';
 
 /**
@@ -54,12 +55,68 @@ export async function createSupabaseServerClient() {
   });
 }
 
-/** The verified claims of the signed-in person, or null. Identity comes only from here. */
-export async function currentClaims() {
-  const supabase = await createSupabaseServerClient();
-  const { data, error } = await supabase.auth.getClaims();
-  if (error || !data?.claims?.sub) return null;
-  return data.claims;
+export type Claims = JwtClaims & { sub: string };
+
+/**
+ * The typed authentication outcome for this request (auth-outcome.ts). Identity comes only from
+ * here. Cookie writes the library wants (a refreshed session, or the removal after an
+ * authoritative refusal) are applied only for `signed_in`/`signed_out`: a transient failure never
+ * changes this browser's cookies. A same-session refresh collision is retried once.
+ */
+export async function currentAuth(): Promise<AuthOutcome<Claims>> {
+  serverOnly();
+  const store = await cookies();
+  const config = authConfig();
+  if (!config) throw new Error('Sign-in is not configured');
+  const origin = await requestOrigin();
+  const original = store.getAll();
+  let pending: { name: string; value: string; options: Record<string, unknown> }[] = [];
+  const outcome = await withRefreshRetry<Claims>(async () => {
+    pending = [];
+    const supabase = createServerClient(config.url, config.publishableKey, {
+      cookieOptions: enforceCookiePolicy({}, origin),
+      cookies: {
+        getAll: () => original,
+        setAll: (toSet) => {
+          for (const c of toSet) pending.push(c as (typeof pending)[number]);
+        },
+      },
+    });
+    try {
+      return authOutcome<Claims>(
+        (await supabase.auth.getClaims()) as { data: { claims?: Claims } | null; error: unknown },
+      );
+    } catch (thrown) {
+      return authOutcome<Claims>({ thrown });
+    }
+  });
+  if (outcome.kind !== 'unavailable') {
+    try {
+      for (const { name, value, options } of pending)
+        store.set(name, value, enforceCookiePolicy(options, origin));
+    } catch {
+      // Server components cannot write cookies; proxy.ts refreshes sessions instead.
+    }
+  }
+  return outcome;
+}
+
+/**
+ * The verified claims of the signed-in person, or null when signed out. Throws
+ * AuthUnavailableError when Auth could not answer, so no caller can mistake an outage for a
+ * sign-out. Prefer currentAuth() where the three cases are handled separately.
+ */
+export async function currentClaims(): Promise<Claims | null> {
+  const outcome = await currentAuth();
+  if (outcome.kind === 'unavailable') throw new AuthUnavailableError(outcome.reason);
+  return outcome.kind === 'signed_in' ? outcome.claims : null;
+}
+
+export class AuthUnavailableError extends Error {
+  constructor(readonly reason: string) {
+    super('Authentication is temporarily unavailable');
+    this.name = 'AuthUnavailableError';
+  }
 }
 
 /** Session cookie names written by @supabase/ssr, including every chunk. */

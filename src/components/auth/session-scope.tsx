@@ -10,6 +10,8 @@ import { createContext, useContext, useEffect } from 'react';
  * - Account changed in another tab: every page load announces the current account through a
  *   localStorage key; tabs still showing a different account clear their copies and reload, so a
  *   stale tab can't keep displaying, or later save, another account's plan.
+ * - Unknown (marker undefined: Auth could not answer, a transient failure): nothing is cleared,
+ *   announced or loaded. The page says sign-in could not be confirmed; a later page load decides.
  * - The pre-account browser notes (`wealth-advisor:state` in localStorage) are never read, written
  *   or deleted here; S3 asks the person what to do with them.
  */
@@ -46,10 +48,12 @@ export function SessionScope({
   marker,
   children,
 }: {
-  marker: string | null;
+  marker: string | null | undefined;
   children: React.ReactNode;
 }) {
   useEffect(() => {
+    // An outage is not a sign-out: keep every account's copy and tell no other tab anything.
+    if (marker === undefined) return;
     const current = marker ?? SIGNED_OUT;
     safely(() => {
       // Keep only this account's copy in this tab (none when signed out).
@@ -90,5 +94,15 @@ export function SessionScope({
     };
   }, [marker]);
 
-  return <AccountMarker.Provider value={marker}>{children}</AccountMarker.Provider>;
+  return (
+    <AccountMarker.Provider value={marker ?? null}>
+      {marker === undefined ? (
+        <p role="alert">
+          We couldn’t confirm your sign-in just now. Nothing was signed out or deleted. Reload the
+          page in a moment.
+        </p>
+      ) : null}
+      {children}
+    </AccountMarker.Provider>
+  );
 }
