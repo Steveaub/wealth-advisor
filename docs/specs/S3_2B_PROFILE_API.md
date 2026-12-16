@@ -1,8 +1,8 @@
 # S3.2b — Secure financial profile API: technical specification
 
 **Status:**
-- **Revision 2** (December 16, 2026). It incorporates the founder's decisions on D1–D7 (§9) and the corrections from ChatGPT's review of revision 1 (listed in §11).
-- **Not implemented.** No application code is written until this revision has been reviewed. The specification is not merged before then.
+- **Revision 3** (December 16, 2026). It incorporates the founder's decisions on D1–D7 (§9), the corrections from ChatGPT's review of revision 1, and the final contract corrections from its review of revision 2 (both listed in §11). The architecture, D1–D7 and the two-PR split are approved.
+- **Not implemented.** Implementation and merging both wait for founder authorization.
 - Implementation is split into two PRs (§10):
   - **S3.2b-1:** authentication response budgets and database execution deadlines;
   - **S3.2b-2:** the profile API, validation, outcome classification and acceptance tests.
@@ -42,7 +42,7 @@ Probed on the local stack (Supabase CLI 3.5.0: PostgREST v16.6, Auth v2.199.0, P
 | The RPCs set `lock_timeout = 2s` themselves. | Migration `20261211000000`. |
 | Auth retries a same-session refresh for up to 5 s while the session row is locked, then answers 409 `conflict`. | Recorded in S3.2a limitations. |
 | auth-js retries network and 5xx failures for up to 30 s, and sets no per-attempt timeout. The S2 `withRefreshRetry` retries only `refresh_conflict` (409), once, after 300 ms. | S2 hardening; `auth-outcome.ts`. |
-| Refresh-token rotation is on, with `refresh_token_reuse_interval = 10` s. Within that interval, presenting an already-rotated refresh token again returns the session instead of ending it. | `supabase/config.jsonc`. |
+| Refresh-token rotation is on, with `refresh_token_reuse_interval = 10` s (local configuration). How Auth treats a reused refresh token also depends on rules other than elapsed time, so this design never infers a session's state from time alone (§3.1). | `supabase/config.jsonc`. |
 | Locally, access tokens are ES256 (JWKS). `getClaims()` verifies them locally; with a legacy HS256 secret it calls `GET /auth/v1/user` instead. | `/.well-known/jwks.json` lists `ES256/EC`. The hosted algorithm is unverified (H1). |
 | PostgREST's pool settings are the defaults: 10 connections, and a request waits up to 10 s for a connection. | No `PGRST_DB_POOL*` variables locally. Hosted values are unverified (H2). |
 | `jsonb` normalizes documents: key order, whitespace and duplicate keys are not preserved. Its text form is larger than compact JSON. | 33 → 41 bytes on a small sample. The table constraint is `octet_length(state::text) < 262144`. |
@@ -80,7 +80,8 @@ browser ──HTTPS──▶ proxy.ts (S2 typed outcome + S3.2b-1 budget; 401/50
 2. **Guards** for `PUT` and `DELETE`:
    - `isSameOriginRequest`: the `Origin` must exactly equal the trusted origin, otherwise 403;
    - `Content-Type: application/json`, otherwise 415;
-   - a declared `Content-Length` over 132 KiB gives 413.
+   - a declared `Content-Length` over the method's body cap (132 KiB for `PUT`, 1 KiB for `DELETE`) gives 413; a streamed body over the cap is refused the same way;
+   - a missing or invalid `SUPABASE_SECRET_KEY` gives 503 `profile_unconfigured` before any network or database call (`not_committed` for writes).
 
    `GET` has no body and no side effect other than first-read initialization. Its response is never cacheable.
 3. **Identity.**
@@ -156,12 +157,24 @@ Only **positive evidence** gives `committed` or `not_committed`. Everything else
 | `not_committed`: **conflict** | well-formed row, `status = 'conflict'` (generation or revision not current, or no profile) |
 | `not_committed`: **session inactive** | well-formed row, `status = 'session_inactive'` |
 | `not_committed`: **never sent** | any guard, auth, validation, recent-auth or configuration failure, or an exception, before the RPC request was handed to `fetch` |
-| `not_committed`: **confirmed rollback** | **all** of the following hold: (a) the Data API answered; (b) with `Content-Type: application/json`; (c) a body with exactly PostgREST's error fields (`code`, `message`, `details`, `hint`); (d) `code` in this allow-list of SQLSTATEs that can only arise while a statement runs, before commit: `55P03` (lock timeout), `57014` (statement timeout or cancel), `40001`, `40P01`, `23514`, `22023`, `22P02`, `42501`, `P0001` |
+| `not_committed`: **confirmed rollback** | **all** of the following hold: (a) the Data API answered; (b) with `Content-Type: application/json` and the HTTP status PostgREST uses for that code; (c) a body with exactly PostgREST's error fields (`code`, `message`, `details`, `hint`); (d) `code` is in the **evidence-backed allow-list** below |
 | `unknown` | everything else. This includes: the client timeout or another abort; network error or reset; any non-JSON or gateway answer (502, 503, 504 HTML or text); every `PGRST…` code (including `PGRST003`, conservatively); SQLSTATE classes `08`, `53`, `57P0x`, `58`, `XX`; any other or unexpected SQLSTATE; 2xx with zero, several or malformed rows; an unknown `status` value |
 
+**Evidence-backed allow-list.** A correctly shaped error is not, by itself, proof of rollback. A SQLSTATE is in the allow-list only when both of these hold:
+
+1. **Mechanism.** The RPCs can raise it only inside their own statement, before any `COMMIT` is issued. PostgREST does not commit a transaction whose statement failed.
+2. **Evidence.** Test T-O6 reproduces it against the real local stack, through the Data API, exactly as the route calls it. It then shows, from a separate connection, that the profile row (generation, revision and state) is unchanged.
+
+The candidates are: `55P03` (lock timeout), `57014` (statement timeout), `23514` (check constraint), `22023` and `22P02` (invalid argument), and `42501` (raised by the RPCs' own guards).
+- A candidate that T-O6 cannot reproduce is **removed** from the allow-list in S3.2b-2, and then classifies as `unknown`.
+- `40001`, `40P01`, `P0001` and all other codes are **not** in the allow-list.
+
+**Configuration dependence.** The evidence holds only for the configuration it was taken on. In particular, with synchronous replication a cancellation during the replication wait can follow a local commit.
+- Until H3 records that the hosted database matches the evidence (no synchronous replication; PostgREST's single-transaction mode), the hosted classification is not established.
+- Where it isn't established, every database error on a write is `unknown`. `rollbackEvidence` is a configuration switch that defaults to `off` and is turned on only for a configuration where H3 is recorded; locally, the tests run with it on.
+- Classifying as `unknown` is preferred to falsely telling a customer that their financial information wasn't saved.
+
 Notes:
-- **Why the allow-list.** These errors are raised during statement execution, inside the RPC's transaction. PostgREST then rolls the transaction back and never commits it. Errors around commit, connection loss or server shutdown can't be attributed, so they stay `unknown`.
-- **Assumption, verified at H3:** the hosted database does not use synchronous replication. With it, a cancel during the replication wait can follow a local commit.
 - A read (`GET`) failure of any kind is 503 `profile_unavailable` with no data. Reads have no outcome.
 - The server never retries a write, and never turns `unknown` into another outcome, with or without a later read.
 - **Cookies:** only `session_inactive` clears them. Authorization rejection (401) stays distinct from unavailability (503).
@@ -180,7 +193,7 @@ Notes:
 | 403 | `reauthenticate` | `not_committed` | – | no | DELETE | H | "Confirm your password to start fresh. Nothing was changed." |
 | 405 | `method_not_allowed` | – | – | no | others | H | "Method not allowed." |
 | 409 | `conflict` | `not_committed` | – | no | PUT, DELETE | H | "Your profile changed since this version was loaded. Nothing was saved." |
-| 413 | `too_large` | `not_committed` | – | no | PUT | H | "This profile is too large to save." |
+| 413 | `too_large` | `not_committed` | – | no | PUT, DELETE | H | "This request is too large. Nothing was saved." |
 | 415 | `json_required` | `not_committed` | – | no | PUT, DELETE | H | "JSON required." |
 | 422 | `unsupported_schema` | `not_committed` | – | no | PUT | H | "This profile version can't be saved." |
 | 422 | `invalid_document` | `not_committed` | – | no | PUT | H | "This profile isn't valid, so it wasn't saved." |
@@ -192,13 +205,14 @@ Notes:
 | 503 | `profile_unreadable` | – | – | no | GET | H | "Your saved profile can't be opened by this version of the app." |
 | 503 | `write_rolled_back` | `not_committed` | 2 | no | PUT, DELETE | H | "The save didn't go through, and nothing was changed. Try again in a moment." |
 | 503 | `request_failed` | `not_committed` | 2 | no | PUT, DELETE | H | "Something went wrong before saving. Nothing was changed." |
+| 503 | `profile_unconfigured` | `not_committed` (writes) | – | no | all | H | "Saving profiles isn't available on this server. Nothing was changed." |
 | 503 | `outcome_unknown` | `unknown` | – | no | PUT, DELETE | H | "We can't tell whether this was saved. Your changes are still on this page." |
 
 **`outcome_unknown` bodies** also carry:
 - `basedOn`: the request's generation, and revision for a save;
 - `recheckAfterMs: 15000`: the **earliest** time at which a re-read is meaningful (§3.2). It is not proof of anything (D1).
 
-`503 profile_unavailable` before any RPC also covers a missing or invalid `SUPABASE_SECRET_KEY` (fail closed).
+**Missing or invalid database configuration** (`SUPABASE_SECRET_KEY` absent, or not matching `^sb_secret_`) gives exactly `503 { "error": "Saving profiles isn't available on this server. Nothing was changed.", "code": "profile_unconfigured", "outcome": "not_committed" }` for `PUT` and `DELETE`, and the same without `outcome` for `GET`, with no `Retry-After`. It is checked after the request guards and before authentication, body reading or any database call. It fails closed and never logs the key.
 
 ---
 
@@ -210,7 +224,7 @@ Notes:
 |---|---|---|
 | `AUTH_TOKEN_ATTEMPT_MS` (per `POST /auth/v1/token` attempt) | **6,000 ms** | Exceeds Auth's own 5 s same-session retry window, so Auth normally answers (409 or a rotated session) before the app aborts. |
 | `AUTH_REQUEST_ATTEMPT_MS` (per attempt: `GET /user`, JWKS, `/logout`, `/verify`) | **3,000 ms** | These calls don't wait on session locks. |
-| `AUTH_DEADLINE_MS` (per authentication phase: the proxy's, or the handler's `currentAuth()`) | **8,000 ms** | One full token attempt plus one bounded retry (below), and it cuts off auth-js's 30 s backoff. |
+| `AUTH_DEADLINE_MS` (per authentication phase: the proxy's, or the handler's `currentAuth()`) | **8,000 ms** | One full token attempt plus at most one more within the phase (below), and it cuts off auth-js's 30 s backoff. |
 
 **Mechanism** (no new dependency):
 - `budgetedFetch` is passed as `global.fetch` to every server Supabase client:
@@ -221,21 +235,33 @@ Notes:
   - it aborts `phaseSignal`, so remaining library retries fail at once without network I/O;
   - it returns `{ kind: 'unavailable', reason: 'auth_deadline' }`;
   - it discards held cookie writes, as S2 already does until the outcome is known.
+- **One retry budget for the SDK and the app together.** `budgetedFetch` counts `POST /auth/v1/token` requests per phase, and allows at most **two** per phase. This counts auth-js's own retries (an aborted attempt surfaces as `AuthRetryableFetchError`, which auth-js retries) and the S2 409 retry. A third attempt fails immediately without network I/O. The app adds no retry of its own for interrupted refreshes. Recovery after an aborted attempt is the single remaining SDK attempt, if the phase still has time.
 - New `TransientReason` values: `auth_deadline` and `auth_attempt_timeout`.
 
-**Interrupted authentication and refresh uncertainty.** A refresh attempt that is aborted, or whose answer is lost, is an **unknown refresh**: Auth may already have rotated the refresh token. Rules:
+**Interrupted authentication and refresh uncertainty.** A refresh attempt that is aborted, or whose answer is lost, is an **unknown refresh**: Auth may or may not have rotated the refresh token. The contract guarantees only the following.
 
-1. **An unknown refresh never signs anyone out.** It is `unavailable` (`auth_attempt_timeout`, `auth_deadline` or `auth_unreachable`): 503, cookies untouched, no RPC started, `not_committed` on writes.
-2. **One bounded recovery attempt within the reuse window.** If a token attempt is aborted by its per-attempt timeout and at least 1,500 ms of the phase remain, the phase retries **once** with the **same** refresh token. The retry uses the remaining phase time as its attempt limit.
-   - The retry is extended in `isRetryableOutcome` to include `auth_attempt_timeout`.
-   - Because it starts within ≈ 6.3 s of the first attempt, it falls inside Auth's 10 s reuse interval. If the first attempt did rotate the token, Auth returns the current session instead of treating the reuse as theft.
-   - No other unknown refresh is retried by the server.
-3. **Lost answer after a committed rotation.** Examples: the function was cut off, the connection dropped, or the browser never stored the `Set-Cookie`. The browser still holds the old refresh token.
-   - Its next request within 10 s recovers the current session.
-   - After that, Auth answers `refresh_token_already_used`, which S2 classifies as `signed_out`, so the person must sign in again. This is fail-closed and accepted.
-   - The profile is unaffected (no RPC ran), and S3.3 keeps unsaved edits in memory across the sign-in prompt.
-4. **Concurrent requests** from the same browser that refresh the same token at once are covered by the same reuse interval (S2 behavior, unchanged).
-5. **Auth and profile never overlap.** The RPC starts only after the handler's auth phase returned `signed_in`. An interrupted authentication can therefore never leave a write in an unknown state.
+1. **Unavailable unless invalidation is authoritative.** The outcome is `signed_out` only when Auth answers with an authoritative session-ending response: S2's `AuthSessionMissingError`, `AuthInvalidJwtError`, or an `AuthApiError` whose code is in `SESSION_ENDING_CODES`. Every other result is `unavailable` (`auth_attempt_timeout`, `auth_deadline`, `auth_unreachable`, `refresh_conflict` or `unexpected`), with:
+   - 503;
+   - cookies untouched;
+   - `not_committed` on writes.
+
+   Elapsed time, including time inside or outside the provider's reuse interval, is never used to decide whether a session ended.
+2. **Bounded by the approved budget.** Every attempt, and the phase as a whole, stays within D1: 6 s per token attempt, 8 s per phase, and at most two token requests per phase across SDK and app.
+3. **No uncontrolled retry sequences.** There is one shared retry budget (above). After the phase ends, no further Auth request is made for that request. The browser's next request starts a new phase with a new budget.
+4. **Recovery is best-effort, not guaranteed.** A later attempt with the same refresh token may return the current session, may be refused authoritatively (then `signed_out`), or may fail again (then `unavailable`). The design does not promise which. Stored data is unaffected in every case, and S3.3 keeps unsaved edits in memory across any sign-in prompt.
+5. **No profile operation without successful authorization.** The RPC starts only after the handler's auth phase returned `signed_in` with a verified `sub` and `session_id`. The RPC then re-checks the session in the database. An interrupted authentication therefore never starts a write, so it can never leave one in an unknown state.
+
+**Acceptance tests verify the provider rather than assume it** (T-B4, T-B5). They record the real local Auth server's answers to:
+- an interrupted, rotated refresh retried by the SDK within the phase;
+- the same old token presented again on a later request.
+
+They assert only the contract above:
+- `signed_out` occurs only with an authoritative code;
+- there are never more than two token requests per phase;
+- the phase finishes within 8.5 s;
+- no RPC starts.
+
+The observed provider outcomes are written into the test output and the plan, not into this contract.
 
 **Cost:** normally zero extra Auth calls per request, because ES256 verification is local after the proxy refresh. With HS256 on hosted, each phase costs one `GET /user` (H1).
 
@@ -293,7 +319,7 @@ The server performs **no financial calculation and no AI call**. `derive()` is u
 `parseProfileDocument(raw: unknown)` is a new pure function in `src/lib/state/profile-document.ts`. It reuses existing code and checks, in order:
 
 1. **Size.**
-   - The body is read with `readText(stream, 132 KiB, 3000)` (`src/lib/intake/http.ts`), and a declared `Content-Length` over the cap is refused before reading.
+   - The body is read with `readText(stream, cap, 3000)` (`src/lib/intake/http.ts`), with a cap of 132 KiB for `PUT` and 1 KiB for `DELETE`. A declared `Content-Length` over the cap is refused before reading.
    - Then `Buffer.byteLength(JSON.stringify(parsedState)) ≤ 120 KiB` (D3), otherwise 413 `too_large`.
    - `jsonb`'s text form adds at most one space per `:` or `,`, so it stays under twice the compact size, below the table's 256 KiB `state_size` constraint. That constraint remains defense in depth; a violation is `23514`, a confirmed rollback.
 2. **Version:** `schemaVersion === 1`, otherwise 422 `unsupported_schema`.
@@ -388,11 +414,11 @@ The server supplies facts. The behavior belongs to the S3.3 client and is specif
 | 1 | `supabase/tests/database/*.sql` | pgTAP: the setting is present and equals 2.5 s |
 | 1 | `supabase/tests/auth-integration.mjs` | a Data API RPC exceeding 2.5 s is cancelled with `57014` |
 | 1 | `src/lib/supabase/auth-budget.ts` + test | **new**: constants, `budgetedFetch`, `withAuthDeadline` |
-| 1 | `src/lib/supabase/auth-outcome.ts` + test | `auth_deadline` and `auth_attempt_timeout` reasons; `isRetryableOutcome` extended to `auth_attempt_timeout` (one retry, only if ≥ 1.5 s of the phase remain) |
+| 1 | `src/lib/supabase/auth-outcome.ts` + test | `auth_deadline` and `auth_attempt_timeout` reasons (`isRetryableOutcome` unchanged; the shared per-phase token-request cap lives in `budgetedFetch`) |
 | 1 | `src/proxy.ts`, `src/lib/supabase/server.ts` + tests | pass `global.fetch`; wrap phases in the deadline (S2 behavior otherwise unchanged) |
 | 1 | `tests/support/auth-fault-proxy.mjs`, `tests/auth.spec.ts` | "hold" fault (refresh never answers) and a "delay then answer" fault; T-B1–T-B5 |
 | 2 | `src/proxy.ts` + test | API 401 gains `code: 'sign_in_required'`; `PUT` and `DELETE` proxy answers gain `outcome: 'not_committed'` |
-| 2 | `src/lib/supabase/config.ts` + test | `profileApiConfig()`: `SUPABASE_SECRET_KEY` must match `^sb_secret_`, server-only; missing gives `profile_unavailable` |
+| 2 | `src/lib/supabase/config.ts` + test | `profileApiConfig()`: `SUPABASE_SECRET_KEY` must match `^sb_secret_`, server-only; missing or invalid gives `profile_unconfigured`; `rollbackEvidence` switch (default `off`) |
 | 2 | `src/lib/supabase/profile-rpc.server.ts` + test | **new**: the only database client; three typed functions, 4 s timeout, the §2.5 classifier; `import 'server-only'` |
 | 2 | `src/lib/state/profile-document.ts` + test | **new**: `parseProfileDocument`, `sameDocument`, the shared provider-fact predicate |
 | 2 | `src/lib/advisor/state-wire.ts`, `src/lib/state/persistence.ts` | use the shared predicate (no behavior change) |
@@ -416,8 +442,9 @@ No client or UI file changes in either PR.
 | T-B1 | 1 | Auth budget | Fault proxy holds `/token` forever | 503 `auth_unavailable` within ≤ 8.5 s; cookies unchanged; no RPC; page routes unaffected | I |
 | T-B2 | 1 | Auth budget | Same-session 409, then success | signed in within the budget | I, U |
 | T-B3 | 1 | Auth budget | After the deadline, no further fetch from auth-js retries | asserted with a stubbed fetch and fake timers | U |
-| T-B4 | 1 | Interrupted refresh | First token attempt is held past 6 s after Auth **rotated** (fault proxy forwards, then withholds the answer); the retry uses the same token within 10 s | signed in with the rotated session; never `signed_out` | I |
-| T-B5 | 1 | Interrupted refresh | Old refresh token presented again after the reuse interval | `signed_out` (S2 classification); the profile is untouched | I |
+| T-B4 | 1 | Interrupted refresh | Fault proxy forwards the first token request to the real Auth server, then withholds its answer past 6 s; the SDK's single remaining attempt proceeds | either `signed_in` or 503 `auth_unavailable` (the observed one is recorded); never `signed_out` without an authoritative code; ≤ 2 token requests in the phase (counted at the fault proxy); ≤ 8.5 s; no RPC | I |
+| T-B5 | 1 | Interrupted refresh | After T-B4's interruption, the browser's next request presents the old refresh token (immediately, and again after 12 s) | the outcome follows Auth's actual answer (recorded): `signed_out` only with an authoritative code, else `signed_in` or `unavailable`; budget limits hold; profile untouched | I |
+| T-B6 | 1 | Retry budget | Stubbed fetch: every token attempt times out, or answers 409, or 5xx | exactly ≤ 2 token requests per phase, combining SDK and app retries; none after the phase | U |
 | T-D1 | 1 | DB deadline | Role setting present (2.5 s) | pgTAP | D |
 | T-D1b | 1 | DB deadline | A 3 s Data API call as `service_role` | `57014` at ≈ 2.5 s | D |
 | T-X1 | 1, 2 | S2 regression | Full existing suite: Vitest, Playwright (auth, isolation, journeys), pgTAP, `concurrency.sh`, `auth-integration.mjs` | all pass unchanged | all |
@@ -443,7 +470,8 @@ No client or UI file changes in either PR.
 | T-R2 | 2 | Refresh contention (deadline) | As T-R1, with the row held 3 s | no 409 from Auth; `PUT` `write_rolled_back` | I |
 | T-D2 | 2 | DB deadline | `GET` while the user row is held `FOR UPDATE` for 3 s | 503 `profile_unavailable` in ≤ 4 s, no data | I |
 | T-D3 | 2 | DB deadline | `PUT` confirmed rollback | `write_rolled_back`; profile unchanged after release | I |
-| T-O1 | 2 | Classification | Unit table over every §2.5 row: well-formed `ok`, `conflict`, `session_inactive`; each allow-listed SQLSTATE; `PGRST003`; `08006`; `57P01`; `XX000`; HTML 502; text 504; empty body; two rows; unknown status; abort | exactly the §2.5 outcome for each | U |
+| T-O1 | 2 | Classification | Unit table over every §2.5 row: well-formed `ok`, `conflict`, `session_inactive`; each allow-listed SQLSTATE with `rollbackEvidence` on and off; a well-formed error with a mismatched HTTP status; `40001`; `40P01`; `P0001`; `PGRST003`; `08006`; `57P01`; `XX000`; HTML 502; text 504; empty body; two rows; unknown status; abort | exactly the §2.5 outcome for each; with evidence off, every database error on a write is `unknown` | U |
+| T-O6 | 2 | Rollback evidence | For each allow-list candidate: trigger it through the real local Data API exactly as the route calls it (held locks for `55P03`; the 2.5 s deadline for `57014`; constraint, argument and guard violations for the rest), then read the row from a separate connection | the row's generation, revision and state are unchanged. A candidate that can't be reproduced is removed from the allow-list | I, D |
 | T-O2 | 2 | Unknown outcome | Client timeout (stub never answers; and a local variant with the deadline raised in the test database) | `outcome_unknown` with `basedOn` and `recheckAfterMs` | U, I |
 | T-O3 | 2 | Unknown outcome | Response lost after commit (stub commits, then aborts) | `outcome_unknown`; a later `GET` shows `sameDocument` at revision + 1. The test asserts that the API exposes no attribution | U, I |
 | T-O4 | 2 | Unknown outcome | Exception after the RPC was sent; and before it was sent | `outcome_unknown`; and `request_failed` with `not_committed` | U |
@@ -453,13 +481,14 @@ No client or UI file changes in either PR.
 | T-V3 | 2 | Validation | Unknown key in `state` | 422 `invalid_document` | U |
 | T-V4 | 2 | Validation | Provider-imported fact; provider-verified progress | 422 `provider_facts` (DB check as backstop) | U, D |
 | T-V5 | 2 | Validation | SSN-, card- or key-shaped string anywhere | 422 `sensitive_content`; never stored or logged | U |
-| T-V6 | 2 | Validation | Declared or streamed body > 132 KiB; state > 120 KiB | 413 before the RPC | U, I |
+| T-V6 | 2 | Validation | `PUT`: declared or streamed body > 132 KiB, and state > 120 KiB. `DELETE`: declared or streamed body > 1 KiB | 413 `too_large` with `not_committed`, before the RPC | U, I |
 | T-V7 | 2 | Validation | Document `derive()` throws on | 422 `engine_rejected` | U |
 | T-V8 | 2 | Validation | Wrong content type | 415 | U |
 | T-V9 | 2 | Validation (D3) | Representative fixtures (§4) | sizes recorded; pass criteria met | U, D |
 | T-V10 | 2 | Unreadable stored document | Row written by `psql` with a future-invalid document | `GET` 503 `profile_unreadable`, no data, row untouched | I |
 | T-E1 | 2 | Semantic equality | Same document with different key order, and with optional defaults omitted versus present, round-tripped through `jsonb` | `sameDocument` is true; a one-cent change is false | U, I |
 | T-H1 | 2 | Contract | Every §2.6 row | status, `code`, `outcome`, `Retry-After`, cookies and headers exactly as the table | U, I |
+| T-H2 | 2 | Configuration | `SUPABASE_SECRET_KEY` missing, and set to a non-`sb_secret_` value: `GET`, `PUT`, `DELETE` | 503 `profile_unconfigured`; writes `not_committed`; no Auth or database call; key never logged | U |
 | T-L1 | 2 | Logging | Logs for T-P2, T-V5, T-O2 | no document content, email, user id or token | I |
 
 ---
@@ -484,7 +513,8 @@ No client or UI file changes in either PR.
 - **R5.** HS256 on hosted adds one Auth round trip per phase. It fits within the budget.
 - **R6 (D6).** There is no server-side write rate limit until before external users.
 - **R7.** The size bound relies on `jsonb` text expansion being under 2×, backed by the 256 KiB constraint and T-V9.
-- **R8.** A lost answer after a committed token rotation, discovered after the 10 s reuse interval, ends the session (§3.1 rule 3). This is fail-closed: the person signs in again and loses no stored data.
+- **R8.** After an interrupted refresh, session recovery is best-effort. Auth may refuse the old token, which ends the session; the person signs in again and loses no stored data.
+- **R9.** Until H3 is recorded for a configuration, every database error on a write there is `unknown` (§2.5). The customer is asked to re-check more often than strictly necessary; this is accepted.
 
 **Not decided here and not needed for S3.2b:**
 - the client conflict UI and the legacy browser-notes import (S3.3);
@@ -498,8 +528,8 @@ No client or UI file changes in either PR.
 Each PR is reviewed independently (ChatGPT, Codex) and merged only with founder authorization. Neither changes hosted infrastructure or `release/alpha`.
 
 **S3.2b-1: Authentication response budgets and database execution deadlines**
-1. `auth-budget.ts`, the new reasons, the bounded interrupted-refresh retry, and wiring in the proxy and server clients.
-2. Fault-proxy hold and delay faults; T-B1–T-B5; full S2 regression (T-X1).
+1. `auth-budget.ts` (including the shared per-phase token-request cap), the new reasons, and wiring in the proxy and server clients.
+2. Fault-proxy hold, delay and forward-then-withhold faults; T-B1–T-B6; full S2 regression (T-X1).
 3. Database deadline migration (local only); T-D1 and T-D1b.
 4. Docs: plan status; H1–H4 in the hosted checklist.
 
@@ -507,7 +537,7 @@ This PR has user-visible effect only on failure paths: slow Auth now gives a pro
 
 **S3.2b-2: Financial profile API, validation, outcome classification and acceptance tests.** It starts after S3.2b-1 is merged.
 1. `profile-document.ts`: validation, `sameDocument`, the shared provider-fact predicate; representative fixtures (T-V*, T-E1).
-2. `profile-rpc.server.ts`, `profileApiConfig`, the §2.5 classifier (T-O*, T-A9).
+2. `profile-rpc.server.ts`, `profileApiConfig`, the §2.5 classifier and rollback-evidence tests (T-O*, T-A9, T-H2).
 3. The route and messages; proxy response fields (T-A*, T-P*, T-C*, T-H1, T-L1).
 4. Real-database scenarios: T-R1, T-R2, T-D2, T-D3, T-S1, T-V10.
 5. Docs: plan status, H5, README.
@@ -527,3 +557,21 @@ The route is not called by any UI until S3.3.
    - 405 handling, and exceptions split into before-send and after-send;
    - proxy answers carry outcomes;
    - a confirmed rollback requires a well-formed PostgREST error with an allow-listed SQLSTATE; everything else, including `PGRST003`, is `unknown` (§2, T-O1, T-H1).
+
+**Revision 3, final contract corrections (review of revision 2 at `3874382`):**
+
+6. **Interrupted authentication.**
+   - Recovery is best-effort and never inferred from elapsed time or the reuse interval.
+   - `signed_out` requires an authoritative Auth answer.
+   - SDK and application retries share one cap of two token requests per phase within the D1 budget, and the app-level retry for interrupted refreshes is removed.
+   - No RPC starts without successful authorization.
+   - Tests record the actual provider behavior (§3.1, T-B4–T-B6).
+7. **Confirmed rollback.**
+   - The allow-list now requires mechanism and per-code evidence against the real local stack (T-O6).
+   - `40001`, `40P01` and `P0001` are dropped.
+   - Configurations without recorded evidence (H3) classify every database error on a write as `unknown`.
+   - No infrastructure or idempotency ledger is added (§2.5, R9).
+8. **Contract consistency.**
+   - `DELETE` has a 1 KiB body cap and 413 `too_large`.
+   - Missing or invalid database configuration has an exact response, `profile_unconfigured`, with `outcome: "not_committed"` on writes.
+   - Covered by T-V6 and T-H2 (§2.6).
