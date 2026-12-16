@@ -34,7 +34,7 @@ Built-in email limits: delivers **only to members of the Supabase organization**
 | Item | State |
 |---|---|
 | S2 preview branch alias | `https://wealth-advisor-git-feat-s2-authentication-steve-7f9d.vercel.app`: deployed at `8eba104` (Vercel bot), **protected**: 302 to Vercel SSO when signed out |
-| Alpha (Production, from `main`) | `https://wealth-advisor-alpha.vercel.app`: public, 200, `Cache-Control: public…`, `X-Vercel-Cache: HIT` (pre-S2 static pages) |
+| Alpha (Production; from `main` until December 15, 2026, now from `release/alpha`, see §7) | `https://wealth-advisor-alpha.vercel.app`: public, 200, `Cache-Control: public…`, `X-Vercel-Cache: HIT` (pre-S2 static pages) |
 | Deployment protection | Standard Protection; exceptions = YC hostname, yc-release, yc-demo-3 (unchanged; the S2 alias must never be added) |
 | Firewall | v5, one rule: YC hostname → 307 → Demo 3 (unchanged) |
 | Environment variables | **not yet inventoried:** the Vercel connector is installed but off in this session, and the CLI isn't installed. Needed: names and scopes only (no values) for Production and Preview, confirming `OPENAI_HOSTED_ACCESS_CONFIRMED` is unset in both, and no `NEXT_PUBLIC_SUPABASE_*`, `sb_secret_*`, Plaid or SnapTrade variables exist |
@@ -185,7 +185,7 @@ Same three names, with `APP_ORIGIN=https://wealth-advisor-alpha.vercel.app`. The
 ## 5. Keeping the YC releases and other deployments unaffected
 
 - **Builds are frozen.** Demo 2 (`9868ce2`) and Demo 3 (`d3a7369`) are existing deployments. Vercel variable changes apply only to new builds, and neither branch is ever redeployed. Their code predates S2 and has no auth code.
-- **Scopes cannot match them.** Phase A variables are scoped to the `feat/s2-authentication` branch. Phase B variables are Production-only and apply to `main` builds only. Nothing is set for all Preview branches.
+- **Scopes cannot match them.** Phase A variables are scoped to the `feat/s2-authentication` branch. Phase B variables are Production-only and apply to builds of the production branch, `release/alpha`, only. Nothing is set for all Preview branches.
 - **Supabase only sends links to two exact `/auth/confirm` URLs.** No YC domain can receive a token.
 - **No edits to the firewall, protection exceptions or domains.** The S2 alias stays protected.
 - **After each phase, check the YC demos:**
@@ -238,10 +238,19 @@ Record evidence (screenshots or redacted command output) per item in a PR #78 co
 
 ## 7. Alpha rollout, merge sequence and rollback
 
-1. Phase A done and recorded, and the founder approves the merge and a rollout window.
+**Release-branch architecture (since December 15–16, 2026).** Vercel's Production branch is **`release/alpha`**, not `main` (changed by the founder on December 15). So:
+
+- **`main` is the integration branch.** Every push to `main` builds a **Preview** deployment behind Vercel login protection. It gets no Production variables, and no Preview variables are scoped to `main`, so authentication on `main` previews fails closed (503) by design.
+- **Alpha changes only when `release/alpha` moves.** `wealth-advisor-alpha.vercel.app` follows the production branch. `release/alpha` advances only by a **fast-forward** to an approved, CI-green `main` commit, with founder approval for each move. Nothing is committed directly to it.
+- **Baseline:** `release/alpha` was created at `86f2470` (the commit alpha served, deployment `dpl_Az5cJH2jCE2vPCF6uitE1N8tnBQw`). PR #78 (S2) merged into `main` on December 16, 2026 as `27b3f57`, which built as a Preview (`dpl_8zQY9SBP6gSZax5qL1ikQ3TRnJWQ`, target Preview); alpha stayed on `dpl_Az5c…`. **S2 is on `main`, not on alpha.**
+- The YC demos are unaffected: their domains are tied to their frozen branches and the firewall rule targets their deployment hostname.
+
+Sequence to put S2 on alpha:
+
+1. Phase A done and recorded, PR #78 merged into `main` (done), and the founder approves a rollout window.
 2. Set the Phase B Vercel Production variables.
 3. Apply the Phase B Supabase redirect URL and Site URL.
-4. **Founder merges PR #78.** `main` auto-deploys to alpha.
+4. **Founder approves advancing `release/alpha`** to the approved `main` commit (a fast-forward push). That push builds the Production deployment that alpha serves.
 5. On alpha, run §6 items 1–4, 6 and 12, plus a registration or recovery with the founder's address.
 6. Run the YC check (§5).
 7. Remove the preview redirect URL from Supabase when preview testing ends, and add a note to `docs/AUTH_PERSISTENCE_PLAN.md` that S2 is live on alpha.
@@ -252,8 +261,8 @@ Record evidence (screenshots or redacted command output) per item in a PR #78 co
 
 **Rollback:**
 
-- **Fast:** Vercel → wealth-advisor → Deployments → the last pre-S2 Production deployment → **Instant Rollback**. Alpha serves the pre-auth app immediately.
-- **Code:** a revert PR of the S2 merge on `main`, which auto-deploys without auth. Needed before the next push to `main`, or the next build brings S2 back.
+- **Fast:** Vercel → wealth-advisor → Deployments → the last pre-S2 Production deployment → **Instant Rollback**. Alpha serves the pre-auth app immediately. On the free plan, Instant Rollback reaches only the **immediately previous** Production deployment, so roll back before anything else moves `release/alpha`.
+- **Code:** pushes to `main` no longer reach alpha, so a lasting rollback needs `release/alpha` itself to change: either fix forward on `main` and fast-forward `release/alpha` to the fix, or (founder approval) force-move `release/alpha` back to the last good commit. Until then, do not push to `release/alpha`.
 - **Config:**
   - Supabase: remove the alpha redirect URL if the rollback lasts; leave the other auth settings, which are harmless.
   - Vercel variables can stay, since pre-S2 builds ignore them.
@@ -270,7 +279,8 @@ Record evidence (screenshots or redacted command output) per item in a PR #78 co
 | Phase A Vercel variables and redeploy | **founder approval** | founder in the dashboard. The publishable key is entered by the founder. The Vercel connector's write permissions are unconfirmed (firewall writes already return 403) |
 | Hosted verification | Vercel SSO login, founder's inbox | founder. Claude can drive the in-app browser once the founder signs in to Vercel there, but clicking email links stays with the founder |
 | Phase B variables, Supabase URLs | **founder approval** | as phase A |
-| Merge PR #78 | **founder approval** | founder |
+| Merge PR #78 into `main` | **founder approval** | done December 16, 2026 (`27b3f57`); does not affect alpha |
+| Advance `release/alpha` (deploys alpha) | **founder approval** per move | fast-forward to an approved `main` commit only |
 | Rollback | founder (dashboard) | Instant Rollback, or a revert PR |
 
 ## 9. Decisions

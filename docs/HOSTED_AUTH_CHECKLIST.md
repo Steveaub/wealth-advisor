@@ -52,18 +52,18 @@ Product rule (F-25, approved): sign-in is required throughout the app except `/l
 - [ ] **Sign-in everywhere:** signed out, every other page redirects to `/login` and every `/api/*` route answers 401; only the six public pages above render.
 - [ ] **Fail closed:** temporarily removing `APP_ORIGIN` on a throwaway preview gives 503 on protected pages.
 
-## 5. Alpha rollout (`wealth-advisor-alpha`, auto-deploys from `main`)
+## 5. Alpha rollout (`wealth-advisor-alpha`, deploys from `release/alpha`)
 
-Merging S2 changes `main`, so alpha starts requiring sign-in and answers 503 until it is configured.
+Alpha's Production branch is `release/alpha` (since December 15, 2026). S2 is merged into `main` (December 16, `27b3f57`), which builds only protected Previews; alpha changes only when `release/alpha` is fast-forwarded to an approved `main` commit. After that move, alpha requires sign-in and answers 503 until it is configured.
 
 1. [ ] The founder approves the merge and the rollout window.
 2. [ ] **Before merging,** set the alpha environment's `APP_ORIGIN`, `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (Production scope of that project), and add `<alpha origin>/auth/confirm` to the redirect allow list. Set the Site URL deliberately: one Site URL per Supabase project, so choose preview or alpha, or use a separate project.
-3. [ ] Merge; wait for the alpha deployment; repeat the §4 checks that apply (cookies, sign-in, sign-out, email links, cache isolation).
+3. [ ] Fast-forward `release/alpha` to the approved `main` commit (founder approval); wait for the alpha deployment; repeat the §4 checks that apply (cookies, sign-in, sign-out, email links, cache isolation).
 4. [ ] Confirm the YC demo URL still 307-redirects to the frozen release and is unaffected.
 
 ## 6. Rollback
 
 - **Fast:** in Vercel, promote the previous alpha deployment (instant rollback). Its build has no auth, so it serves the pre-S2 app.
-- **Code:** revert the S2 merge commit on `main` through a PR, which auto-deploys alpha without auth.
+- **Code:** pushes to `main` don't reach alpha. Fix forward on `main` and fast-forward `release/alpha`, or (founder approval) move `release/alpha` back to the last good commit. The free plan's Instant Rollback reaches only the immediately previous Production deployment.
 - **Config:** remove the alpha origin from the Supabase redirect allow list if the rollback is lasting. Env vars may stay: they're unused without S2.
 - After any rollback, recheck the YC demo redirect and record what happened.
