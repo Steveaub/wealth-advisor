@@ -1,8 +1,8 @@
 # Supabase authentication and secure persistence — plan
 
-Baseline: main `4324467` (§1 describes the code at that baseline). Status (December 11, 2026):
+Baseline: main `4324467` (§1 describes the code at that baseline). Status (December 16, 2026):
 - **S1** merged (`de00fa1`, #76) and applied to the free `wealth-advisor-dev` project. The hosted database is still on S1 only.
-- **S2 (authentication)** implemented on `feat/s2-authentication` (PR #78), which now includes current `main`; not merged. Phase A hosted settings were applied to the dev project; Phase B is blocked ([HOSTED_AUTH_ROLLOUT_PLAN.md](HOSTED_AUTH_ROLLOUT_PLAN.md)).
+- **S2 (authentication)** merged into `main` (PR #78, `27b3f57`, December 16, 2026). **Not on alpha:** Vercel's Production branch is `release/alpha` (still at `86f2470`, pre-S2), and `main` builds only protected Previews ([HOSTED_AUTH_ROLLOUT_PLAN.md](HOSTED_AUTH_ROLLOUT_PLAN.md) §7). Phase A hosted settings were applied to the dev project; Phase B is blocked.
 - **S3.1** (profile generation, #79, `d812f40`) and **S3.2a** (session-bound server-only RPCs, #80, `8902c13`) merged, database only; neither migration is applied to a hosted project. The **S3.2b** API acceptance requirements are recorded (#81, `86f2470`); S3.2b implementation has not started.
 - S3.3–S5 not started. Issue #77 stays open until the API and client acceptance tests pass.
 
@@ -365,5 +365,5 @@ Each slice is its own PR with docs and an independent review. The existing provi
 
 1. Create the free project `wealth-advisor-dev` (us-east-1) in the **Wealth Advisor** organization, not Homepilot.ai, after verifying availability and a $0 cost. Synthetic data only.
 2. ~~Signed-out experience on production.~~ **Decided (F-25):** sign-in is required everywhere except the public authentication pages and `/privacy`, as S2 implements.
-3. **Deployment after S2 merges:** `main` auto-deploys to `wealth-advisor-alpha`. Until `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `APP_ORIGIN` are set there and the cloud auth settings are configured, every protected page on that deployment answers 503 (fail closed). The frozen YC deployment is an immutable build and is unaffected.
+3. **Deployment after S2 merges (superseded December 15–16, 2026):** alpha now deploys from `release/alpha`, not `main`, so merging S2 did not change alpha. When `release/alpha` is advanced to include S2: until `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `APP_ORIGIN` are set there and the cloud auth settings are configured, every protected page on that deployment answers 503 (fail closed). The frozen YC deployment is an immutable build and is unaffected.
 3. A custom SMTP sender before inviting anyone outside the Supabase team (later; not needed for the founder milestone).
