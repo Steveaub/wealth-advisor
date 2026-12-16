@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { TEST_IDS as T } from '../src/lib/testids';
 import { emergencyConfirmed } from '../src/test/eval/starts';
+import { accountStateKey } from './fixtures/auth';
 
 for (const [question, message, clarification] of [
   [
@@ -26,9 +27,14 @@ for (const [question, message, clarification] of [
       ...emergencyConfirmed(),
       turns: [{ role: 'advisor' as const, text: question }],
     };
-    await page.addInitScript((state) => {
-      localStorage.setItem('wealth-advisor:state', JSON.stringify(state));
-    }, app);
+    // This signed-in account's own saved plan (per tab and account since S2).
+    const key = await accountStateKey(page.context());
+    await page.addInitScript(
+      ([k, state]) => {
+        sessionStorage.setItem(k, JSON.stringify(state));
+      },
+      [key, app] as const,
+    );
     await page.goto('/');
     await expect(page.getByTestId(T.advisorBubble).last()).toContainText(question);
     const before = await page.getByTestId(T.advisorBubble).count();
