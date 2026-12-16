@@ -9,7 +9,7 @@ export const AUTH_ERRORS = {
   reauthenticate: 'For your security, sign in again to continue.',
   unavailable: 'That didn’t work. Try again in a moment.',
   auth_unavailable:
-    'We couldn’t reach the sign-in service, so nothing was changed. If you were signed in, you still are. Try again in a moment.',
+    'We couldn’t check your sign-in just now, so nothing was changed and your session on this device was not cleared. Try again in a moment.',
   signin_incomplete:
     'We couldn’t finish signing you in, so nothing changed on this device. Try again in a moment.',
   request_refused:

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { proxy } from './proxy';
+import { AUTH_ERRORS } from '@/app/auth/messages';
+import { SIGN_IN_UNCHECKED, proxy } from './proxy';
 
 /** No session cookie is sent, so getClaims answers locally and no network call is made. */
 function request(path: string, host = '127.0.0.1:3000') {
@@ -144,11 +145,15 @@ describe('proxy: typed refresh outcomes', () => {
     expect(page.headers.get('location')).toBeNull();
     expect(sessionCookieWrites(page)).toEqual([]);
     expect(calls).toHaveLength(2);
+    // Regression (PR #85 review): claim only what is known — the session was not cleared.
+    const text = await page.text();
+    expect(text).toBe(SIGN_IN_UNCHECKED);
+    expect(text).not.toMatch(/still signed in/i);
 
     stubAuth(conflict, conflict);
     const api = await proxy(expiredSessionRequest('/api/advisor'));
     expect(api.status).toBe(503);
-    expect(await api.json()).toMatchObject({ code: 'auth_unavailable' });
+    expect(await api.json()).toEqual({ error: SIGN_IN_UNCHECKED, code: 'auth_unavailable' });
     expect(sessionCookieWrites(api)).toEqual([]);
   });
 
@@ -202,10 +207,34 @@ describe('proxy: typed refresh outcomes', () => {
     expect(sessionCookieWrites(res)).toEqual([]);
   });
 
+  it.each([
+    ['400 without an error code', () => answer(400, { code: 400, msg: 'Bad request' })],
+    [
+      '403 with an unrecognized code',
+      () => answer(403, { code: 403, error_code: 'some_future_code', msg: 'x' }),
+    ],
+  ])(
+    'an unrecognized refusal (%s) fails closed: 503, cookies kept, never a sign-out',
+    async (_label, refusal) => {
+      configure();
+      const calls = stubAuth(refusal);
+      const page = await proxy(expiredSessionRequest('/account'));
+      expect(page.status).toBe(503);
+      expect(page.headers.get('location')).toBeNull();
+      expect(sessionCookieWrites(page)).toEqual([]);
+      expect(calls).toHaveLength(1);
+    },
+  );
+
   it('an authoritative refusal signs out: redirect or 401, and the cookies are removed', async () => {
     configure();
+    // The body local Supabase Auth actually sends for a revoked refresh token.
     const revoked = () =>
-      answer(400, { code: 'refresh_token_not_found', message: 'Invalid Refresh Token' });
+      answer(400, {
+        code: 400,
+        error_code: 'refresh_token_not_found',
+        msg: 'Invalid Refresh Token: Refresh Token Not Found',
+      });
     stubAuth(revoked);
     const page = await proxy(expiredSessionRequest('/account'));
     expect(page.status).toBe(307);
@@ -217,5 +246,14 @@ describe('proxy: typed refresh outcomes', () => {
     stubAuth(revoked);
     const api = await proxy(expiredSessionRequest('/api/advisor'));
     expect(api.status).toBe(401);
+  });
+});
+
+describe('transient-failure wording (PR #85 review)', () => {
+  it('never claims the person is still signed in, only that nothing was cleared', () => {
+    for (const text of [SIGN_IN_UNCHECKED, AUTH_ERRORS.auth_unavailable]) {
+      expect(text).not.toMatch(/still (signed in|are)/i);
+      expect(text).toMatch(/session on this device was not cleared/);
+    }
   });
 });

@@ -3,6 +3,7 @@ import {
   REFRESH_ATTEMPTS,
   authOutcome,
   classifyAuthError,
+  isServiceFailure,
   isRetryableOutcome,
   withRefreshRetry,
   type AuthOutcome,
@@ -11,16 +12,25 @@ import {
 /** Error shapes as @supabase/auth-js 2.120 produces them (name, status, code). */
 const err = (name: string, status?: number, code?: string) => ({ name, status, code });
 
+/**
+ * Codes as local Supabase Auth actually answers them (probed against the CLI stack):
+ * revoked or deleted-user refresh → 400 refresh_token_not_found; ended session → auth-js
+ * AuthSessionMissingError; deleted user's access token → 403 user_not_found; malformed refresh
+ * token → 400 validation_failed.
+ */
 describe('classifyAuthError', () => {
   it.each([
-    ['no session at all', err('AuthSessionMissingError', 400)],
-    ['revoked or unknown refresh token', err('AuthApiError', 400, 'refresh_token_not_found')],
+    ['no session at all / ended session', err('AuthSessionMissingError', 400)],
+    ['revoked refresh token', err('AuthApiError', 400, 'refresh_token_not_found')],
     ['reused refresh token', err('AuthApiError', 400, 'refresh_token_already_used')],
-    ['ended session', err('AuthApiError', 403, 'session_not_found')],
+    ['session timed out', err('AuthApiError', 403, 'session_expired')],
+    ['session_not_found if not already mapped', err('AuthApiError', 403, 'session_not_found')],
     ['deleted user', err('AuthApiError', 403, 'user_not_found')],
+    ['banned user', err('AuthApiError', 403, 'user_banned')],
     ['bad JWT', err('AuthApiError', 401, 'bad_jwt')],
-    ['token that does not verify', err('AuthInvalidJwtError', 400)],
-  ])('authoritative refusal: %s → signed_out', (_label, e) => {
+    ['malformed refresh token', err('AuthApiError', 400, 'validation_failed')],
+    ['token that fails local verification', err('AuthInvalidJwtError', 400)],
+  ])('recognized refusal: %s → signed_out', (_label, e) => {
     expect(classifyAuthError(e)).toEqual({ kind: 'signed_out' });
   });
 
@@ -45,6 +55,30 @@ describe('classifyAuthError', () => {
     ['nothing at all', undefined, 'unexpected'],
   ])('transient: %s → unavailable (%s)', (_label, e, reason) => {
     expect(classifyAuthError(e)).toEqual({ kind: 'unavailable', reason });
+  });
+
+  // Regression (PR #85 review): a 4xx is not a sign-out unless Auth said why.
+  it.each([
+    ['400 without a code', err('AuthApiError', 400)],
+    ['401 without a code', err('AuthApiError', 401)],
+    ['403 without a code', err('AuthApiError', 403)],
+    ['an unrecognized code', err('AuthApiError', 400, 'some_future_code')],
+    ['an unrelated known code', err('AuthApiError', 400, 'invalid_credentials')],
+    ['a timeout code', err('AuthApiError', 408, 'request_timeout')],
+    ['a hook timeout', err('AuthApiError', 422, 'hook_timeout')],
+  ])('unrecognized 4xx: %s → unavailable, session kept', (_label, e) => {
+    expect(classifyAuthError(e)).toEqual({ kind: 'unavailable', reason: 'unexpected' });
+  });
+});
+
+describe('isServiceFailure', () => {
+  it('is true only for network failures and 5xx', () => {
+    expect(isServiceFailure(err('AuthRetryableFetchError', 0))).toBe(true);
+    expect(isServiceFailure(err('AuthApiError', 502))).toBe(true);
+    // Answers, not outages: a wrong password must still read as a wrong password.
+    expect(isServiceFailure(err('AuthApiError', 400, 'invalid_credentials'))).toBe(false);
+    expect(isServiceFailure(err('AuthApiError', 400))).toBe(false);
+    expect(isServiceFailure(err('AuthApiError', 429, 'over_request_rate_limit'))).toBe(false);
   });
 });
 

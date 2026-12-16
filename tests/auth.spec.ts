@@ -813,7 +813,9 @@ test.describe('a transient refresh failure is never a sign-out', () => {
     const res = await page.goto('/account');
     expect(res?.status()).toBe(503);
     expect(res?.headers()['retry-after']).toBe('2');
-    await expect(page.locator('body')).toContainText('You are still signed in');
+    await expect(page.locator('body')).toHaveText(
+      'We couldn’t check your sign-in just now. Your session on this device was not cleared. Try again in a moment.',
+    );
     expect((await sessionCookies(context)).map((c) => [c.name, c.value])).toEqual(before);
 
     // APIs answer 503 (unavailable), never 401 (signed out).

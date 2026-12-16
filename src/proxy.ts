@@ -59,11 +59,7 @@ export async function proxy(request: NextRequest) {
   if (outcome.kind === 'unavailable') {
     // The session may still be valid: keep every cookie as it is and fail closed.
     if (access === 'public') return NextResponse.next();
-    return unavailable(
-      pathname,
-      'Sign-in is temporarily unavailable. You are still signed in; try again in a moment.',
-      true,
-    );
+    return unavailable(pathname, SIGN_IN_UNCHECKED, true);
   }
 
   for (const { name, value } of pending.cookies) request.cookies.set(name, value);
@@ -83,6 +79,13 @@ export async function proxy(request: NextRequest) {
     return withCookies(NextResponse.redirect(new URL('/', origin)), response);
   return response;
 }
+
+/**
+ * Said when Auth could not answer. It claims only what this app knows: it did not clear the
+ * session. Whether that session is still valid is exactly what could not be checked.
+ */
+export const SIGN_IN_UNCHECKED =
+  'We couldn’t check your sign-in just now. Your session on this device was not cleared. Try again in a moment.';
 
 function json(status: number, message: string, extra: Record<string, string> = {}) {
   return NextResponse.json(

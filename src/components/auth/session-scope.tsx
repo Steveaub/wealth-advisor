@@ -98,8 +98,8 @@ export function SessionScope({
     <AccountMarker.Provider value={marker ?? null}>
       {marker === undefined ? (
         <p role="alert">
-          We couldn’t confirm your sign-in just now. Nothing was signed out or deleted. Reload the
-          page in a moment.
+          We couldn’t check your sign-in just now. Your session on this device was not cleared and
+          nothing in this tab was deleted. Reload the page in a moment.
         </p>
       ) : null}
       {children}

@@ -33,11 +33,38 @@ interface ErrorShape {
 const shape = (error: unknown): ErrorShape =>
   typeof error === 'object' && error !== null ? (error as ErrorShape) : {};
 
+/**
+ * Auth error codes that end a session: the server itself said this refresh token or session is
+ * no longer valid. Only these, plus a missing session and a token that fails local
+ * verification, sign anyone out. Every other answer, including an unrecognized 4xx, fails
+ * closed as `unavailable` and keeps the session.
+ */
+export const SESSION_ENDING_CODES: ReadonlySet<string> = new Set([
+  'refresh_token_not_found', // revoked (sign-out, password change) or never existed
+  'refresh_token_already_used', // reused outside the reuse window
+  'session_expired', // session timebox or inactivity timeout
+  'session_not_found', // auth-js maps this to AuthSessionMissingError; kept for safety
+  'user_not_found', // account deleted
+  'user_banned',
+  'bad_jwt', // Auth rejected the access token
+  // A malformed refresh token in the cookie: deterministic for that token, never transient.
+  // Without it a corrupted cookie would lock the person out (sign-in and sign-out both refuse
+  // while the session state is unknown).
+  'validation_failed',
+]);
+
 /** Classifies an error from getClaims/getUser/getSession (or a thrown exception). */
 export function classifyAuthError(error: unknown): AuthOutcome<never> {
   const { name, status, code } = shape(error);
-  // No session at all: nothing to keep.
+  // No session at all, or Auth said the session is gone (auth-js maps `session_not_found` here).
   if (name === 'AuthSessionMissingError') return { kind: 'signed_out' };
+  // The token in the cookie fails local verification: malformed, not base64url, expired, or a
+  // signature that does not match a key Auth published. A JWKS fetch failure is not this error
+  // (it surfaces as a fetch error, below), so key-rotation outages are not mistaken for it.
+  if (name === 'AuthInvalidJwtError') return { kind: 'signed_out' };
+  // An explicit, recognized refusal from Auth.
+  if (name === 'AuthApiError' && typeof code === 'string' && SESSION_ENDING_CODES.has(code))
+    return { kind: 'signed_out' };
   // Network failures and 5xx answers (status 0 or 500-599, per auth-js's own classification).
   if (name === 'AuthRetryableFetchError')
     return { kind: 'unavailable', reason: 'auth_unreachable' };
@@ -49,12 +76,18 @@ export function classifyAuthError(error: unknown): AuthOutcome<never> {
     return { kind: 'unavailable', reason: 'rate_limited' };
   if (typeof status === 'number' && status >= 500)
     return { kind: 'unavailable', reason: 'auth_unreachable' };
-  // An answer from Auth refusing the session or token: authoritative.
-  if (name === 'AuthApiError' && typeof status === 'number' && status >= 400 && status < 500)
-    return { kind: 'signed_out' };
-  // A token that does not verify (bad signature, malformed or expired access token).
-  if (name === 'AuthInvalidJwtError') return { kind: 'signed_out' };
+  // Anything else, including a 4xx without a recognized code: fail closed, keep the session.
   return { kind: 'unavailable', reason: 'unexpected' };
+}
+
+/**
+ * True when a call failed because Auth could not be reached or failed itself (network, 5xx,
+ * timeout), as opposed to answering. Used where an answer (such as wrong credentials) must not
+ * be reported as an outage, and an outage must not be reported as an answer.
+ */
+export function isServiceFailure(error: unknown): boolean {
+  const { name, status } = shape(error);
+  return name === 'AuthRetryableFetchError' || (typeof status === 'number' && status >= 500);
 }
 
 /** The outcome of one getClaims call: `{ data, error }` as returned, or a thrown exception. */

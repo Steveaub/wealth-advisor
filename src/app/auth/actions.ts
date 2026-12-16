@@ -2,7 +2,7 @@
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { recentlyAuthenticated } from '@/lib/supabase/access';
-import { classifyAuthError } from '@/lib/supabase/auth-outcome';
+import { isServiceFailure } from '@/lib/supabase/auth-outcome';
 import { bindingMatches } from '@/lib/supabase/form-binding';
 import {
   clearSessionCookies,
@@ -65,7 +65,7 @@ export async function signIn(form: FormData) {
     if (code === 'email_not_confirmed') fail('/login', 'email_not_confirmed');
     if (code === 'over_request_rate_limit') fail('/login', 'rate_limited');
     // An outage is not a wrong password.
-    if (classifyAuthError(error).kind === 'unavailable') fail('/login', 'auth_unavailable');
+    if (isServiceFailure(error)) fail('/login', 'auth_unavailable');
     fail('/login', 'invalid_credentials');
   }
   if (!data.session || !data.user) fail('/login', 'signin_incomplete');
