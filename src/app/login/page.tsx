@@ -3,6 +3,7 @@ import { signIn } from '@/app/auth/actions';
 import { authErrorText, signedOutMessage } from '@/app/auth/messages';
 import { AuthShell, Field, authStyles as s } from '@/components/auth/auth-shell';
 import { authConfig } from '@/lib/supabase/config';
+import { formBinding } from '@/lib/supabase/form-binding';
 import { currentAuth } from '@/lib/supabase/server';
 
 export const metadata = { title: 'Sign in — Wealth Advisor' };
@@ -20,6 +21,13 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
         ? outcome.claims.email
         : 'another account'
       : null;
+  // Bound to the session (or signed-out state) this page was rendered for: if another tab signs
+  // in, switches or signs out before this form is sent, signIn refuses it unused. Empty when Auth
+  // could not answer; the submission is then refused as well.
+  const binding =
+    outcome && outcome.kind !== 'unavailable'
+      ? (formBinding(outcome.kind === 'signed_in' ? outcome.claims : null, 'sign-in') ?? '')
+      : '';
   return (
     <AuthShell
       title="Sign in"
@@ -40,6 +48,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
       }
     >
       <form action={signIn} className={s.form}>
+        <input type="hidden" name="binding" value={binding} />
         <Field label="Email" name="email" type="email" autoComplete="email" />
         <Field label="Password" name="password" type="password" autoComplete="current-password" />
         <button type="submit" className={s.primary}>

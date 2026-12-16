@@ -45,19 +45,22 @@ function codeOf(error: unknown): string {
  * 2. the new session is staged and validated before any cookie changes, as for email links;
  * 3. only then are its cookies committed, replacing whatever session was here;
  * 4. the session that was here before is retired server-side, and a failure is reported honestly.
+ *
+ * The form is bound to the session (or signed-out state) /login was rendered for. A form left
+ * open while another tab signed in, switched or signed out is refused first, before the
+ * credentials are even read, so it can neither replace nor retire the session now present.
  */
 export async function signIn(form: FormData) {
-  if (!(await isSameOriginSubmission())) fail('/login', 'request_refused');
+  // Refuses on a non-same-origin request, an Auth outage, or a stale form; returns the claims
+  // of the session present now (null when signed out).
+  const before = await requireBoundSubmission(form, 'sign-in', '/login');
   const input = z.object({ email, password: z.string().min(1).max(128) }).safeParse({
     email: form.get('email'),
     password: form.get('password'),
   });
   if (!input.success) fail('/login', 'invalid_credentials');
-  const before = await currentAuth();
-  // Auth could not say whether a session is here: switching now could orphan it, so wait.
-  if (before.kind === 'unavailable') fail('/login', 'auth_unavailable');
   // Read before anything changes: this is the session to retire after a successful sign-in.
-  const previousToken = before.kind === 'signed_in' ? await currentAccessToken() : null;
+  const previousToken = before ? await currentAccessToken() : null;
 
   const { data, error } = await createDetachedAuthClient().auth.signInWithPassword(input.data);
   if (error) {
@@ -80,7 +83,7 @@ export async function signIn(form: FormData) {
     fail('/login', 'signin_incomplete');
   }
   await commitStagedSession(staged);
-  if (before.kind === 'signed_out') redirect('/');
+  if (!before) redirect('/');
   const retired = previousToken !== null && (await retireSession(previousToken));
   redirect(retired ? '/' : '/account?previous=unconfirmed_password');
 }

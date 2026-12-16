@@ -8,12 +8,12 @@
  *   node tests/support/auth-fault-proxy.mjs <listen-port> <local-supabase-url>
  *   POST   /__faults  {"email":"x@example.test","scope":"local|global|others"}  fail a sign-out
  *   POST   /__faults  {"email":"x@example.test","endpoint":"user"}            fail validation
- *   POST   /__faults  {"refresh_token":"…","status":409}                     fail that refresh
+ *   POST   /__faults  {"refresh_token":"…","status":409|400}                 fail that refresh
  *   DELETE /__faults                                       disarm all sign-out/validation faults
  *   DELETE /__faults?refresh_token=…                       disarm that refresh fault
  *
- * A refresh fault answers like Auth's same-session contention (409 `conflict`) for one refresh
- * token, so tests can show that a transient refresh failure never signs anyone out.
+ * A refresh fault answers like Auth's same-session contention (409 `conflict`), or (400) with a
+ * refusal code the app does not recognize, for one refresh token, so tests can show that a transient refresh failure never signs anyone out.
  *
  * Loopback only: refuses a non-local target and listens on 127.0.0.1.
  */
@@ -58,7 +58,7 @@ const server = http.createServer(async (req, res) => {
         refresh_token: token,
         status,
       } = JSON.parse(await readBody(req));
-      if (token) refreshFaults.set(token, status === 409 ? 409 : 500);
+      if (token) refreshFaults.set(token, [409, 400].includes(status) ? status : 500);
       else faults.add(`${email}|${endpoint === 'user' ? 'user' : scope}`);
     } else if (req.method === 'DELETE') {
       // A refresh fault is disarmed only by its own token, so tests running in parallel
@@ -108,7 +108,10 @@ const server = http.createServer(async (req, res) => {
                 code: 'conflict',
                 message: 'Too many concurrent token refresh requests on the same session',
               }
-            : { code: 'unexpected_failure', message: 'Injected test failure' },
+            : status === 400
+              ? // A refusal in local Auth's shape, with a code the app does not recognize.
+                { code: 400, error_code: 'injected_unrecognized_code', msg: 'Injected refusal' }
+              : { code: 'unexpected_failure', message: 'Injected test failure' },
         ),
       );
       return;

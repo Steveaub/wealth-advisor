@@ -141,6 +141,16 @@ function storedSession(cookies: { name: string; value: string }[]) {
   };
 }
 
+/** The `session_id` claim of the session stored in this browser's cookies. */
+export async function storedSessionId(context: BrowserContext): Promise<string> {
+  const { access_token } = storedSession(await context.cookies());
+  return (
+    JSON.parse(Buffer.from(access_token.split('.')[1], 'base64url').toString()) as {
+      session_id: string;
+    }
+  ).session_id;
+}
+
 /** The app's opaque per-account browser-state key for whoever is signed in (mirrors server.ts). */
 export async function accountStateKey(context: BrowserContext) {
   const { access_token } = storedSession(await context.cookies());
@@ -171,8 +181,11 @@ export async function failSessionValidation(email: string) {
   if (res.status !== 204) throw new Error('Could not arm the test failure');
 }
 
-/** Makes every refresh of this browser's current session answer like same-session contention. */
-export async function failRefresh(context: BrowserContext, status: 409 = 409) {
+/**
+ * Makes every refresh of this browser's current session fail: 409 like same-session contention,
+ * or 400 with a refusal code the app does not recognize.
+ */
+export async function failRefresh(context: BrowserContext, status: 409 | 400 = 409) {
   const proxy = localOnly(process.env.E2E_FAULT_PROXY_URL);
   const { refresh_token } = storedSession(await context.cookies()) as { refresh_token: string };
   const res = await fetch(`${proxy}/__faults`, {
