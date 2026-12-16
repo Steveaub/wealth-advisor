@@ -1,10 +1,12 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
+  accountStateKey,
   clearSignOutFailures,
   createConfirmedUser,
   emailLink,
   expectCookiePolicy,
   expireStoredSession,
+  failRefresh,
   failSessionValidation,
   failSignOut,
   fictionalEmail,
@@ -14,6 +16,7 @@ import {
   sessionCookies,
   signedInEmail,
   signInThroughUi,
+  storedSessionId,
 } from './fixtures/auth';
 
 /**
@@ -503,6 +506,8 @@ test.describe('a form rendered for one session never acts on another', () => {
     const other = await context.newPage();
     await other.goto('/account');
     await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    // Wait for the sign-out to land: a /login rendered before it is bound to the old session.
+    await expect(other).toHaveURL(/\/login\?signed_out=local$/);
     await signInThroughUi(other, b.email, b.password);
 
     const next = fictionalPassword();
@@ -570,6 +575,8 @@ test.describe('a form rendered for one session never acts on another', () => {
     const other = await context.newPage();
     await other.goto('/account');
     await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    // Wait for the sign-out to land: a /login rendered before it is bound to the old session.
+    await expect(other).toHaveURL(/\/login\?signed_out=local$/);
     await signInThroughUi(other, c.email, c.password);
 
     // The page still says A; continuing must not sign C out or use the link.
@@ -719,6 +726,200 @@ test.describe('account switching keeps the existing session until the new one is
     await expect(replayPage).toHaveURL(/\/account$/);
     await replay.close();
   });
+});
+
+test.describe('password sign-in while signed in (defined account switching)', () => {
+  test('signing in as another account replaces this session and retires the previous one', async ({
+    browser,
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('pw-switch-a');
+    const b = await createConfirmedUser('pw-switch-b');
+    await signInThroughUi(page, a.email, a.password);
+    const aCookies = await sessionCookies(context);
+
+    await page.goto('/login');
+    await expect(page.locator('main section p').nth(1)).toHaveText(
+      `You are signed in as ${a.email}. Signing in again, with this or another account, signs ${a.email} out on this device first.`,
+    );
+    await signInThroughUi(page, b.email, b.password);
+    await expect(page).toHaveURL(/\/$/);
+    expect(await signedInEmail(page)).toBe(b.email);
+    await expectCookiePolicy(context);
+
+    // A's session was ended on the server, not only removed from this device.
+    const replay = await browser.newContext();
+    await replay.addCookies(aCookies);
+    await expireStoredSession(replay);
+    const replayPage = await replay.newPage();
+    await replayPage.goto('/account');
+    await expect(replayPage).toHaveURL(/\/login$/);
+    await replay.close();
+  });
+
+  test('a failed sign-in while signed in changes nothing', async ({ context, page }) => {
+    const a = await createConfirmedUser('pw-fail-a');
+    const b = await createConfirmedUser('pw-fail-b');
+    await signInThroughUi(page, a.email, a.password);
+    const before = (await sessionCookies(context)).map((c) => [c.name, c.value]);
+
+    await page.goto('/login');
+    await page.getByLabel('Email').fill(b.email);
+    await page.getByLabel('Password').fill(`${b.password}-wrong`);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/login\?error=invalid_credentials$/);
+    expect((await sessionCookies(context)).map((c) => [c.name, c.value])).toEqual(before);
+    expect(await signedInEmail(page)).toBe(a.email);
+  });
+
+  test('if the previous session cannot be retired, the switch is reported honestly', async ({
+    browser,
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('pw-retire-a');
+    const b = await createConfirmedUser('pw-retire-b');
+    await signInThroughUi(page, a.email, a.password);
+    const aCookies = await sessionCookies(context);
+    await failSignOut(a.email, 'local');
+
+    await signInThroughUi(page, b.email, b.password);
+    await expect(page).toHaveURL(/\/account\?previous=unconfirmed_password$/);
+    await expect(alert(page)).toHaveText(
+      'You are now signed in. We couldn’t confirm that the session previously on this device was ended on our server, though it is signed out here. Sign in to that account and choose “Sign out of all devices” to make sure.',
+    );
+    expect(await signedInEmail(page)).toBe(b.email);
+
+    // As reported, A's session was not ended and still refreshes elsewhere.
+    const replay = await browser.newContext();
+    await replay.addCookies(aCookies);
+    await expireStoredSession(replay);
+    const replayPage = await replay.newPage();
+    await replayPage.goto('/account');
+    await expect(replayPage).toHaveURL(/\/account$/);
+    await replay.close();
+  });
+});
+
+test.describe('a stale password sign-in form never replaces or retires the session now present', () => {
+  /** Fills and sends the sign-in form already open in this tab (no reload). */
+  async function sendStaleSignIn(page: Page, user: { email: string; password: string }) {
+    await page.getByLabel('Email').fill(user.email);
+    await page.getByLabel('Password').fill(user.password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/login\?error=session_changed$/);
+    await expect(alert(page)).toHaveText(SESSION_CHANGED);
+  }
+  const cookiePairs = async (context: BrowserContext) =>
+    (await sessionCookies(context)).map((c) => [c.name, c.value]);
+
+  test('rendered signed out, sent after another tab signed in: refused, that session kept', async ({
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('stale-in-a');
+    const b = await createConfirmedUser('stale-in-b');
+    await freezeTab(page);
+    await page.goto('/login');
+
+    const other = await context.newPage();
+    await signInThroughUi(other, a.email, a.password);
+    const intervening = await cookiePairs(context);
+
+    // Valid credentials for B, on a form rendered for the signed-out state.
+    await sendStaleSignIn(page, b);
+    expect(await cookiePairs(context)).toEqual(intervening);
+    expect(await signedInEmail(other)).toBe(a.email);
+    // A's session was not retired: it still refreshes.
+    await expireStoredSession(context);
+    expect(await signedInEmail(other)).toBe(a.email);
+    await other.close();
+  });
+
+  test('rendered as A, sent after another tab switched to B: refused, B kept and not retired', async ({
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('stale-sw-a');
+    const b = await createConfirmedUser('stale-sw-b');
+    const c = await createConfirmedUser('stale-sw-c');
+    await freezeTab(page);
+    await signInThroughUi(page, a.email, a.password);
+    await page.goto('/login');
+
+    const other = await context.newPage();
+    await signInThroughUi(other, b.email, b.password);
+    const intervening = await cookiePairs(context);
+
+    await sendStaleSignIn(page, c);
+    expect(await cookiePairs(context)).toEqual(intervening);
+    expect(await signedInEmail(other)).toBe(b.email);
+    await expireStoredSession(context);
+    expect(await signedInEmail(other)).toBe(b.email);
+    await other.close();
+  });
+
+  test('rendered as A, sent after another tab signed out: refused, still signed out', async ({
+    context,
+    page,
+  }) => {
+    const a = await createConfirmedUser('stale-out-a');
+    await freezeTab(page);
+    await signInThroughUi(page, a.email, a.password);
+    await page.goto('/login');
+
+    const other = await context.newPage();
+    await other.goto('/account');
+    await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(other).toHaveURL(/\/login\?signed_out=local$/);
+
+    await sendStaleSignIn(page, a);
+    expect(await sessionCookies(context)).toHaveLength(0);
+    await other.close();
+  });
+});
+
+test.describe('a transient or unrecognized refresh failure is never a sign-out', () => {
+  for (const [status, label] of [
+    [409, 'same-session refresh contention (409)'],
+    [400, 'a 4xx refusal with an unrecognized code'],
+  ] as const)
+    test(`${label}: 503, cookies and stored plan kept, then the same session recovers`, async ({
+      context,
+      page,
+    }) => {
+      const { email, password } = await createConfirmedUser(`refresh-${status}`);
+      await signInThroughUi(page, email, password);
+      const stateKey = await accountStateKey(context);
+      await page.evaluate((k) => sessionStorage.setItem(k, '{"fictional":"plan"}'), stateKey);
+      await expireStoredSession(context);
+      const before = (await sessionCookies(context)).map((c) => [c.name, c.value]);
+      const sessionId = await storedSessionId(context);
+      const disarm = await failRefresh(context, status);
+
+      const res = await page.goto('/account');
+      expect(res?.status()).toBe(503);
+      expect(res?.headers()['retry-after']).toBe('2');
+      await expect(page.locator('body')).toHaveText(
+        'We couldn’t check your sign-in just now. Your session on this device was not cleared. Try again in a moment.',
+      );
+      expect((await sessionCookies(context)).map((c) => [c.name, c.value])).toEqual(before);
+
+      // APIs answer 503 (unavailable), never 401 (signed out).
+      const api = await page.request.post('/api/advisor', { data: {} });
+      expect(api.status()).toBe(503);
+      expect(await api.json()).toMatchObject({ code: 'auth_unavailable' });
+
+      // Once refresh works again the same session continues, with this tab's plan intact.
+      await disarm();
+      expect(await signedInEmail(page)).toBe(email);
+      expect(await page.evaluate((k) => sessionStorage.getItem(k), stateKey)).toBe(
+        '{"fictional":"plan"}',
+      );
+      // It is the same Auth session, refreshed (not a new sign-in).
+      expect(await storedSessionId(context)).toBe(sessionId);
+    });
 });
 
 /** Recovery links in the local mail catcher for this address, newest first. */

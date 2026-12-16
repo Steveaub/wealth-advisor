@@ -19,6 +19,22 @@ describe('formBinding', () => {
   });
 });
 
+describe('sign-in purpose', () => {
+  it('is distinct from every other purpose and binds both rendering contexts', () => {
+    const signIn = formBinding(a, 'sign-in');
+    for (const other of ['sign-out', 'update-password', 'confirm-link'] as const)
+      expect(signIn).not.toBe(formBinding(a, other));
+    expect(bindingMatches(signIn, a, 'sign-in')).toBe(true);
+    // Rendered signed in as A: refused once B (or nobody) is signed in.
+    expect(bindingMatches(signIn, b, 'sign-in')).toBe(false);
+    expect(bindingMatches(signIn, null, 'sign-in')).toBe(false);
+    // Rendered signed out: refused once anyone has signed in.
+    expect(bindingMatches(formBinding(null, 'sign-in'), a, 'sign-in')).toBe(false);
+    // A form from another purpose is never accepted for sign-in.
+    expect(bindingMatches(formBinding(a, 'confirm-link'), a, 'sign-in')).toBe(false);
+  });
+});
+
 describe('bindingMatches', () => {
   it('accepts only the binding of the session present now', () => {
     expect(bindingMatches(formBinding(a, 'sign-out'), a, 'sign-out')).toBe(true);

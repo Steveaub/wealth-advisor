@@ -1,18 +1,21 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { signOut } from '@/app/auth/actions';
-import { PREVIOUS_SESSION_UNCONFIRMED, authErrorText } from '@/app/auth/messages';
+import { AUTH_ERRORS, authErrorText, previousSessionMessage } from '@/app/auth/messages';
 import { AuthShell, authStyles as s } from '@/components/auth/auth-shell';
 import { formBinding } from '@/lib/supabase/form-binding';
-import { currentClaims } from '@/lib/supabase/server';
+import { currentAuth } from '@/lib/supabase/server';
 
 export const metadata = { title: 'Your account — Wealth Advisor' };
 
 type Search = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function AccountPage({ searchParams }: { searchParams: Search }) {
-  const claims = await currentClaims();
-  if (!claims) redirect('/login');
+  const outcome = await currentAuth();
+  if (outcome.kind === 'unavailable')
+    return <AuthShell title="Your account" error={AUTH_ERRORS.auth_unavailable} />;
+  if (outcome.kind === 'signed_out') redirect('/login');
+  const { claims } = outcome;
   const q = await searchParams;
   const email = typeof claims.email === 'string' ? claims.email : 'your account';
   return (
@@ -29,9 +32,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
       error={
         q.updated === 'password' && q.others === 'failed'
           ? 'We couldn’t confirm that your other devices were signed out. Choose “Sign out of all devices” below to make sure.'
-          : q.previous === 'unconfirmed'
-            ? PREVIOUS_SESSION_UNCONFIRMED
-            : authErrorText(q.error)
+          : (previousSessionMessage(q.previous) ?? authErrorText(q.error))
       }
       footer={
         <>

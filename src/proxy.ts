@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { isApiRoute, routeAccess } from '@/lib/supabase/access';
+import { authOutcome, withRefreshRetry, type AuthOutcome } from '@/lib/supabase/auth-outcome';
 import { authConfig, enforceCookiePolicy, trustedOrigin } from '@/lib/supabase/config';
 
 /**
@@ -9,8 +10,17 @@ import { authConfig, enforceCookiePolicy, trustedOrigin } from '@/lib/supabase/c
  *    HttpOnly/Secure/SameSite policy, both to the request (for server components) and response;
  * 2. requires a signed-in person for every route except the auth pages, /auth/confirm and
  *    /privacy: pages redirect to /login, API routes answer 401;
- * 3. fails closed (503) when sign-in is not configured or the origin cannot be trusted.
+ * 3. fails closed (503) when sign-in is not configured or the origin cannot be trusted;
+ * 4. keeps a transient Auth failure apart from a sign-out (auth-outcome.ts): when Auth cannot be
+ *    reached, answers 5xx, rate-limits, or a same-session refresh collides (HTTP 409, retried
+ *    once), protected routes answer 503 with Retry-After and the session cookies are left exactly
+ *    as they were. Only an authoritative refusal removes them.
  */
+type Pending = {
+  cookies: { name: string; value: string; options: Record<string, unknown> }[];
+  headers: Record<string, string>;
+};
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const access = routeAccess(pathname);
@@ -18,31 +28,48 @@ export async function proxy(request: NextRequest) {
   const origin = trustedOrigin(request.headers.get('host'));
   if (!config || !origin) {
     if (access === 'public') return NextResponse.next();
-    return unavailable(pathname);
+    return unavailable(pathname, 'Sign-in is not configured for this deployment.');
   }
 
-  let response = NextResponse.next({ request });
-  const supabase = createServerClient(config.url, config.publishableKey, {
-    cookieOptions: enforceCookiePolicy({}, origin),
-    cookies: {
-      getAll: () => request.cookies.getAll(),
-      setAll: (toSet, cacheHeaders) => {
-        for (const { name, value } of toSet) request.cookies.set(name, value);
-        response = NextResponse.next({ request });
-        for (const { name, value, options } of toSet)
-          response.cookies.set(name, value, enforceCookiePolicy(options, origin));
-        // Refreshed sessions must never be cached by a shared cache.
-        for (const [key, value] of Object.entries(cacheHeaders ?? {}))
-          response.headers.set(key, value);
+  // Each attempt starts from the browser's cookies as sent and only records what the library
+  // wants to write; nothing reaches the request or response until the outcome is known.
+  const original = request.cookies.getAll();
+  let pending: Pending = { cookies: [], headers: {} };
+  const outcome: AuthOutcome = await withRefreshRetry(async () => {
+    pending = { cookies: [], headers: {} };
+    const supabase = createServerClient(config.url, config.publishableKey, {
+      cookieOptions: enforceCookiePolicy({}, origin),
+      cookies: {
+        getAll: () => original,
+        setAll: (toSet, cacheHeaders) => {
+          for (const c of toSet) pending.cookies.push(c as Pending['cookies'][number]);
+          Object.assign(pending.headers, cacheHeaders ?? {});
+        },
       },
-    },
+    });
+    // getClaims verifies the token and refreshes an expired session; do not run code between
+    // creating the client and this call (Supabase SSR guidance).
+    try {
+      return authOutcome(await supabase.auth.getClaims());
+    } catch (thrown) {
+      return authOutcome({ thrown });
+    }
   });
 
-  // getClaims verifies the token and refreshes an expired session; do not run code between
-  // creating the client and this call (Supabase SSR guidance).
-  const { data } = await supabase.auth.getClaims();
-  const signedIn = Boolean(data?.claims?.sub);
+  if (outcome.kind === 'unavailable') {
+    // The session may still be valid: keep every cookie as it is and fail closed.
+    if (access === 'public') return NextResponse.next();
+    return unavailable(pathname, SIGN_IN_UNCHECKED, true);
+  }
 
+  for (const { name, value } of pending.cookies) request.cookies.set(name, value);
+  const response = NextResponse.next({ request });
+  for (const { name, value, options } of pending.cookies)
+    response.cookies.set(name, value, enforceCookiePolicy(options, origin));
+  // Refreshed sessions must never be cached by a shared cache.
+  for (const [key, value] of Object.entries(pending.headers)) response.headers.set(key, value);
+
+  const signedIn = outcome.kind === 'signed_in';
   if (access === 'protected' && !signedIn) {
     if (isApiRoute(pathname)) return withCookies(json(401, 'Sign in required.'), response);
     const login = new URL('/login', origin);
@@ -53,19 +80,30 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-function json(status: number, message: string) {
+/**
+ * Said when Auth could not answer. It claims only what this app knows: it did not clear the
+ * session. Whether that session is still valid is exactly what could not be checked.
+ */
+export const SIGN_IN_UNCHECKED =
+  'We couldn’t check your sign-in just now. Your session on this device was not cleared. Try again in a moment.';
+
+function json(status: number, message: string, extra: Record<string, string> = {}) {
   return NextResponse.json(
-    { error: message },
+    { error: message, ...extra },
     { status, headers: { 'Cache-Control': 'no-store' } },
   );
 }
 
-function unavailable(pathname: string) {
-  if (isApiRoute(pathname)) return json(503, 'Sign-in is not configured.');
-  return new NextResponse('Sign-in is not configured for this deployment.', {
-    status: 503,
-    headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
-  });
+/** 503, never cached. `transient` adds Retry-After and a machine-readable code for APIs. */
+function unavailable(pathname: string, message: string, transient = false) {
+  const res = isApiRoute(pathname)
+    ? json(503, message, transient ? { code: 'auth_unavailable' } : {})
+    : new NextResponse(message, {
+        status: 503,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+  if (transient) res.headers.set('Retry-After', '2');
+  return res;
 }
 
 /** Carries refreshed session cookies onto a redirect or error response. */

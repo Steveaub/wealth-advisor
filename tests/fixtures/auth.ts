@@ -137,7 +137,18 @@ function storedSession(cookies: { name: string; value: string }[]) {
   if (!raw.startsWith('base64-')) throw new Error('Unexpected session cookie encoding');
   return JSON.parse(Buffer.from(raw.slice(7), 'base64url').toString('utf8')) as {
     access_token: string;
+    refresh_token: string;
   };
+}
+
+/** The `session_id` claim of the session stored in this browser's cookies. */
+export async function storedSessionId(context: BrowserContext): Promise<string> {
+  const { access_token } = storedSession(await context.cookies());
+  return (
+    JSON.parse(Buffer.from(access_token.split('.')[1], 'base64url').toString()) as {
+      session_id: string;
+    }
+  ).session_id;
 }
 
 /** The app's opaque per-account browser-state key for whoever is signed in (mirrors server.ts). */
@@ -168,6 +179,26 @@ export async function failSessionValidation(email: string) {
     body: JSON.stringify({ email, endpoint: 'user' }),
   });
   if (res.status !== 204) throw new Error('Could not arm the test failure');
+}
+
+/**
+ * Makes every refresh of this browser's current session fail: 409 like same-session contention,
+ * or 400 with a refusal code the app does not recognize.
+ */
+export async function failRefresh(context: BrowserContext, status: 409 | 400 = 409) {
+  const proxy = localOnly(process.env.E2E_FAULT_PROXY_URL);
+  const { refresh_token } = storedSession(await context.cookies()) as { refresh_token: string };
+  const res = await fetch(`${proxy}/__faults`, {
+    method: 'POST',
+    body: JSON.stringify({ refresh_token, status }),
+  });
+  if (res.status !== 204) throw new Error('Could not arm the test failure');
+  /** Disarms this refresh fault only (parallel tests' cleanup never touches it). */
+  return async () => {
+    const url = new URL('/__faults', proxy);
+    url.searchParams.set('refresh_token', refresh_token);
+    await fetch(url, { method: 'DELETE' });
+  };
 }
 
 export async function clearSignOutFailures() {

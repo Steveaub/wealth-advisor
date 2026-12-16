@@ -12,7 +12,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
  * touched. A forged value can therefore only cause a refusal, never grant access.
  */
 
-export type FormPurpose = 'confirm-link' | 'update-password' | 'sign-out';
+export type FormPurpose = 'confirm-link' | 'update-password' | 'sign-out' | 'sign-in';
 
 export const SIGNED_OUT_BINDING = 'signed-out';
 

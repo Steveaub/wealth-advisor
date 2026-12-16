@@ -8,7 +8,12 @@
  *   node tests/support/auth-fault-proxy.mjs <listen-port> <local-supabase-url>
  *   POST   /__faults  {"email":"x@example.test","scope":"local|global|others"}  fail a sign-out
  *   POST   /__faults  {"email":"x@example.test","endpoint":"user"}            fail validation
- *   DELETE /__faults                                                          disarm all
+ *   POST   /__faults  {"refresh_token":"…","status":409|400}                 fail that refresh
+ *   DELETE /__faults                                       disarm all sign-out/validation faults
+ *   DELETE /__faults?refresh_token=…                       disarm that refresh fault
+ *
+ * A refresh fault answers like Auth's same-session contention (409 `conflict`), or (400) with a
+ * refusal code the app does not recognize, for one refresh token, so tests can show that a transient refresh failure never signs anyone out.
  *
  * Loopback only: refuses a non-local target and listens on 127.0.0.1.
  */
@@ -21,6 +26,8 @@ if (!/^(127\.0\.0\.1|localhost)$/.test(upstream.hostname) || upstream.protocol !
 
 /** Armed failures: `${email}|${scope}` or `${email}|user`. Each fails until disarmed. */
 const faults = new Set();
+/** Armed refresh failures: refresh token → HTTP status. */
+const refreshFaults = new Map();
 
 function emailFrom(authorization) {
   const token = /^Bearer (.+)$/.exec(authorization ?? '')?.[1];
@@ -44,9 +51,22 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   if (url.pathname === '/__faults') {
     if (req.method === 'POST') {
-      const { email, scope, endpoint } = JSON.parse(await readBody(req));
-      faults.add(`${email}|${endpoint === 'user' ? 'user' : scope}`);
-    } else if (req.method === 'DELETE') faults.clear();
+      const {
+        email,
+        scope,
+        endpoint,
+        refresh_token: token,
+        status,
+      } = JSON.parse(await readBody(req));
+      if (token) refreshFaults.set(token, [409, 400].includes(status) ? status : 500);
+      else faults.add(`${email}|${endpoint === 'user' ? 'user' : scope}`);
+    } else if (req.method === 'DELETE') {
+      // A refresh fault is disarmed only by its own token, so tests running in parallel
+      // (whose cleanup disarms every sign-out fault) cannot disarm it mid-test.
+      const token = url.searchParams.get('refresh_token');
+      if (token) refreshFaults.delete(token);
+      else faults.clear();
+    }
     res.writeHead(204).end();
     return;
   }
@@ -67,6 +87,36 @@ const server = http.createServer(async (req, res) => {
       return;
     }
   }
+  let body = null;
+  if (
+    url.pathname === '/auth/v1/token' &&
+    url.searchParams.get('grant_type') === 'refresh_token' &&
+    refreshFaults.size
+  ) {
+    body = await readBody(req);
+    let token = '';
+    try {
+      token = JSON.parse(body).refresh_token ?? '';
+    } catch {}
+    const status = refreshFaults.get(token);
+    if (status) {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify(
+          status === 409
+            ? {
+                code: 'conflict',
+                message: 'Too many concurrent token refresh requests on the same session',
+              }
+            : status === 400
+              ? // A refusal in local Auth's shape, with a code the app does not recognize.
+                { code: 400, error_code: 'injected_unrecognized_code', msg: 'Injected refusal' }
+              : { code: 'unexpected_failure', message: 'Injected test failure' },
+        ),
+      );
+      return;
+    }
+  }
   const forward = http.request(
     {
       hostname: upstream.hostname,
@@ -81,7 +131,8 @@ const server = http.createServer(async (req, res) => {
     },
   );
   forward.on('error', () => res.writeHead(502).end());
-  req.pipe(forward);
+  if (body !== null) forward.end(body);
+  else req.pipe(forward);
 });
 
 server.listen(Number(port), '127.0.0.1');

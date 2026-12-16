@@ -14,7 +14,7 @@ export function AuthShell({
   lead?: string;
   error?: string | null;
   notice?: string | null;
-  children: React.ReactNode;
+  children?: React.ReactNode;
   footer?: React.ReactNode;
 }) {
   return (
