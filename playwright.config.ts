@@ -5,8 +5,9 @@ import { resolveLocalSupabase } from './tests/support/local-supabase';
 /**
  * Browser tests run against a local Supabase stack (`npm run db:start`), never a cloud project.
  * Its URL, publishable key and mail catcher come from the environment (CI) or `supabase status`.
- * The local secret key is used only by the test setup to create fictional confirmed users; it is
- * never passed to the app under test.
+ * The local secret key creates fictional confirmed users in the test setup, and is passed to the
+ * LOCAL test server only, for the profile API's database calls (S3.2b-2). It never leaves this
+ * machine's local stack.
  */
 // Validated here, at config load, so a non-local URL (from the environment or from
 // `supabase status`) stops the run before any test service starts.
@@ -68,9 +69,12 @@ export default defineConfig({
         ADVISOR_RATE_LIMIT_PER_MINUTE: '200',
         OPENAI_INTAKE_ENABLED: 'false',
         OPENAI_API_KEY: '',
-        // Local Supabase only; the app gets the publishable key, never the secret key.
+        // Local Supabase only. The secret key is the local stack's, for the profile API.
         SUPABASE_URL: process.env.E2E_FAULT_PROXY_URL,
         SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY ?? '',
+        SUPABASE_SECRET_KEY: process.env.E2E_SUPABASE_SECRET_KEY ?? '',
+        // The local stack's rollback evidence is recorded (T-O6); hosted stays off until H3.
+        PROFILE_ROLLBACK_EVIDENCE: 'on',
         APP_ORIGIN: '',
       },
       reuseExistingServer: false,
