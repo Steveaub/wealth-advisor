@@ -47,8 +47,11 @@ export type Bounded<T> = { done: true; value: T } | { done: false };
  * current session) for server actions inside one authentication budget phase (auth-budget.ts).
  * Every cookie write the library wants is buffered, and the buffer is applied only when:
  * - the work finished before the phase deadline (late work can never publish cookies);
- * - the budget never cut anything short (a refresh the library abandoned is not Auth's answer,
- *   so its conclusion, such as "the session is gone", is not acted on);
+ * - the budget was not exhausted (phase.spent()): an answer the budget gave in Auth's place is
+ *   not Auth's answer, so the library's conclusion from it, such as "the session is gone", is
+ *   not acted on. An earlier attempt that merely timed out does not count: a retry that got
+ *   Auth's rotated session within the deadline is stored, or the browser would keep a
+ *   superseded refresh token;
  * - the final state holds a session written in this phase (applied together with its chunk
  *   removals, in order).
  *

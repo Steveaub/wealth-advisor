@@ -46,9 +46,13 @@ export interface AuthPhase {
    */
   within<T>(work: () => Promise<T>): Promise<{ done: true; value: T } | { done: false }>;
   /**
-   * True once the budget cut anything short in this phase: an attempt timed out, the deadline
-   * passed, or a request was answered by the budget instead of Auth. Whatever the library
-   * concluded from such a phase (for example, that the session is gone) is not Auth's answer.
+   * True once the budget was exhausted in this phase: the overall deadline passed, or a request
+   * was answered by the budget instead of Auth. Whatever the library concluded from such a phase
+   * (for example, that the session is gone) is not Auth's answer.
+   *
+   * An earlier attempt that merely timed out does not count: the library treats it as a
+   * retryable failure (it never ends the session on one), and when a later attempt in the same
+   * phase gets Auth's answer, that answer stands, including a rotated session that must be stored.
    */
   spent(): boolean;
   /** Ends the phase: anything still running makes no further Auth request. */
@@ -128,7 +132,6 @@ export function createAuthPhase(
         : attempt.aborted
           ? 'auth_attempt_timeout'
           : 'auth_unreachable';
-      if (lastFailure !== 'auth_unreachable') spent = true;
       throw error;
     }
   }) as typeof fetch;

@@ -119,6 +119,29 @@ describe('auth budget: one retry budget for the SDK and the app (T-B6)', () => {
   });
 });
 
+describe('auth budget: spent() means terminal exhaustion only (PR #87 correction)', () => {
+  it('an attempt that merely timed out does not spend the budget', async () => {
+    hangingFetch();
+    const phase = createAuthPhase();
+    await timed(phase.fetch(REFRESH, { method: 'POST' }).catch(() => undefined));
+    expect(phase.spent()).toBe(false);
+  });
+  it('a budget answer spends it', async () => {
+    hangingFetch();
+    const phase = createAuthPhase({ deadlineMs: 60_000 });
+    await timed(phase.fetch(REFRESH, { method: 'POST' }).catch(() => undefined));
+    await timed(phase.fetch(REFRESH, { method: 'POST' }).catch(() => undefined));
+    expect(phase.spent()).toBe(false);
+    await phase.fetch(REFRESH, { method: 'POST' }); // the third: answered by the budget
+    expect(phase.spent()).toBe(true);
+  });
+  it('the overall deadline spends it', async () => {
+    const phase = createAuthPhase();
+    await timed(phase.within(() => new Promise<never>(() => {})));
+    expect(phase.spent()).toBe(true);
+  });
+});
+
 describe('auth budget: run()', () => {
   it('answers unavailable (auth_deadline) at the deadline when the work hangs', async () => {
     const phase = createAuthPhase();

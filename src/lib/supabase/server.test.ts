@@ -23,6 +23,7 @@ vi.mock('next/headers', () => ({
 
 const {
   AuthUnavailableError,
+  clearSessionCookies,
   currentAccessToken,
   stageSession,
   withDetachedAuth,
@@ -195,6 +196,87 @@ describe('cookie-backed operations (withSessionClient)', () => {
     // clearSessionCookies() itself, whatever the provider answered.
     expect(writes).toEqual([]);
     expect(jar.get(COOKIE)).toBe(before);
+  });
+});
+
+/** The session stored in this browser's cookie, decoded. */
+const storedSession = () =>
+  JSON.parse(Buffer.from(jar.get(COOKIE)!.slice('base64-'.length), 'base64url').toString()) as {
+    access_token: string;
+    refresh_token: string;
+  };
+
+describe('refresh outcomes and cookies, together (PR #87 correction)', () => {
+  it('first attempt succeeds: the replacement session is stored', async () => {
+    expiredSessionCookie();
+    const calls = stubAuth((url) => (url.includes('refresh_token') ? refreshed : undefined));
+    const result = await timed(currentAccessToken());
+    expect(refreshCalls(calls)).toHaveLength(1);
+    expect(storedSession().refresh_token).toBe('fictional-refresh-2');
+    expect(storedSession().access_token).toBe(result.value);
+  });
+
+  it('first attempt times out, second succeeds within the deadline: the recovered session is stored', async () => {
+    const before = expiredSessionCookie();
+    let attempt = 0;
+    const calls = stubAuth((url) =>
+      url.includes('refresh_token') ? (++attempt === 1 ? undefined : refreshed) : undefined,
+    );
+    const result = await timed(currentAccessToken());
+    // The 6 s attempt timeout, auth-js's 200 ms backoff, then Auth's answer: inside 8 s.
+    expect(result.ms).toBeGreaterThanOrEqual(6_000);
+    expect(result.ms).toBeLessThan(8_000);
+    expect(refreshCalls(calls)).toHaveLength(2);
+    // Auth rotated the refresh token: the browser must now hold the recovered session, or its
+    // next request would present the superseded token.
+    expect(jar.get(COOKIE)).not.toBe(before);
+    expect(storedSession().refresh_token).toBe('fictional-refresh-2');
+    expect(storedSession().access_token).toBe(result.value);
+  });
+
+  it('all attempts fail: the original cookies are preserved', async () => {
+    const before = expiredSessionCookie();
+    stubAuth(() => undefined);
+    expect((await timed(currentAccessToken())).error).toBeInstanceOf(AuthUnavailableError);
+    expect(jar.get(COOKIE)).toBe(before);
+    expect(writes).toEqual([]);
+  });
+
+  it('the overall deadline expires: the original cookies are preserved', async () => {
+    const before = expiredSessionCookie();
+    stubAuth(() => undefined);
+    const result = await timed(
+      withSessionClient(async (supabase) => {
+        await new Promise((resolve) => setTimeout(resolve, 8_500));
+        return supabase.auth.getSession();
+      }),
+    );
+    expect(result.value).toEqual({ done: false });
+    expect(jar.get(COOKIE)).toBe(before);
+  });
+
+  it('a successful result that arrives after the deadline is discarded', async () => {
+    const before = expiredSessionCookie();
+    stubAuth((url) => (url.includes('refresh_token') ? refreshed : undefined));
+    const result = await timed(
+      withSessionClient(async (supabase) => {
+        const session = await supabase.auth.getSession(); // refreshes at once
+        await new Promise((resolve) => setTimeout(resolve, 9_000));
+        return session;
+      }),
+    );
+    expect(result.value).toEqual({ done: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(writes).toEqual([]);
+    expect(jar.get(COOKIE)).toBe(before);
+  });
+
+  it('intentional sign-out clears this device’s cookies explicitly, every chunk', async () => {
+    jar.set(`${COOKIE}.0`, 'base64-part-one');
+    jar.set(`${COOKIE}.1`, 'part-two');
+    jar.set('unrelated', 'kept');
+    await clearSessionCookies();
+    expect([...jar.keys()]).toEqual(['unrelated']);
   });
 });
 

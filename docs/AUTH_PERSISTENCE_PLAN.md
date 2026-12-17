@@ -127,7 +127,7 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
     - **Every server action's Auth work enforces the phase deadline** (PR #87 review):
       - **`withSessionClient`** (sign-up, password reset, password change, sign-out, reading the current session) buffers cookie writes. It applies them only if:
         - the work finished in time;
-        - the budget cut nothing short;
+        - the budget was not exhausted (the overall deadline did not pass and no request was answered by the budget). An earlier attempt that merely timed out does not count: when a retry within the deadline gets Auth's rotated session, that session is stored;
         - the final state holds a session written in that phase.
 
         So budget exhaustion never clears cookies, and late work never publishes any. A sign-out clears this device's cookies explicitly, whatever the provider answered.
