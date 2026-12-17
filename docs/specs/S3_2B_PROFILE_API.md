@@ -2,7 +2,7 @@
 
 **Status:**
 - **Revision 3** (December 16, 2026). It incorporates the founder's decisions on D1–D7 (§9), the corrections from ChatGPT's review of revision 1, and the final contract corrections from its review of revision 2 (both listed in §11). The architecture, D1–D7 and the two-PR split are approved.
-- **Not implemented.** Implementation and merging both wait for founder authorization.
+- **Implementation:** S3.2b-1 is merged (PR #87). S3.2b-2 is implemented on its PR branch. The D3 condition is **not met** (T-V9; see AUTH_PERSISTENCE_PLAN.md, "S3.2b-2 as built"); that is a founder decision.
 - Implementation is split into two PRs (§10):
   - **S3.2b-1:** authentication response budgets and database execution deadlines;
   - **S3.2b-2:** the profile API, validation, outcome classification and acceptance tests.

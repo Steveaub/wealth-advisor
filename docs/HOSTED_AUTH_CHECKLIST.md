@@ -61,7 +61,7 @@ Product rule (F-25, approved): sign-in is required throughout the app except `/l
   - no other hosted service relies on `service_role` without a deadline;
   - the database does not use synchronous replication.
 
-  Until H3 is recorded, every database error on a profile write there is classified `unknown`.
+  Until H3 is recorded, every database error on a profile write there is classified `unknown`. After it is recorded, and only then, `PROFILE_ROLLBACK_EVIDENCE=on` may be set there (founder-entered, with approval).
 - [ ] **H4, function duration:** `vercel inspect <deployment> --json` shows the profile route's `maxDuration` (30 s) on the deployed plan.
 - [ ] **H5, secret key:** `SUPABASE_SECRET_KEY` exists only as a server-side Vercel variable in the protected preview scope (founder-entered, with approval). It is never exposed to the client or logs. Applies from S3.2b-2.
 - [ ] **Auth budget:** on the protected preview, a protected page with a deliberately expired session still refreshes normally, and server logs show no `auth_deadline` or `auth_attempt_timeout` under normal conditions.
