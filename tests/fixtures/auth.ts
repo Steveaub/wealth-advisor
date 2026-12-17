@@ -185,12 +185,17 @@ export async function failSessionValidation(email: string) {
  * Makes every refresh of this browser's current session fail: 409 like same-session contention,
  * or 400 with a refusal code the app does not recognize.
  */
-export async function failRefresh(context: BrowserContext, status: 409 | 400 = 409) {
+export async function failRefresh(
+  context: BrowserContext,
+  fault: 409 | 400 | 'hold' | 'withhold-once' = 409,
+) {
   const proxy = localOnly(process.env.E2E_FAULT_PROXY_URL);
   const { refresh_token } = storedSession(await context.cookies()) as { refresh_token: string };
   const res = await fetch(`${proxy}/__faults`, {
     method: 'POST',
-    body: JSON.stringify({ refresh_token, status }),
+    body: JSON.stringify(
+      typeof fault === 'number' ? { refresh_token, status: fault } : { refresh_token, mode: fault },
+    ),
   });
   if (res.status !== 204) throw new Error('Could not arm the test failure');
   /** Disarms this refresh fault only (parallel tests' cleanup never touches it). */
@@ -199,6 +204,18 @@ export async function failRefresh(context: BrowserContext, status: 409 | 400 = 4
     url.searchParams.set('refresh_token', refresh_token);
     await fetch(url, { method: 'DELETE' });
   };
+}
+
+/** Refresh requests the fault proxy has seen for this refresh token since its fault was armed. */
+export async function refreshRequestCount(refreshToken: string): Promise<number> {
+  const url = new URL('/__faults', localOnly(process.env.E2E_FAULT_PROXY_URL));
+  url.searchParams.set('refresh_token', refreshToken);
+  return ((await (await fetch(url)).json()) as { count: number }).count;
+}
+
+/** The refresh token in this context's session cookie. */
+export async function storedRefreshToken(context: BrowserContext): Promise<string> {
+  return (storedSession(await context.cookies()) as { refresh_token: string }).refresh_token;
 }
 
 export async function clearSignOutFailures() {

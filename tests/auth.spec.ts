@@ -13,9 +13,11 @@ import {
   fictionalPassword,
   followEmailLink,
   openEmailLink,
+  refreshRequestCount,
   sessionCookies,
   signedInEmail,
   signInThroughUi,
+  storedRefreshToken,
   storedSessionId,
 } from './fixtures/auth';
 
@@ -920,6 +922,104 @@ test.describe('a transient or unrecognized refresh failure is never a sign-out',
       // It is the same Auth session, refreshed (not a new sign-in).
       expect(await storedSessionId(context)).toBe(sessionId);
     });
+});
+
+test.describe('authentication response budget (S3.2b-1)', () => {
+  /** Opens /account and reports the status and elapsed time, with a redirect to /login as 307. */
+  async function openAccount(page: Page) {
+    const started = Date.now();
+    const res = await page.goto('/account');
+    const ms = Date.now() - started;
+    const status = new URL(page.url()).pathname === '/login' ? 307 : (res?.status() ?? 0);
+    return { status, ms };
+  }
+
+  test('a hung refresh answers 503 within the budget, keeps the session, and then recovers (T-B1)', async ({
+    context,
+    page,
+  }) => {
+    const { email, password } = await createConfirmedUser('budget-hold');
+    await signInThroughUi(page, email, password);
+    // No app page stays live while the fault is armed: a page's own background requests are
+    // separate checks with their own budgets, and would blur the per-check request count.
+    await page.goto('about:blank');
+    await expireStoredSession(context);
+    const before = (await sessionCookies(context)).map((c) => [c.name, c.value]);
+    const sessionId = await storedSessionId(context);
+    const token = await storedRefreshToken(context);
+    const disarm = await failRefresh(context, 'hold');
+    try {
+      const { status, ms } = await openAccount(page);
+      expect(status).toBe(503);
+      // The 8 s phase deadline, plus page-load overhead; never auth-js's 30 s backoff.
+      expect(ms).toBeLessThan(10_000);
+      await expect(page.locator('body')).toHaveText(
+        'We couldn’t check your sign-in just now. Your session on this device was not cleared. Try again in a moment.',
+      );
+      expect((await sessionCookies(context)).map((c) => [c.name, c.value])).toEqual(before);
+      // One check: at most two refresh requests, SDK and app retries together.
+      expect(await refreshRequestCount(token)).toBeLessThanOrEqual(2);
+
+      const api = await page.request.post('/api/advisor', { data: {} });
+      expect(api.status()).toBe(503);
+      expect(await api.json()).toMatchObject({ code: 'auth_unavailable' });
+    } finally {
+      await disarm();
+    }
+    expect(await signedInEmail(page)).toBe(email);
+    expect(await storedSessionId(context)).toBe(sessionId);
+  });
+
+  test('an interrupted refresh that Auth may have rotated is never a sign-out without an authoritative answer (T-B4, T-B5)', async ({
+    context,
+    page,
+  }, testInfo) => {
+    test.slow();
+    const { email, password } = await createConfirmedUser('budget-withhold');
+    await signInThroughUi(page, email, password);
+    await page.goto('about:blank');
+    await expireStoredSession(context);
+    const old = await sessionCookies(context);
+    const token = await storedRefreshToken(context);
+    const disarm = await failRefresh(context, 'withhold-once');
+    const observed: string[] = [];
+    try {
+      // T-B4: the first refresh reaches Auth but its answer is lost; the SDK's one remaining
+      // attempt then proceeds within the same 8 s phase. Recovery is best-effort.
+      const first = await openAccount(page);
+      observed.push(`interrupted check: ${first.status} in ${first.ms} ms`);
+      expect([200, 503]).toContain(first.status);
+      expect(first.ms).toBeLessThan(10_000);
+      expect(await refreshRequestCount(token)).toBeLessThanOrEqual(2);
+      if (first.status === 503)
+        expect((await sessionCookies(context)).map((c) => [c.name, c.value])).toEqual(
+          old.map((c) => [c.name, c.value]),
+        );
+
+      // T-B5: the browser presents the old refresh token again, at once and after 12 s. The
+      // outcome follows Auth's actual answer; the app never infers it from elapsed time.
+      for (const wait of [0, 12_000]) {
+        await page.goto('about:blank');
+        await context.clearCookies();
+        await context.addCookies(old);
+        if (wait) await page.waitForTimeout(wait);
+        const counted = await refreshRequestCount(token);
+        const again = await openAccount(page);
+        observed.push(`old token after ${wait} ms: ${again.status} in ${again.ms} ms`);
+        expect([200, 307, 503]).toContain(again.status);
+        expect(again.ms).toBeLessThan(10_000);
+        expect((await refreshRequestCount(token)) - counted).toBeLessThanOrEqual(2);
+      }
+    } finally {
+      await disarm();
+      // The provider's actual behavior is recorded, not assumed (spec §3.1).
+      testInfo.annotations.push({
+        type: 'observed provider behavior',
+        description: observed.join('; '),
+      });
+      console.log(`[S3.2b-1 T-B4/T-B5] ${observed.join('; ')}`);
+    }
+  });
 });
 
 /** Recovery links in the local mail catcher for this address, newest first. */

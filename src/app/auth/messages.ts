@@ -6,8 +6,14 @@ export const AUTH_ERRORS = {
   password_mismatch: 'The two passwords don’t match.',
   rate_limited: 'Too many attempts. Wait a few minutes and try again.',
   link_invalid: 'That link has expired or was already used. Request a new one.',
+  // Auth did not answer in time: the link may or may not have been used. Never "invalid".
+  link_unconfirmed:
+    'We couldn’t check this link just now, so nothing changed on this device. Open the link from your email again in a moment; if it no longer works, request a new one.',
   reauthenticate: 'For your security, sign in again to continue.',
   unavailable: 'That didn’t work. Try again in a moment.',
+  // Auth did not answer in time: the change may or may not have been saved.
+  password_unconfirmed:
+    'We couldn’t confirm whether your new password was saved. Try again in a moment; if signing in with your new password works, it was saved.',
   auth_unavailable:
     'We couldn’t check your sign-in just now, so nothing was changed and your session on this device was not cleared. Try again in a moment.',
   signin_incomplete:

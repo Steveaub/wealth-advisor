@@ -17,7 +17,13 @@
  */
 
 export type TransientReason =
-  'auth_unreachable' | 'refresh_conflict' | 'rate_limited' | 'unexpected';
+  | 'auth_unreachable'
+  | 'refresh_conflict'
+  | 'rate_limited'
+  | 'unexpected'
+  // S3.2b-1 response budget (auth-budget.ts): an attempt or the whole phase ran out of time.
+  | 'auth_attempt_timeout'
+  | 'auth_deadline';
 
 export type AuthOutcome<C = Record<string, unknown>> =
   | { kind: 'signed_in'; claims: C }
@@ -53,9 +59,30 @@ export const SESSION_ENDING_CODES: ReadonlySet<string> = new Set([
   'validation_failed',
 ]);
 
+/**
+ * The answer auth-budget.ts gives in place of a network request once a phase's budget is spent.
+ * It is a synthetic, non-retryable response (auth-js stops retrying, exactly as on a 409), and it
+ * is never mistaken for Auth refusing the session: it maps to `unavailable` below.
+ */
+export const BUDGET_STATUS = 408;
+export const BUDGET_CODES: ReadonlySet<string> = new Set([
+  'auth_attempt_timeout',
+  'auth_deadline',
+  'auth_unreachable',
+]);
+
+const isBudgetAnswer = ({ name, status, code }: ErrorShape) =>
+  name === 'AuthApiError' &&
+  status === BUDGET_STATUS &&
+  typeof code === 'string' &&
+  BUDGET_CODES.has(code);
+
 /** Classifies an error from getClaims/getUser/getSession (or a thrown exception). */
 export function classifyAuthError(error: unknown): AuthOutcome<never> {
   const { name, status, code } = shape(error);
+  // The app's own response budget stopped the request: no answer from Auth at all.
+  if (isBudgetAnswer({ name, status, code }))
+    return { kind: 'unavailable', reason: code as TransientReason };
   // No session at all, or Auth said the session is gone (auth-js maps `session_not_found` here).
   if (name === 'AuthSessionMissingError') return { kind: 'signed_out' };
   // The token in the cookie fails local verification: malformed, not base64url, expired, or a
@@ -87,7 +114,11 @@ export function classifyAuthError(error: unknown): AuthOutcome<never> {
  */
 export function isServiceFailure(error: unknown): boolean {
   const { name, status } = shape(error);
-  return name === 'AuthRetryableFetchError' || (typeof status === 'number' && status >= 500);
+  return (
+    name === 'AuthRetryableFetchError' ||
+    isBudgetAnswer(shape(error)) ||
+    (typeof status === 'number' && status >= 500)
+  );
 }
 
 /** The outcome of one getClaims call: `{ data, error }` as returned, or a thrown exception. */

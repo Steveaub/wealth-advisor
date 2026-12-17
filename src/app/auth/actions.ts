@@ -5,16 +5,17 @@ import { recentlyAuthenticated } from '@/lib/supabase/access';
 import { isServiceFailure } from '@/lib/supabase/auth-outcome';
 import { bindingMatches } from '@/lib/supabase/form-binding';
 import {
+  AuthUnavailableError,
   clearSessionCookies,
   commitStagedSession,
-  createDetachedAuthClient,
-  createSupabaseServerClient,
   currentAccessToken,
   currentAuth,
   isSameOriginSubmission,
   requestOrigin,
   retireSession,
   stageSession,
+  withDetachedAuth,
+  withSessionClient,
 } from '@/lib/supabase/server';
 import type { AuthError, SignedOutOutcome } from './messages';
 
@@ -35,6 +36,19 @@ function fail(path: string, error: AuthError): never {
 
 function codeOf(error: unknown): string {
   return typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
+}
+
+/**
+ * The session to retire after a successful sign-in or link switch, read before anything
+ * changes. When Auth cannot answer within the budget, nothing is changed.
+ */
+async function previousAccessToken(path: string): Promise<string | null> {
+  try {
+    return await currentAccessToken();
+  } catch (error) {
+    if (error instanceof AuthUnavailableError) fail(path, 'auth_unavailable');
+    throw error;
+  }
 }
 
 /**
@@ -60,9 +74,13 @@ export async function signIn(form: FormData) {
   });
   if (!input.success) fail('/login', 'invalid_credentials');
   // Read before anything changes: this is the session to retire after a successful sign-in.
-  const previousToken = before ? await currentAccessToken() : null;
+  const previousToken = before ? await previousAccessToken('/login') : null;
 
-  const { data, error } = await createDetachedAuthClient().auth.signInWithPassword(input.data);
+  const checked = await withDetachedAuth((auth) => auth.signInWithPassword(input.data));
+  // No answer within the budget: this device is unchanged (the credentials were checked on a
+  // detached client), and nothing is claimed about the credentials.
+  if (!checked.done) fail('/login', 'auth_unavailable');
+  const { data, error } = checked.value;
   if (error) {
     const code = codeOf(error);
     if (code === 'email_not_confirmed') fail('/login', 'email_not_confirmed');
@@ -98,12 +116,15 @@ export async function signUp(form: FormData) {
   if (!input.success) fail('/register', 'weak_password');
   if (input.data.password !== input.data.confirm) fail('/register', 'password_mismatch');
   const origin = await requestOrigin();
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.signUp({
-    email: input.data.email,
-    password: input.data.password,
-    options: { emailRedirectTo: new URL('/auth/confirm', origin).toString() },
-  });
+  const result = await withSessionClient((supabase) =>
+    supabase.auth.signUp({
+      email: input.data.email,
+      password: input.data.password,
+      options: { emailRedirectTo: new URL('/auth/confirm', origin).toString() },
+    }),
+  );
+  if (!result.done) fail('/register', 'unavailable');
+  const { error } = result.value;
   if (error) {
     const code = codeOf(error);
     if (code === 'weak_password') fail('/register', 'weak_password');
@@ -120,11 +141,13 @@ export async function requestPasswordReset(form: FormData) {
   const input = email.safeParse(form.get('email'));
   if (input.success) {
     const origin = await requestOrigin();
-    const supabase = await createSupabaseServerClient();
-    // Errors are not reported: the answer is the same whether or not the address exists.
-    await supabase.auth.resetPasswordForEmail(input.data, {
-      redirectTo: new URL('/auth/confirm', origin).toString(),
-    });
+    // Errors (and an answer that does not arrive in time) are not reported: the answer is the
+    // same whether or not the address exists.
+    await withSessionClient((supabase) =>
+      supabase.auth.resetPasswordForEmail(input.data, {
+        redirectTo: new URL('/auth/confirm', origin).toString(),
+      }),
+    );
   }
   redirect('/check-email?for=reset');
 }
@@ -160,35 +183,43 @@ export async function updatePassword(form: FormData) {
   if (!input.success) fail('/reset-password', 'weak_password');
   if (input.data.password !== input.data.confirm) fail('/reset-password', 'password_mismatch');
   if (!recentlyAuthenticated(claims, new Date())) fail('/login', 'reauthenticate');
-  const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.updateUser({ password: input.data.password });
+  const changed = await withSessionClient((supabase) =>
+    supabase.auth.updateUser({ password: input.data.password }),
+  );
+  // No answer in time, or Auth failed mid-request: the change may or may not have been saved.
+  if (!changed.done) fail('/reset-password', 'password_unconfirmed');
+  const { error } = changed.value;
   if (error) {
     const code = codeOf(error);
     if (code === 'weak_password' || code === 'same_password')
       fail('/reset-password', 'weak_password');
     if (code === 'reauthentication_needed') fail('/login', 'reauthenticate');
+    if (isServiceFailure(error)) fail('/reset-password', 'password_unconfirmed');
     fail('/reset-password', 'unavailable');
   }
   // A changed password ends every other session. The two outcomes are reported separately:
-  // the password change stands even when revoking the other sessions fails.
-  const { error: othersError } = await supabase.auth.signOut({ scope: 'others' });
-  redirect(othersError ? '/account?updated=password&others=failed' : '/account?updated=password');
+  // the password change stands even when revoking the other sessions fails or times out.
+  const others = await withSessionClient((supabase) => supabase.auth.signOut({ scope: 'others' }));
+  const othersEnded = others.done && !others.value.error;
+  redirect(othersEnded ? '/account?updated=password' : '/account?updated=password&others=failed');
 }
 
 export async function signOut(form: FormData) {
   const claims = await requireBoundSubmission(form, 'sign-out', '/account');
   if (!claims) redirect('/login');
   const scope = form.get('scope') === 'global' ? 'global' : 'local';
-  const supabase = await createSupabaseServerClient();
-  // Revokes the refresh token(s) server-side; on success the library expires every cookie chunk.
-  const { error } = await supabase.auth.signOut({ scope });
-  let outcome: SignedOutOutcome = scope;
-  if (error) {
-    // Never report a revocation the server did not confirm. This device is still signed out:
-    // its cookies are removed here, and the page says what could not be confirmed.
-    await clearSessionCookies();
-    outcome = scope === 'global' ? 'global_failed' : 'local_unconfirmed';
-  }
+  // Revokes the refresh token(s) server-side, within the authentication budget.
+  const revoked = await withSessionClient((supabase) => supabase.auth.signOut({ scope }));
+  // Signing out is intentional: this device's cookies are always removed explicitly, whatever
+  // the provider answered (the bounded runner never applies a removal by itself).
+  await clearSessionCookies();
+  // Never report a revocation the server did not confirm in time.
+  const confirmed = revoked.done && !revoked.value.error;
+  const outcome: SignedOutOutcome = confirmed
+    ? scope
+    : scope === 'global'
+      ? 'global_failed'
+      : 'local_unconfirmed';
   redirect(`/login?signed_out=${outcome}`);
 }
 
@@ -233,9 +264,14 @@ export async function confirmEmailLink(form: FormData) {
     .safeParse({ token_hash: form.get('token_hash'), type: form.get('type') });
   if (!input.success) fail('/login', 'link_invalid');
   // Read before anything changes: this is the session to retire after a successful switch.
-  const previousToken = before ? await currentAccessToken() : null;
+  const previousToken = before ? await previousAccessToken('/login') : null;
 
-  const { data, error } = await createDetachedAuthClient().auth.verifyOtp(input.data);
+  const verified = await withDetachedAuth((auth) => auth.verifyOtp(input.data));
+  // Auth did not answer in time, or failed itself: the link may or may not have been used, so
+  // this is never reported as an invalid link. Nothing changed on this device.
+  if (!verified.done || (verified.value.error && isServiceFailure(verified.value.error)))
+    fail('/login', 'link_unconfirmed');
+  const { data, error } = verified.value;
   if (error || !data.session || !data.user) fail('/login', 'link_invalid');
 
   // The token is used from here on. Stage the replacement without touching this browser.
