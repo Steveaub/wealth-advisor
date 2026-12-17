@@ -39,6 +39,18 @@ export interface AuthPhase {
    * every caller applies cookies only for a non-`unavailable` outcome.
    */
   run<C>(work: () => Promise<AuthOutcome<C>>): Promise<AuthOutcome<C>>;
+  /**
+   * Runs any Auth work under the phase deadline: `{ done: true, value }` when it finished in
+   * time, `{ done: false }` otherwise. A late result is discarded, never returned, so it can
+   * never reach a cookie write or a session commit. The phase ends either way.
+   */
+  within<T>(work: () => Promise<T>): Promise<{ done: true; value: T } | { done: false }>;
+  /**
+   * True once the budget cut anything short in this phase: an attempt timed out, the deadline
+   * passed, or a request was answered by the budget instead of Auth. Whatever the library
+   * concluded from such a phase (for example, that the session is gone) is not Auth's answer.
+   */
+  spent(): boolean;
   /** Ends the phase: anything still running makes no further Auth request. */
   end(): void;
 }
@@ -86,16 +98,21 @@ export function createAuthPhase(
   const phase = new AbortController();
   let refreshes = 0;
   let lastFailure: BudgetCode = 'auth_unreachable';
+  let spent = false;
+  const budget = (code: BudgetCode) => {
+    spent = true;
+    return budgetAnswer(code);
+  };
 
   const budgeted = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = urlOf(input);
     const remaining = deadlineMs - (now() - startedAt);
     if (phase.signal.aborted || remaining <= 0) {
       phase.abort();
-      return budgetAnswer('auth_deadline');
+      return budget('auth_deadline');
     }
     if (isRefreshRequest(url)) {
-      if (refreshes >= REFRESH_REQUESTS_PER_PHASE) return budgetAnswer(lastFailure);
+      if (refreshes >= REFRESH_REQUESTS_PER_PHASE) return budget(lastFailure);
       refreshes++;
     }
     const attempt = attemptSignal(
@@ -111,39 +128,54 @@ export function createAuthPhase(
         : attempt.aborted
           ? 'auth_attempt_timeout'
           : 'auth_unreachable';
+      if (lastFailure !== 'auth_unreachable') spent = true;
       throw error;
     }
   }) as typeof fetch;
 
+  async function within<T>(
+    work: () => Promise<T>,
+  ): Promise<{ done: true; value: T } | { done: false }> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<{ done: false }>((resolve) => {
+      timer = setTimeout(
+        () => {
+          spent = true;
+          phase.abort();
+          resolve({ done: false });
+        },
+        Math.max(0, deadlineMs - (now() - startedAt)),
+      );
+    });
+    try {
+      const finished = work().then((value) => ({ done: true as const, value }));
+      // A late failure of abandoned work is expected and must not surface as unhandled.
+      finished.catch(() => {});
+      return await Promise.race([finished, deadline]);
+    } finally {
+      clearTimeout(timer);
+      phase.abort();
+    }
+  }
+
   return {
     fetch: budgeted,
     refreshRequests: () => refreshes,
+    spent: () => spent,
     end: () => phase.abort(),
+    within,
     async run<C>(work: () => Promise<AuthOutcome<C>>): Promise<AuthOutcome<C>> {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const deadline = new Promise<AuthOutcome<C>>((resolve) => {
-        timer = setTimeout(
-          () => {
-            phase.abort();
-            resolve({ kind: 'unavailable', reason: 'auth_deadline' });
-          },
-          Math.max(0, deadlineMs - (now() - startedAt)),
-        );
-      });
-      try {
-        const outcome = await Promise.race([work(), deadline]);
-        // An attempt that timed out surfaces from auth-js as a generic fetch failure; name it.
-        if (
-          outcome.kind === 'unavailable' &&
-          outcome.reason === 'auth_unreachable' &&
-          lastFailure !== 'auth_unreachable'
-        )
-          return { kind: 'unavailable', reason: lastFailure };
-        return outcome;
-      } finally {
-        clearTimeout(timer);
-        phase.abort();
-      }
+      const result = await within(work);
+      if (!result.done) return { kind: 'unavailable', reason: 'auth_deadline' };
+      const outcome = result.value;
+      // An attempt that timed out surfaces from auth-js as a generic fetch failure; name it.
+      if (
+        outcome.kind === 'unavailable' &&
+        outcome.reason === 'auth_unreachable' &&
+        lastFailure !== 'auth_unreachable'
+      )
+        return { kind: 'unavailable', reason: lastFailure };
+      return outcome;
     },
   };
 }

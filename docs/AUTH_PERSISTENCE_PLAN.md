@@ -124,6 +124,17 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
       - 6 s per `/token` attempt, 3 s per other Auth call, 8 s per phase;
       - at most two refresh requests per phase, counting auth-js's own retries and the S2 409 retry together.
     - A spent budget answers with a synthetic, non-retryable 408 budget code. auth-js stops on it, and the classifier maps it to `unavailable` (`auth_attempt_timeout` or `auth_deadline`), never `signed_out`.
+    - **Every server action's Auth work enforces the phase deadline** (PR #87 review):
+      - **`withSessionClient`** (sign-up, password reset, password change, sign-out, reading the current session) buffers cookie writes. It applies them only if:
+        - the work finished in time;
+        - the budget cut nothing short;
+        - the final state holds a session written in that phase.
+
+        So budget exhaustion never clears cookies, and late work never publishes any. A sign-out clears this device's cookies explicitly, whatever the provider answered.
+      - **`withDetachedAuth`** (password sign-in, email-link verification, retiring a session) and **`stageSession`** discard a late result, so it can never reach a session commit.
+      - **Uncertain outcomes are reported as uncertain:**
+        - an email-link check that timed out or hit an Auth failure shows `link_unconfirmed`, never `link_invalid`;
+        - a password change without a definite answer shows `password_unconfirmed`.
     - Migration `20261216000000_profile_api_deadline.sql`: `service_role` `statement_timeout = 2500ms`. It is not applied to any hosted project (H3).
     - Tests:
       - unit: the budget, the retry cap, and the proxy on the real auth-js refresh path with a hung Auth server;

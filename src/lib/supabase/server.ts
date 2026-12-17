@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto';
 import { createServerClient } from '@supabase/ssr';
-import { createClient, type JwtPayload as JwtClaims } from '@supabase/supabase-js';
+import {
+  createClient,
+  type JwtPayload as JwtClaims,
+  type SupabaseClient,
+} from '@supabase/supabase-js';
 import { cookies, headers } from 'next/headers';
 import { createAuthPhase } from './auth-budget';
-import { authOutcome, withRefreshRetry, type AuthOutcome } from './auth-outcome';
+import { authOutcome, isServiceFailure, withRefreshRetry, type AuthOutcome } from './auth-outcome';
 import { authConfig, enforceCookiePolicy, isSameOriginRequest, trustedOrigin } from './config';
 
 /**
@@ -33,29 +37,70 @@ export async function isSameOriginSubmission(): Promise<boolean> {
   return isSameOriginRequest(h.get('origin'), h.get('host'));
 }
 
-export async function createSupabaseServerClient() {
+type CookieToSet = { name: string; value: string; options: Record<string, unknown> };
+
+/** The result of Auth work run under the response budget: late results are never returned. */
+export type Bounded<T> = { done: true; value: T } | { done: false };
+
+/**
+ * Runs cookie-backed Auth work (sign-up, password reset, password change, sign-out, reading the
+ * current session) for server actions inside one authentication budget phase (auth-budget.ts).
+ * Every cookie write the library wants is buffered, and the buffer is applied only when:
+ * - the work finished before the phase deadline (late work can never publish cookies);
+ * - the budget never cut anything short (a refresh the library abandoned is not Auth's answer,
+ *   so its conclusion, such as "the session is gone", is not acted on);
+ * - the final state holds a session written in this phase (applied together with its chunk
+ *   removals, in order).
+ *
+ * A buffer that only removes the session is never applied implicitly: an intentional sign-out
+ * clears this browser's cookies explicitly (clearSessionCookies), and an authoritative refusal
+ * is applied by the proxy on the next request. Budget exhaustion therefore never clears cookies.
+ */
+export async function withSessionClient<T>(
+  work: (supabase: SupabaseClient) => Promise<T>,
+): Promise<Bounded<T>> {
   serverOnly();
   // Read the request first: it marks the route dynamic, so nothing auth-related is prerendered.
   const store = await cookies();
   const config = authConfig();
   if (!config) throw new Error('Sign-in is not configured');
   const origin = await requestOrigin();
-  return createServerClient(config.url, config.publishableKey, {
-    // Per-attempt timeouts and an 8 s budget for everything this client does (auth-budget.ts).
-    global: { fetch: createAuthPhase().fetch },
+  const original = store.getAll();
+  const pending: CookieToSet[] = [];
+  // The library sees its own buffered writes within this phase, as it would with real cookies.
+  const view = () => {
+    const merged = new Map(original.map((c) => [c.name, c.value]));
+    for (const c of pending) {
+      if (c.value) merged.set(c.name, c.value);
+      else merged.delete(c.name);
+    }
+    return [...merged].map(([name, value]) => ({ name, value }));
+  };
+  const phase = createAuthPhase();
+  const supabase = createServerClient(config.url, config.publishableKey, {
+    global: { fetch: phase.fetch },
     cookieOptions: enforceCookiePolicy({}, origin),
     cookies: {
-      getAll: () => store.getAll(),
+      getAll: view,
       setAll: (toSet) => {
-        try {
-          for (const { name, value, options } of toSet)
-            store.set(name, value, enforceCookiePolicy(options, origin));
-        } catch {
-          // Server components cannot write cookies; proxy.ts refreshes sessions instead.
-        }
+        for (const c of toSet) pending.push(c as CookieToSet);
       },
     },
   });
+  const result = await phase.within(() => work(supabase));
+  // Judged on the final state: a refresh followed by a sign-out ends with no session, and is
+  // not applied; a refresh (with its chunk removals) ends with the new session, and is.
+  const written = new Set(pending.map((c) => c.name));
+  const establishesSession = view().some((c) => isSessionCookieName(c.name) && written.has(c.name));
+  if (result.done && !phase.spent() && establishesSession) {
+    try {
+      for (const { name, value, options } of pending)
+        store.set(name, value, enforceCookiePolicy(options, origin));
+    } catch {
+      // Server components cannot write cookies; proxy.ts refreshes sessions instead.
+    }
+  }
+  return result;
 }
 
 export type Claims = JwtClaims & { sub: string };
@@ -145,17 +190,24 @@ export async function clearSessionCookies() {
 }
 
 /**
- * An Auth client with no cookie storage: verifying an email link with it cannot replace or end
- * the session already on this device. The caller decides what to do with the returned session.
+ * Runs Auth work on a client with no cookie storage (password sign-in, verifying an email link,
+ * retiring a session): it cannot replace or end the session already on this device. The work runs
+ * inside one authentication budget phase with its deadline enforced; a late result is discarded
+ * (`{ done: false }`), so it can never reach a session commit. The caller decides what to do with
+ * a returned session.
  */
-export function createDetachedAuthClient() {
+export async function withDetachedAuth<T>(
+  work: (auth: SupabaseClient['auth']) => Promise<T>,
+): Promise<Bounded<T>> {
   serverOnly();
   const config = authConfig();
   if (!config) throw new Error('Sign-in is not configured');
-  return createClient(config.url, config.publishableKey, {
-    global: { fetch: createAuthPhase().fetch },
+  const phase = createAuthPhase();
+  const client = createClient(config.url, config.publishableKey, {
+    global: { fetch: phase.fetch },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
+  return phase.within(() => work(client.auth));
 }
 
 /**
@@ -166,7 +218,6 @@ export function accountMarker(sub: string): string {
   return createHash('sha256').update(`wealth-advisor:account:${sub}`).digest('hex').slice(0, 32);
 }
 
-type CookieToSet = { name: string; value: string; options: Record<string, unknown> };
 type StagedSession = { userId: string; cookies: CookieToSet[] };
 
 /**
@@ -183,8 +234,9 @@ export async function stageSession(
   if (!config) return null;
   const origin = await requestOrigin();
   const collected: CookieToSet[] = [];
+  const phase = createAuthPhase();
   const staging = createServerClient(config.url, config.publishableKey, {
-    global: { fetch: createAuthPhase().fetch },
+    global: { fetch: phase.fetch },
     cookieOptions: enforceCookiePolicy({}, origin),
     cookies: {
       getAll: () => [],
@@ -194,7 +246,11 @@ export async function stageSession(
     },
   });
   try {
-    const { data, error } = await staging.auth.setSession(tokens);
+    // Bounded: a validation still running at the deadline is abandoned, and its cookies (which
+    // only exist in `collected`) are never returned, so they can never be committed.
+    const result = await phase.within(() => staging.auth.setSession(tokens));
+    if (!result.done) return null;
+    const { data, error } = result.value;
     if (error || !data.session || data.user?.id !== expectedUserId) return null;
   } catch {
     return null;
@@ -220,10 +276,16 @@ export async function commitStagedSession(staged: StagedSession) {
     store.set(name, value, enforceCookiePolicy(options, origin));
 }
 
-/** The access token of the session currently in this browser's cookies, or null. */
+/**
+ * The access token of the session currently in this browser's cookies, or null when there is
+ * none. Throws AuthUnavailableError when Auth could not answer within the budget (reading the
+ * session may need a refresh), so a caller never mistakes an outage for "no session".
+ */
 export async function currentAccessToken(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-  const { data } = await supabase.auth.getSession();
+  const result = await withSessionClient((supabase) => supabase.auth.getSession());
+  if (!result.done) throw new AuthUnavailableError('auth_deadline');
+  const { data, error } = result.value;
+  if (error && isServiceFailure(error)) throw new AuthUnavailableError('auth_unreachable');
   return data.session?.access_token ?? null;
 }
 
@@ -233,8 +295,8 @@ export async function currentAccessToken(): Promise<string | null> {
  */
 export async function retireSession(accessToken: string): Promise<boolean> {
   try {
-    const { error } = await createDetachedAuthClient().auth.admin.signOut(accessToken, 'local');
-    return !error;
+    const result = await withDetachedAuth((auth) => auth.admin.signOut(accessToken, 'local'));
+    return result.done && !result.value.error;
   } catch {
     return false;
   }

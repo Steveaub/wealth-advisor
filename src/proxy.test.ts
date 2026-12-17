@@ -312,4 +312,13 @@ describe('transient-failure wording (PR #85 review)', () => {
       expect(text).toMatch(/session on this device was not cleared/);
     }
   });
+  it('an unanswered link check or password change is never reported as definite (PR #87 review)', () => {
+    // The link may or may not have been used: never "expired" or "already used".
+    expect(AUTH_ERRORS.link_unconfirmed).not.toMatch(/expired|already used|invalid/i);
+    expect(AUTH_ERRORS.link_unconfirmed).toMatch(/couldn’t check/);
+    expect(AUTH_ERRORS.link_unconfirmed).not.toBe(AUTH_ERRORS.link_invalid);
+    // The password may or may not have been saved: never "didn't work" or "not changed".
+    expect(AUTH_ERRORS.password_unconfirmed).toMatch(/couldn’t confirm whether/);
+    expect(AUTH_ERRORS.password_unconfirmed).not.toMatch(/didn’t work|not changed|was not saved/i);
+  });
 });
