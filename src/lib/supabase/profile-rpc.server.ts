@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import type { ProfileApiConfig } from './config';
-import ROLLBACK_EVIDENCE from './rollback-evidence.json';
+import ROLLBACK_EVIDENCE from './rollback-evidence.json' with { type: 'json' };
 
 /**
  * The only database client in the app (S3.2b spec §1, T-A9). Server only. Each call is exactly
  * one Data API request to one of the three S3.2a RPCs, so one transaction that PostgREST commits
  * before answering. Identity arguments come only from the caller's verified claims. Nothing here
- * logs, retries or reads a document's content.
+ * logs, retries or reads a document's content. Redirects are never followed: a redirect would be a
+ * second request, and would carry the secret key to wherever it points.
  */
 
 if (typeof window !== 'undefined') throw new Error('profile-rpc is server-only');
@@ -48,6 +49,9 @@ async function callRpc(
       body: JSON.stringify(args),
       signal: controller.signal,
       cache: 'no-store',
+      // A 3xx answer makes fetch reject without a second request, so it is a transport failure:
+      // `unavailable` for a read, `unknown` for a write (it was already sent).
+      redirect: 'error',
     };
     // From here on, the request may reach the database: a failure can no longer prove that
     // nothing was committed.
@@ -246,5 +250,9 @@ export async function resetProfile(
     { p_user_id: who.userId, p_session_id: who.sessionId, p_generation: generation },
     onSent,
   );
-  return classifyReset(answer, config.rollbackEvidence);
+  const result = classifyReset(answer, config.rollbackEvidence);
+  // A reset always starts a new generation; an answer naming the requested one is not well-formed.
+  if (result.outcome === 'committed' && result.generation === generation)
+    return { outcome: 'unknown' };
+  return result;
 }

@@ -170,7 +170,11 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
       - **Now:** it is accepted with 2.26× compact and 4.2× `jsonb` headroom. A document of exactly 512 KiB is accepted (540,335 bytes `jsonb`), and one byte more gives 413.
       - **Performance:** validation takes about 5 ms at 512 KiB. Real save and read round trips take ≤ 74 ms.
       - Measurements are in spec §4.
+    - **PR #88 review corrections:**
+      - **Redirects:** RPC requests refuse redirects (`redirect: 'error'`). A redirected write is `outcome_unknown`, and a redirected read is `profile_unavailable`. Exactly one request is made, and nothing reaches the redirect's destination. This is checked with the real Node `fetch` against two fictional local servers (`tests/profile-rpc-redirect.spec.ts`; the unit suite has no network), with a control proving the rig would detect a follow.
+      - **Reset consistency:** a committed reset must name a generation different from the requested one; otherwise the answer is `outcome_unknown`, like a save whose revision isn't base + 1.
     - **Nonblocking, for later:**
+      - A missing-configuration integration test: today `profile_unconfigured` (503) is covered at the unit layer for every method (T-H2). Exercising it through the real stack needs a second app server started without `SUPABASE_SECRET_KEY`, which Playwright's single web server does not provide.
       - `parseStored` (browser storage) still checks only progress provenance. Switching it to the shared predicate would also refuse provider ledger facts on load: a stricter behavior change, deferred.
       - T-L1 is asserted at the unit layer only: browser tests can't read the test server's logs.
       - T-O2 and T-O3 local database variants are covered by unit stubs, not by raising the deadline in the test database.

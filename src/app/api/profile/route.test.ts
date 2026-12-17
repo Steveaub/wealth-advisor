@@ -3,6 +3,7 @@ import { emptyAppState } from '@/lib/state/contracts';
 import { documentOfSize } from '@/lib/state/fixtures/representative-documents';
 import { retirementAccepted } from '@/test/eval/starts';
 import type { AuthOutcome } from '@/lib/supabase/auth-outcome';
+import { redirectingFetch } from '@/test/redirecting-fetch';
 
 /**
  * The profile API contract (S3.2b spec §2.6, T-H1/T-H2 and the unit rows of §8). The route runs
@@ -384,6 +385,13 @@ describe('DELETE', () => {
     expect(body).toEqual({ outcome: 'committed', generation: NEW_GEN, revision: 5 });
     expect(rpc[0].body).toEqual({ p_user_id: USER, p_session_id: SESSION, p_generation: GEN });
   });
+  it('a committed answer that keeps the requested generation is outcome_unknown, never 200', async () => {
+    database(() => rows({ status: 'ok', generation: GEN, revision: 1 }));
+    const { res, body } = await call('DELETE', req('DELETE', { generation: GEN }));
+    expectContract(res, body, 503, 'outcome_unknown', 'unknown');
+    expect(body.basedOn).toEqual({ generation: GEN });
+    expect(rpc).toHaveLength(1);
+  });
   it('403 reauthenticate when the last sign-in is older than 10 minutes, before any RPC (T-A6)', async () => {
     auth.outcome = signedIn(11 * 60);
     const { res, body } = await call('DELETE', req('DELETE', { generation: GEN }));
@@ -427,6 +435,26 @@ describe('DELETE', () => {
     expectContract(res, body, status, code, 'not_committed');
     expect(rpc).toHaveLength(0);
   });
+});
+
+describe('a redirecting Data API', () => {
+  it.each([302, 307, 308])(
+    '%i: PUT and DELETE are outcome_unknown, GET profile_unavailable; one request each, none followed',
+    async (status) => {
+      const stub = redirectingFetch(status);
+      vi.stubGlobal('fetch', stub.fetch);
+      let r = await call('PUT', req('PUT', save()));
+      expectContract(r.res, r.body, 503, 'outcome_unknown', 'unknown');
+      expect(r.body.basedOn).toEqual({ generation: GEN, revision: 3 });
+      r = await call('DELETE', req('DELETE', { generation: GEN }));
+      expectContract(r.res, r.body, 503, 'outcome_unknown', 'unknown');
+      r = await call('GET', req('GET'));
+      expectContract(r.res, r.body, 503, 'profile_unavailable', undefined, '2');
+      expect(stub.requests).toHaveLength(3);
+      expect(stub.requests.every((q) => q.url.startsWith('http://127.0.0.1:54321/'))).toBe(true);
+      expect(logs.join('\n')).not.toContain('sb_secret');
+    },
+  );
 });
 
 describe('authentication and configuration for every method (T-A1, T-H2)', () => {

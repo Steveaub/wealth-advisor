@@ -6,9 +6,11 @@ import {
   classifyReset,
   classifySave,
   readProfile,
+  resetProfile,
   saveProfile,
   type RpcAnswer,
 } from './profile-rpc.server';
+import { redirectingFetch } from '@/test/redirecting-fetch';
 
 const JSON_TYPE = 'application/json; charset=utf-8';
 const GEN = '0b6c6f7e-3f4a-4d55-9c1e-2a7b8c9d0e1f';
@@ -233,6 +235,53 @@ describe('the RPC client (T-O2, T-O3)', () => {
     });
   });
 
+  const answering = (body: unknown) =>
+    vi.fn(
+      async () => new Response(JSON.stringify(body), { headers: { 'content-type': JSON_TYPE } }),
+    );
+  const NEW_GEN = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+
+  it('a valid save is committed at base + 1', async () => {
+    vi.stubGlobal('fetch', answering([{ status: 'ok', revision: 4 }]));
+    expect(await saveProfile(config, who, { generation: GEN, revision: 3 }, {}, () => {})).toEqual({
+      outcome: 'committed',
+      revision: 4,
+    });
+  });
+
+  it('a valid reset is committed with a new generation', async () => {
+    vi.stubGlobal('fetch', answering([{ status: 'ok', generation: NEW_GEN, revision: 1 }]));
+    expect(await resetProfile(config, who, GEN, () => {})).toEqual({
+      outcome: 'committed',
+      generation: NEW_GEN,
+      revision: 1,
+    });
+  });
+
+  it('a committed reset that names the requested generation is not well-formed: unknown', async () => {
+    vi.stubGlobal('fetch', answering([{ status: 'ok', generation: GEN, revision: 1 }]));
+    let sent = false;
+    expect(await resetProfile(config, who, GEN, () => (sent = true))).toEqual({
+      outcome: 'unknown',
+    });
+    expect(sent).toBe(true);
+  });
+
+  it('every request refuses redirects', async () => {
+    const seen: RequestInit[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        seen.push(init);
+        return new Response('[]', { headers: { 'content-type': JSON_TYPE } });
+      }),
+    );
+    await readProfile(config, who);
+    await saveProfile(config, who, { generation: GEN, revision: 3 }, {}, () => {});
+    await resetProfile(config, who, GEN, () => {});
+    expect(seen.map((i) => i.redirect)).toEqual(['error', 'error', 'error']);
+  });
+
   it('sends exactly one fixed RPC with identity only from the caller, and the key only as headers', async () => {
     const seen: { url: string; init: RequestInit }[] = [];
     vi.stubGlobal(
@@ -251,4 +300,38 @@ describe('the RPC client (T-O2, T-O3)', () => {
     });
     expect(seen[0].url).not.toContain('sb_secret');
   });
+});
+
+describe('redirects are refused, never followed', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const who = { userId: '11111111-1111-4111-8111-111111111111', sessionId: GEN };
+  const config = {
+    url: 'http://127.0.0.1:54321',
+    secretKey: 'sb_secret_fictional_redirect_check',
+    rollbackEvidence: true,
+  };
+
+  it.each([301, 302, 303, 307, 308])(
+    '%i: one request each, none to the destination; writes are unknown, reads unavailable',
+    async (status) => {
+      const stub = redirectingFetch(status);
+      vi.stubGlobal('fetch', stub.fetch);
+      const sent: string[] = [];
+      expect(
+        await saveProfile(config, who, { generation: GEN, revision: 3 }, {}, () =>
+          sent.push('save'),
+        ),
+      ).toEqual({ outcome: 'unknown' });
+      expect(await resetProfile(config, who, GEN, () => sent.push('reset'))).toEqual({
+        outcome: 'unknown',
+      });
+      expect(await readProfile(config, who)).toEqual({ kind: 'unavailable' });
+      expect(sent).toEqual(['save', 'reset']);
+      expect(stub.requests.map((r) => r.url)).toEqual([
+        'http://127.0.0.1:54321/rest/v1/rpc/save_financial_profile',
+        'http://127.0.0.1:54321/rest/v1/rpc/reset_financial_profile',
+        'http://127.0.0.1:54321/rest/v1/rpc/get_financial_profile',
+      ]);
+    },
+  );
 });

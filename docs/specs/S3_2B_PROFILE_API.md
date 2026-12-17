@@ -153,12 +153,12 @@ Only **positive evidence** gives `committed` or `not_committed`. Everything else
 
 | Operation outcome | Exactly when |
 |---|---|
-| `committed` | HTTP 2xx from the Data API with exactly one well-formed row whose `status = 'ok'` and whose fields pass the response schema |
+| `committed` | HTTP 2xx from the Data API with exactly one well-formed row whose `status = 'ok'` and whose fields pass the response schema, and that is consistent with the request: a save's revision is the base revision + 1, and a reset's generation differs from the requested generation |
 | `not_committed`: **conflict** | well-formed row, `status = 'conflict'` (generation or revision not current, or no profile) |
 | `not_committed`: **session inactive** | well-formed row, `status = 'session_inactive'` |
 | `not_committed`: **never sent** | any guard, auth, validation, recent-auth or configuration failure, or an exception, before the RPC request was handed to `fetch` |
 | `not_committed`: **confirmed rollback** | **all** of the following hold: (a) the Data API answered; (b) with `Content-Type: application/json` and the HTTP status PostgREST uses for that code; (c) a body with exactly PostgREST's error fields (`code`, `message`, `details`, `hint`); (d) `code` is in the **evidence-backed allow-list** below |
-| `unknown` | everything else. This includes: the client timeout or another abort; network error or reset; any non-JSON or gateway answer (502, 503, 504 HTML or text); every `PGRST…` code (including `PGRST003`, conservatively); SQLSTATE classes `08`, `53`, `57P0x`, `58`, `XX`; any other or unexpected SQLSTATE; 2xx with zero, several or malformed rows; an unknown `status` value |
+| `unknown` | everything else. This includes: the client timeout or another abort; network error or reset; any redirect (3xx), which is never followed; any non-JSON or gateway answer (502, 503, 504 HTML or text); every `PGRST…` code (including `PGRST003`, conservatively); SQLSTATE classes `08`, `53`, `57P0x`, `58`, `XX`; any other or unexpected SQLSTATE; 2xx with zero, several or malformed rows; an unknown `status` value |
 
 **Evidence-backed allow-list.** A correctly shaped error is not, by itself, proof of rollback. A SQLSTATE is in the allow-list only when both of these hold:
 
@@ -177,6 +177,7 @@ The candidates are: `55P03` (lock timeout), `57014` (statement timeout), `23514`
 Notes:
 - A read (`GET`) failure of any kind is 503 `profile_unavailable` with no data. Reads have no outcome.
 - The server never retries a write, and never turns `unknown` into another outcome, with or without a later read.
+- **Redirects** (PR #88 review): every RPC request is sent with `redirect: 'error'`, so a 3xx answer is never followed. That keeps one request per operation and keeps the secret key from being sent to the redirect's destination. A redirect is a transport failure: `unknown` for a write (it was already sent) and `profile_unavailable` for a read.
 - **Cookies:** only `session_inactive` clears them. Authorization rejection (401) stays distinct from unavailability (503).
 
 ### 2.6 Complete response table
