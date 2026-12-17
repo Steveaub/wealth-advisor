@@ -7,8 +7,16 @@ import { holdsSensitive } from './persistence';
  * network, no storage. The server stores exactly the schema-parsed document it returns.
  */
 
-/** D3: the compact JSON form of an accepted document is at most 120 KiB. */
-export const MAX_DOCUMENT_BYTES = 120 * 1024;
+/**
+ * D3 (revised, December 17, 2026): the compact JSON form of the schema-parsed document that would
+ * be stored is at most 512 KiB. The database bounds its jsonb text at 1 MiB (defense in depth);
+ * jsonb's text form stays under twice the compact size.
+ */
+export const MAX_DOCUMENT_BYTES = 512 * 1024;
+
+/** UTF-8 bytes of a value's compact JSON form. */
+export const documentBytes = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value) ?? '').length;
 
 export type DocumentRefusal =
   | 'too_large'
@@ -46,23 +54,16 @@ export function holdsProviderFacts(s: ProviderShaped): boolean {
 }
 
 /**
- * Checks a document in the spec's order: size (writes only), version, schema, provider facts,
- * sensitive content, then the deterministic engine's load check (`derive` must not throw; its
- * results are discarded). The first failure wins; nothing is redacted or repaired.
+ * Checks a document in order: version, schema, size (writes only), provider facts, sensitive
+ * content, then the deterministic engine's load check (`derive` must not throw; its results are
+ * discarded). The size is measured on the schema-parsed document, exactly what would be stored;
+ * the request body itself is already bounded by the route. The first failure wins; nothing is
+ * redacted or repaired.
  */
 export function parseProfileDocument(
   raw: unknown,
   options: { checkSize?: boolean } = {},
 ): ParsedDocument {
-  if (options.checkSize ?? true) {
-    let size: number;
-    try {
-      size = new TextEncoder().encode(JSON.stringify(raw) ?? '').length;
-    } catch {
-      return { ok: false, code: 'invalid_document' };
-    }
-    if (size > MAX_DOCUMENT_BYTES) return { ok: false, code: 'too_large' };
-  }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     return { ok: false, code: 'invalid_document' };
   if ((raw as { schemaVersion?: unknown }).schemaVersion !== 1)
@@ -70,6 +71,8 @@ export function parseProfileDocument(
   const parsed = appStateSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, code: 'invalid_document' };
   const state = parsed.data;
+  if ((options.checkSize ?? true) && documentBytes(state) > MAX_DOCUMENT_BYTES)
+    return { ok: false, code: 'too_large' };
   if (holdsProviderFacts(state)) return { ok: false, code: 'provider_facts' };
   if (holdsSensitive(state)) return { ok: false, code: 'sensitive_content' };
   try {

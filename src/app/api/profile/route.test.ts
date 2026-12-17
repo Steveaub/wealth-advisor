@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyAppState } from '@/lib/state/contracts';
+import { documentOfSize } from '@/lib/state/fixtures/representative-documents';
 import { retirementAccepted } from '@/test/eval/starts';
 import type { AuthOutcome } from '@/lib/supabase/auth-outcome';
 
@@ -190,6 +191,12 @@ describe('PUT', () => {
       p_state: JSON.parse(JSON.stringify(doc)),
     });
   });
+  it('a parsed state of exactly 512 KiB inside a body under 576 KiB is sent to the database', async () => {
+    database(() => rows({ status: 'ok', revision: 4 }));
+    const { res, body } = await call('PUT', req('PUT', save(documentOfSize(512 * 1024))));
+    expectContract(res, body, 200, undefined, 'committed');
+    expect(rpc).toHaveLength(1);
+  });
   it('409 conflict', async () => {
     database(() => rows({ status: 'conflict', revision: null }));
     const { res, body } = await call('PUT', req('PUT', save()));
@@ -243,20 +250,20 @@ describe('PUT', () => {
         'json_required',
       ],
       [
-        'declared body over 132 KiB (T-V6)',
-        () => req('PUT', save(), { 'content-length': String(132 * 1024 + 1) }),
+        'declared body over 576 KiB (T-V6)',
+        () => req('PUT', save(), { 'content-length': String(576 * 1024 + 1) }),
         413,
         'too_large',
       ],
       [
-        'streamed body over 132 KiB (T-V6)',
-        () => req('PUT', `{"x":"${'y'.repeat(140 * 1024)}"}`, { 'content-length': null }),
+        'streamed body over 576 KiB (T-V6)',
+        () => req('PUT', `{"x":"${'y'.repeat(577 * 1024)}"}`, { 'content-length': null }),
         413,
         'too_large',
       ],
       [
-        'state over 120 KiB (T-V6)',
-        () => req('PUT', save({ ...retirementAccepted(), pad: 'x'.repeat(121 * 1024) })),
+        'parsed state one byte over 512 KiB (T-V6)',
+        () => req('PUT', save(documentOfSize(512 * 1024 + 1))),
         413,
         'too_large',
       ],

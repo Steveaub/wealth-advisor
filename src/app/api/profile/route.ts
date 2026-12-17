@@ -26,7 +26,8 @@ export const maxDuration = 30;
 
 /** Earliest time at which a re-read after an unknown outcome is meaningful. Proves nothing (D1). */
 export const RECHECK_AFTER_MS = 15_000;
-const BODY_CAP = { PUT: 132 * 1024, DELETE: 1024 } as const;
+/** D3 (revised): a 512 KiB document plus its envelope fits in 576 KiB; a reset body is tiny. */
+const BODY_CAP = { PUT: 576 * 1024, DELETE: 1024 } as const;
 const BODY_READ_MS = 3_000;
 
 type Method = 'GET' | 'PUT' | 'DELETE';

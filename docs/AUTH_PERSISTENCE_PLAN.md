@@ -163,17 +163,13 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
       - unit: the document refusal matrix; semantic equality; every §2.5 classifier row with rollback evidence on and off; every §2.6 contract row for each method; configuration (T-H2); the static access boundary (T-A9);
       - integration: T-O6;
       - Playwright: lifecycle, conflicts, two-account isolation, revocation, held-lock reads and writes with a concurrent same-session refresh, an unreadable stored document, and sizes. These are T-A1, T-A5, T-A7, T-P1–T-P3, T-C1–T-C4, T-S1, T-D2, T-D3, T-R1, T-R2, T-V6, T-V9, T-V10 and T-E1.
-    - **D3 condition not met (founder decision pending).** T-V9 measured these sizes (compact / `jsonb` bytes):
-
-      | Document | Compact | `jsonb` |
-      |---|---|---|
-      | Demo journeys | 4,886–7,166 | 5,294–7,754 |
-      | Heavy realistic, as specified | 232,133 | 248,182 |
-      | Schema maximum | 492,796 | 529,038 |
-
-      - The heavy document is over the 120 KiB cap, so it is refused with 413.
-      - Its 1,000 audit events alone are about 100 KB.
-      - The cap is not raised here (spec §4).
+    - **Revised D3** (founder decision, December 17, 2026):
+      - **Limits:** 512 KiB per schema-parsed document (measured on what would be stored), 576 KiB per request body, and 1 MiB of `jsonb` per stored document. The last is set by migration `20261217000000_profile_document_size.sql`, applied locally only.
+      - **Audit history:** the 1,000-entry limit is kept, and history is never truncated to fit.
+      - **Why:** the first T-V9 run refused the heavy realistic profile (232,133 bytes compact, 248,182 `jsonb`) under the original 120 KiB cap. About 100 KB of it was the 1,000 audit events.
+      - **Now:** it is accepted with 2.26× compact and 4.2× `jsonb` headroom. A document of exactly 512 KiB is accepted (540,335 bytes `jsonb`), and one byte more gives 413.
+      - **Performance:** validation takes about 5 ms at 512 KiB. Real save and read round trips take ≤ 74 ms.
+      - Measurements are in spec §4.
     - **Nonblocking, for later:**
       - `parseStored` (browser storage) still checks only progress provenance. Switching it to the shared predicate would also refuse provider ledger facts on load: a stricter behavior change, deferred.
       - T-L1 is asserted at the unit layer only: browser tests can't read the test server's logs.

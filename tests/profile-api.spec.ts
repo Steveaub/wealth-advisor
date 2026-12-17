@@ -2,10 +2,11 @@ import { expect, test, type Page } from '@playwright/test';
 import { emptyAppState } from '../src/lib/state/contracts';
 import {
   demoJourneyDocuments,
+  documentOfSize,
   heavyRealisticDocument,
   schemaMaximumDocument,
 } from '../src/lib/state/fixtures/representative-documents';
-import { sameDocument } from '../src/lib/state/profile-document';
+import { documentBytes, sameDocument } from '../src/lib/state/profile-document';
 import { emergencyAccepted, retirementAccepted } from '../src/test/eval/starts';
 import {
   createConfirmedUser,
@@ -266,34 +267,62 @@ test('T-V10: a stored document this version cannot open is refused, and the row 
   expect(profileRow(email)).toBe(row);
 });
 
-test('T-V6, T-V9: size limits through the real stack, and the representative document sizes', async ({
+test('T-V6, T-V9 (revised D3): sizes, boundaries and real round trips through the stack', async ({
   page,
 }) => {
+  test.slow();
   const { email, api } = await signedIn(page, 'profile-size');
   const { generation } = (await api.get()).body as Loaded;
-  const sizes: Record<string, { compact: number; jsonb: number }> = {};
+  let { revision } = (await api.get()).body as Loaded;
+  const KiB = 1024;
   const documents = {
     ...demoJourneyDocuments(),
     heavyRealistic: heavyRealisticDocument(),
     schemaMaximum: schemaMaximumDocument(),
+    atLimit: documentOfSize(512 * KiB),
   };
+  const sizes: Record<string, { compact: number; jsonb: number }> = {};
   for (const [name, doc] of Object.entries(documents))
-    sizes[name] = {
-      compact: new TextEncoder().encode(JSON.stringify(doc)).length,
-      jsonb: jsonbSize(doc),
-    };
+    sizes[name] = { compact: documentBytes(doc), jsonb: jsonbSize(doc) };
   test.info().annotations.push({ type: 'T-V9 sizes (bytes)', description: JSON.stringify(sizes) });
   console.log('T-V9 sizes (bytes):', JSON.stringify(sizes));
-  for (const name of Object.keys(demoJourneyDocuments()))
-    expect(sizes[name].jsonb, name).toBeLessThan((256 * 1024) / 2);
 
-  // The heavy and maximum documents are refused with 413 before the database (D3 pending).
-  const row = profileRow(email);
-  for (const name of ['heavyRealistic', 'schemaMaximum'] as const) {
-    const res = await api.put({ generation, revision: 1, state: documents[name] });
-    expect(res.status, name).toBe(413);
-    expect(res.body).toMatchObject({ code: 'too_large', outcome: 'not_committed' });
+  // 2x headroom for the demo journeys and the heavy realistic profile, in both measures.
+  for (const name of [...Object.keys(demoJourneyDocuments()), 'heavyRealistic']) {
+    expect(sizes[name].compact, name).toBeLessThanOrEqual((512 * KiB) / 2);
+    expect(sizes[name].jsonb, name).toBeLessThanOrEqual((1024 * KiB) / 2);
   }
+  // Any accepted document's jsonb text is under the database's 1 MiB constraint.
+  for (const [name, { jsonb }] of Object.entries(sizes))
+    expect(jsonb, name).toBeLessThan(1024 * KiB);
+
+  // Real round trips: each is saved, read back as the same document, within the budgets
+  // (2.5 s server deadline, 4 s client timeout; the whole request well under maxDuration).
+  const timings: Record<string, { put: number; get: number }> = {};
+  for (const name of ['heavyRealistic', 'schemaMaximum', 'atLimit'] as const) {
+    const saved = await api.put({ generation, revision, state: documents[name] });
+    expect(saved.status, name).toBe(200);
+    expect(saved.body).toEqual({ outcome: 'committed', generation, revision: revision + 1 });
+    revision += 1;
+    const read = await api.get();
+    expect(read.status, name).toBe(200);
+    expect((read.body as Loaded).revision).toBe(revision);
+    expect(sameDocument((read.body as Loaded).state, documents[name]), name).toBe(true);
+    timings[name] = { put: saved.ms, get: read.ms };
+    expect(saved.ms, name).toBeLessThan(4_000);
+    expect(read.ms, name).toBeLessThan(4_000);
+  }
+  test.info().annotations.push({ type: 'round trips (ms)', description: JSON.stringify(timings) });
+  console.log('round trips (ms):', JSON.stringify(timings));
+
+  // Boundaries: one byte over the parsed-document limit, and bodies over their caps, are refused
+  // before the database; nothing changes.
+  const row = profileRow(email);
+  const over = await api.put({ generation, revision, state: documentOfSize(512 * KiB + 1) });
+  expect(over.status).toBe(413);
+  expect(over.body).toMatchObject({ code: 'too_large', outcome: 'not_committed' });
+  const bigBody = await api.put({ generation, revision, state: { pad: 'x'.repeat(577 * KiB) } });
+  expect(bigBody.status).toBe(413);
   const del = await api.delete({ generation, padding: 'x'.repeat(2048) });
   expect(del.status).toBe(413);
   expect(profileRow(email)).toBe(row);

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { emptyAppState, type AppState } from './contracts';
 import {
   demoJourneyDocuments,
+  documentOfSize,
   heavyRealisticDocument,
   schemaMaximumDocument,
 } from './fixtures/representative-documents';
 import {
   MAX_DOCUMENT_BYTES,
+  documentBytes,
   holdsProviderFacts,
   parseProfileDocument,
   sameDocument,
@@ -68,11 +70,6 @@ describe('parseProfileDocument: the refusal matrix (T-V2–T-V7)', () => {
       'key-shaped text in a goal name (T-V5)',
       { ...base, goals: [{ ...base.goals[0], name: 'sk-live-0123456789abcdefghijklmnop' }] },
       'sensitive_content',
-    ],
-    [
-      'state over 120 KiB (T-V6)',
-      { ...base, padding: 'x'.repeat(MAX_DOCUMENT_BYTES) },
-      'too_large',
     ],
   ];
   it.each(cases)('%s', (_, doc, expected) => {
@@ -159,7 +156,44 @@ describe('sameDocument: semantic equality (T-E1)', () => {
   });
 });
 
-describe('representative documents (T-V9, D3 condition)', () => {
+describe('size limit on the schema-parsed document (revised D3, T-V6)', () => {
+  it('is 512 KiB', () => expect(MAX_DOCUMENT_BYTES).toBe(512 * 1024));
+
+  it('a parsed document of exactly 512 KiB is accepted; one byte more is refused', () => {
+    const atLimit = documentOfSize(MAX_DOCUMENT_BYTES);
+    expect(documentBytes(atLimit)).toBe(MAX_DOCUMENT_BYTES);
+    expect(parseProfileDocument(atLimit)).toMatchObject({ ok: true });
+    const over = documentOfSize(MAX_DOCUMENT_BYTES + 1);
+    expect(documentBytes(over)).toBe(MAX_DOCUMENT_BYTES + 1);
+    expect(parseProfileDocument(over)).toEqual({ ok: false, code: 'too_large' });
+  });
+
+  it('measures what would be stored: defaults the schema adds count toward the limit', () => {
+    const doc = documentOfSize(MAX_DOCUMENT_BYTES) as Partial<AppState>;
+    // Omit two defaulted keys, then pad the raw input back up to exactly the limit.
+    delete doc.goalRevisions;
+    delete doc.goalChanges;
+    const raw = clone(doc);
+    raw.events![raw.events!.length - 1].id += 'e'.repeat(MAX_DOCUMENT_BYTES - documentBytes(raw));
+    expect(documentBytes(raw)).toBe(MAX_DOCUMENT_BYTES);
+    // Parsing restores "goalRevisions":[] and "goalChanges":[], so the stored form is larger.
+    expect(parseProfileDocument(raw)).toEqual({ ok: false, code: 'too_large' });
+  });
+
+  it('validates a document at the limit quickly (validation performance)', () => {
+    const doc = documentOfSize(MAX_DOCUMENT_BYTES);
+    parseProfileDocument(doc); // warm-up
+    const runs = 5;
+    const started = performance.now();
+    for (let i = 0; i < runs; i++) expect(parseProfileDocument(doc).ok).toBe(true);
+    const ms = (performance.now() - started) / runs;
+    console.info(`validation of a ${MAX_DOCUMENT_BYTES}-byte document: ${ms.toFixed(1)} ms`);
+    // Well inside the route's budget: body read 3 s, RPC 4 s, maxDuration 30 s.
+    expect(ms).toBeLessThan(1_000);
+  });
+});
+
+describe('representative documents (T-V9, revised D3 condition)', () => {
   const documents = {
     ...demoJourneyDocuments(),
     heavyRealistic: heavyRealisticDocument(),
@@ -172,29 +206,17 @@ describe('representative documents (T-V9, D3 condition)', () => {
     for (const doc of Object.values(documents)) expect(sameDocument(doc, doc)).toBe(true);
   });
 
-  it('(a) the demo journeys fit with at least 2x headroom', () => {
-    for (const [name, doc] of Object.entries(demoJourneyDocuments())) {
-      expect(size(doc), name).toBeLessThanOrEqual(MAX_DOCUMENT_BYTES / 2);
-      expect(parseProfileDocument(doc), name).toMatchObject({ ok: true });
+  it('(a) the demo journeys and (b) the heavy realistic profile fit with at least 2x headroom', () => {
+    for (const name of [...Object.keys(demoJourneyDocuments()), 'heavyRealistic']) {
+      expect(sizes[name], name).toBeLessThanOrEqual(MAX_DOCUMENT_BYTES / 2);
+      expect(parseProfileDocument(documents[name as keyof typeof documents]), name).toMatchObject({
+        ok: true,
+      });
     }
   });
 
-  it('(c) the schema-maximum document is refused as too large, before any database work', () => {
-    expect(sizes.schemaMaximum).toBeGreaterThan(MAX_DOCUMENT_BYTES);
-    expect(parseProfileDocument(documents.schemaMaximum)).toEqual({
-      ok: false,
-      code: 'too_large',
-    });
-  });
-
-  // D3 CONDITION NOT MET (founder decision pending): the spec's heavy realistic document is
-  // larger than the 120 KiB cap, so it is refused. The cap is not raised here (spec §4: "it is
-  // not silently raised"). This test records the measured fact; see the PR's blocker section.
-  it('(b) heavy realistic: measured over the cap, so currently refused (D3 decision pending)', () => {
-    expect(sizes.heavyRealistic).toBeGreaterThan(MAX_DOCUMENT_BYTES);
-    expect(parseProfileDocument(documents.heavyRealistic)).toEqual({
-      ok: false,
-      code: 'too_large',
-    });
+  it('(c) the schema-maximum document is under the limit and accepted (no headroom required)', () => {
+    expect(sizes.schemaMaximum).toBeLessThanOrEqual(MAX_DOCUMENT_BYTES);
+    expect(parseProfileDocument(documents.schemaMaximum)).toMatchObject({ ok: true });
   });
 });

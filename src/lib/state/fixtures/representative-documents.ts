@@ -118,3 +118,23 @@ export const schemaMaximumDocument = () =>
     },
     'm',
   );
+
+/**
+ * A schema-valid document whose schema-parsed compact JSON is exactly `bytes` long: the heavy
+ * realistic document with one audit event whose (unbounded) id is padded to the exact length.
+ */
+export function documentOfSize(bytes: number): AppState {
+  const base = heavyRealisticDocument();
+  const withId = (id: string) =>
+    appStateSchema.parse({
+      ...base,
+      events: [
+        ...base.events.slice(0, -1),
+        { id, at: '2026-11-02T12:00:00.000Z', type: 'mode_changed' as const },
+      ],
+    });
+  const size = (d: AppState) => new TextEncoder().encode(JSON.stringify(d)).length;
+  const one = size(withId('e'));
+  if (bytes < one) throw new Error(`documentOfSize: smallest is ${one} bytes`);
+  return withId('e'.repeat(bytes - one + 1));
+}

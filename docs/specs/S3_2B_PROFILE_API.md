@@ -2,7 +2,7 @@
 
 **Status:**
 - **Revision 3** (December 16, 2026). It incorporates the founder's decisions on D1–D7 (§9), the corrections from ChatGPT's review of revision 1, and the final contract corrections from its review of revision 2 (both listed in §11). The architecture, D1–D7 and the two-PR split are approved.
-- **Implementation:** S3.2b-1 is merged (PR #87). S3.2b-2 is implemented on its PR branch. The D3 condition is **not met** (T-V9; see AUTH_PERSISTENCE_PLAN.md, "S3.2b-2 as built"); that is a founder decision.
+- **Implementation:** S3.2b-1 is merged (PR #87). S3.2b-2 is implemented on its PR branch (PR #88). **D3 was revised on December 17, 2026** (§9): the first measurement showed that the heavy realistic profile did not fit 120 KiB. The limits are now 512 KiB per document, 576 KiB per request body and 1 MiB of `jsonb`, and T-V9 passes with them.
 - Implementation is split into two PRs (§10):
   - **S3.2b-1:** authentication response budgets and database execution deadlines;
   - **S3.2b-2:** the profile API, validation, outcome classification and acceptance tests.
@@ -80,7 +80,7 @@ browser ──HTTPS──▶ proxy.ts (S2 typed outcome + S3.2b-1 budget; 401/50
 2. **Guards** for `PUT` and `DELETE`:
    - `isSameOriginRequest`: the `Origin` must exactly equal the trusted origin, otherwise 403;
    - `Content-Type: application/json`, otherwise 415;
-   - a declared `Content-Length` over the method's body cap (132 KiB for `PUT`, 1 KiB for `DELETE`) gives 413; a streamed body over the cap is refused the same way;
+   - a declared `Content-Length` over the method's body cap (576 KiB for `PUT`, 1 KiB for `DELETE`) gives 413; a streamed body over the cap is refused the same way;
    - a missing or invalid `SUPABASE_SECRET_KEY` gives 503 `profile_unconfigured` before any network or database call (`not_committed` for writes).
 
    `GET` has no body and no side effect other than first-read initialization. Its response is never cacheable.
@@ -287,7 +287,7 @@ The setting applies only to Data API requests that PostgREST makes as `service_r
 |---|---|
 | Proxy auth phase | 8.0 s |
 | Handler auth phase | 8.0 s (normally ≈ 0) |
-| Body read (`readText`, called with 3 s) + validation (measured in tests; expected < 100 ms at 120 KiB) | ≈ 3.1 s |
+| Body read (`readText`, called with 3 s) + validation (measured: about 5 ms for a 512 KiB document) | ≈ 3.1 s |
 | One RPC (client timeout) | 4.0 s |
 | Response | < 0.5 s |
 | **Total** | **≈ 23.6 s** under `maxDuration = 30`, a margin of ≈ 6 s |
@@ -318,18 +318,18 @@ The server performs **no financial calculation and no AI call**. `derive()` is u
 
 `parseProfileDocument(raw: unknown)` is a new pure function in `src/lib/state/profile-document.ts`. It reuses existing code and checks, in order:
 
-1. **Size.**
-   - The body is read with `readText(stream, cap, 3000)` (`src/lib/intake/http.ts`), with a cap of 132 KiB for `PUT` and 1 KiB for `DELETE`. A declared `Content-Length` over the cap is refused before reading.
-   - Then `Buffer.byteLength(JSON.stringify(parsedState)) ≤ 120 KiB` (D3), otherwise 413 `too_large`.
-   - `jsonb`'s text form adds at most one space per `:` or `,`, so it stays under twice the compact size, below the table's 256 KiB `state_size` constraint. That constraint remains defense in depth; a violation is `23514`, a confirmed rollback.
+1. **Request size** (before parsing): the body is read with `readText(stream, cap, 3000)` (`src/lib/intake/http.ts`), with a cap of **576 KiB** for `PUT` and 1 KiB for `DELETE`. A declared `Content-Length` over the cap is refused before reading. Otherwise 413 `too_large`.
 2. **Version:** `schemaVersion === 1`, otherwise 422 `unsupported_schema`.
 3. **Schema:** `appStateSchema.safeParse` (strict), otherwise 422 `invalid_document`.
+3a. **Document size (revised D3):** the UTF-8 length of `JSON.stringify(parsedState)`, the schema-parsed document that would be stored (with defaults applied), must be **≤ 512 KiB**, otherwise 413 `too_large`.
+   - `jsonb`'s text form adds at most one space per `:` or `,`, so it stays under twice the compact size: under the table's **1 MiB** `state_size` constraint (migration `20261217000000_profile_document_size.sql`).
+   - That constraint remains defense in depth; a violation is `23514`, a confirmed rollback.
 4. **Provider facts (#73):** one shared predicate, extracted from `advisorStateSchema` and `parseStored` with no behavior change and mirroring the table's `no_provider_facts` check. Otherwise 422 `provider_facts`.
 5. **Sensitive content:** `holdsSensitive(state)` (`persistence.ts`), otherwise 422 `sensitive_content`. The server refuses and never redacts. Refused content is never logged.
 6. **Turns:** already bounded by the schema (≤ 12 turns, ≤ 1,800 characters each). The client minimizes them before sending.
 7. **Engine load check (D4):** `derive(state)` must return without throwing, otherwise 422 `engine_rejected`. `derive` uses no clock and no randomness.
 
-**Reading.** `GET` runs steps 2–5 and 7 on the stored document. A failure gives 503 `profile_unreadable` with no data (D5, fail-closed). The stored row is left untouched for a later version or for support.
+**Reading.** `GET` runs steps 2–5 and 7, without 3a, on the stored document. A failure gives 503 `profile_unreadable` with no data (D5, fail-closed). The stored row is left untouched for a later version or for support.
 
 **Representative document testing (D3 condition), test T-V9.** S3.2b-2 adds fixtures built only from fictional data:
 - (a) the existing demo journeys' final documents;
@@ -337,11 +337,22 @@ The server performs **no financial calculation and no AI call**. `derive()` is u
 - (c) a document at every schema maximum.
 
 The test records each one's compact and `jsonb` sizes. Pass criteria:
-- (a) and (b) are accepted with at least 2× headroom under 120 KiB;
-- (c), if over 120 KiB, is refused with 413 and never reaches the database;
-- no accepted document violates the 256 KiB constraint.
+- (a) and (b) are accepted with at least 2× headroom, both under 512 KiB compact and under 1 MiB `jsonb`;
+- (c), if over 512 KiB, is refused with 413 and never reaches the database;
+- no accepted document violates the 1 MiB constraint.
 
 If (b) does not fit with that headroom, implementation stops and the cap is brought back to the founder. It is not silently raised.
+
+**Measured** (T-V9, local stack, bytes):
+
+| Document | Compact | `jsonb` | Result |
+|---|---|---|---|
+| Demo journeys | 4,886–7,166 | 5,294–7,754 | accepted |
+| (b) Heavy realistic | 232,133 | 248,182 | accepted: 2.26× compact headroom, 4.2× `jsonb` headroom |
+| (c) Schema maximum | 492,796 | 529,038 | accepted (under the limit; no headroom required) |
+| Exactly 512 KiB parsed | 524,288 | 540,335 | accepted; one byte more gives 413 |
+
+Real round trips through the route and database (save, then read back as the same document) take ≤ 74 ms for each of the last three documents, well inside the 2.5 s database deadline and the 4 s client timeout. The first measurement, against the original 120 KiB cap, refused (b); that led to the revised D3.
 
 ---
 
@@ -481,7 +492,7 @@ No client or UI file changes in either PR.
 | T-V3 | 2 | Validation | Unknown key in `state` | 422 `invalid_document` | U |
 | T-V4 | 2 | Validation | Provider-imported fact; provider-verified progress | 422 `provider_facts` (DB check as backstop) | U, D |
 | T-V5 | 2 | Validation | SSN-, card- or key-shaped string anywhere | 422 `sensitive_content`; never stored or logged | U |
-| T-V6 | 2 | Validation | `PUT`: declared or streamed body > 132 KiB, and state > 120 KiB. `DELETE`: declared or streamed body > 1 KiB | 413 `too_large` with `not_committed`, before the RPC | U, I |
+| T-V6 | 2 | Validation | `PUT`: declared or streamed body > 576 KiB, and parsed state > 512 KiB (one byte over; exactly 512 KiB is accepted). `DELETE`: declared or streamed body > 1 KiB | 413 `too_large` with `not_committed`, before the RPC | U, I |
 | T-V7 | 2 | Validation | Document `derive()` throws on | 422 `engine_rejected` | U |
 | T-V8 | 2 | Validation | Wrong content type | 415 | U |
 | T-V9 | 2 | Validation (D3) | Representative fixtures (§4) | sizes recorded; pass criteria met | U, D |
@@ -499,7 +510,7 @@ No client or UI file changes in either PR.
 |---|---|---|
 | D1 | **Approved:** numeric budgets (Auth 6 s per token attempt, 3 s for other calls, 8 s per phase; database 2.5 s server-side, 4 s client; `maxDuration` 30 s; re-check interval 15 s) | The 15 s interval is **not** proof that an unanswered write rolled back. It is only the earliest meaningful re-check (§3.2, §5). |
 | D2 | **Approved:** role-level `statement_timeout` on `service_role` | Hosted application needs its own approval (H3). |
-| D3 | **Approved:** 120 KiB document cap | Subject to representative document testing (T-V9, §4). |
+| D3 | **Revised December 17, 2026:** 512 KiB per schema-parsed document, 576 KiB per request body, 1 MiB of `jsonb` per stored document; the 1,000-entry audit history limit is kept. (Originally approved December 16 at 120 KiB, subject to T-V9, which the heavy realistic profile failed at 232,133 bytes.) | Audit history is not truncated to fit a limit. The database constraint is raised by a narrowly scoped migration, applied locally only; hosted needs separate approval. |
 | D4 | **Approved:** deterministic engine load validation | `derive()` pass or fail only; no stored computations. |
 | D5 | **Approved:** fail-closed handling of unreadable stored profiles | 503 `profile_unreadable`, no data, row untouched. |
 | D6 | **Deferred:** distributed rate limiting | Required before any external user access. |
@@ -512,7 +523,7 @@ No client or UI file changes in either PR.
 - **R4.** Abandoned auth-js retries make no network calls after the deadline, but may hold timers in a warm instance for up to 30 s. This is harmless.
 - **R5.** HS256 on hosted adds one Auth round trip per phase. It fits within the budget.
 - **R6 (D6).** There is no server-side write rate limit until before external users.
-- **R7.** The size bound relies on `jsonb` text expansion being under 2×, backed by the 256 KiB constraint and T-V9.
+- **R7.** The size bound relies on `jsonb` text expansion being under 2×, backed by the 1 MiB constraint and T-V9 (measured expansion: about 1.03–1.08×).
 - **R8.** After an interrupted refresh, session recovery is best-effort. Auth may refuse the old token, which ends the session; the person signs in again and loses no stored data.
 - **R9.** Until H3 is recorded for a configuration, every database error on a write there is `unknown` (§2.5). The customer is asked to re-check more often than strictly necessary; this is accepted.
 

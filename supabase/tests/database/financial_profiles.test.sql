@@ -407,8 +407,8 @@ select throws_ok(
 );
 select throws_ok(
   $$ select * from public.save_financial_profile('11111111-1111-4111-8111-111111111111', 'a1000000-0000-4000-8000-000000000001', pg_temp.kept('alice_g1'), 3,
-       pg_temp.doc(jsonb_build_object('pad', repeat('x', 262144)))) $$,
-  '23514', null, 'an oversized document is refused'
+       pg_temp.doc(jsonb_build_object('pad', repeat('x', 1048576)))) $$,
+  '23514', null, 'a document over 1 MiB (jsonb text) is refused'
 );
 select ok(
   pg_temp.note('11111111-1111-4111-8111-111111111111') = 'writer-1' and pg_temp.rev('11111111-1111-4111-8111-111111111111') = 3,
