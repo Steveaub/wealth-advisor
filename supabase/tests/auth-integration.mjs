@@ -8,6 +8,7 @@
 // operation-first races in which the real Auth server's own statement waits (proven with
 // pg_blocking_pids) until the profile operation commits.
 import { execFileSync, spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 const DB = process.env.SUPABASE_DB_CONTAINER ?? 'supabase_db_wealth-advisor';
 const env = Object.fromEntries(
@@ -557,6 +558,103 @@ try {
       "deadline: it is cancelled at about 2.5 s, not the login role's 8 s",
       slow.ms >= 2400 && slow.ms < 3500,
       true,
+    );
+  }
+
+  // S3.2b-2 (T-O6): evidence for the confirmed-rollback allow-list. Each candidate SQLSTATE is
+  // triggered through the real Data API exactly as the route calls it (the sb_secret_ key, one
+  // RPC request), and a separate connection then shows the profile row (generation, revision,
+  // state) unchanged. The allow-list the app uses is read from the same file, so a code that is
+  // not reproduced here cannot stay in it. 42501 (the RPCs' bookkeeping trigger) cannot be reached
+  // through the route's calls at all, so it is not in the list.
+  {
+    const evidence = JSON.parse(readFileSync('src/lib/supabase/rollback-evidence.json', 'utf8'));
+    const SECRET = env.SECRET_KEY;
+    const EMPTY = JSON.parse(sql('select public.financial_profiles_empty_state()::text;'));
+    const u = await createUser('evidence');
+    const s = await signIn(u);
+    const call = (name, args) =>
+      fetch(`${API}/rest/v1/rpc/${name}`, {
+        method: 'POST',
+        headers: {
+          ...json,
+          Accept: 'application/json',
+          apikey: SECRET,
+          Authorization: `Bearer ${SECRET}`,
+        },
+        body: JSON.stringify(args),
+      }).then(async (r) => ({
+        status: r.status,
+        type: r.headers.get('content-type') ?? '',
+        body: await r.json().catch(() => null),
+      }));
+    const first = await call('get_financial_profile', {
+      p_user_id: s.user,
+      p_session_id: s.session,
+    });
+    const generation = first.body?.[0]?.generation;
+    const row = () =>
+      sql(
+        `select generation || ' ' || revision || ' ' || md5(state::text) from public.financial_profiles where user_id = '${s.user}';`,
+      );
+    const before = row();
+    const save = (extra = {}) =>
+      call('save_financial_profile', {
+        p_user_id: s.user,
+        p_session_id: s.session,
+        p_generation: generation,
+        p_expected_revision: 1,
+        p_state: EMPTY,
+        ...extra,
+      });
+    const reproduced = [];
+    const record = (code, r) => {
+      const shape = `${r.status} ${r.body?.code} ${Object.keys(r.body ?? {})
+        .sort()
+        .join(',')} ${/^application\/json/.test(r.type)}`;
+      check(
+        `rollback evidence ${code}: a well-formed PostgREST error at HTTP ${evidence[code]}`,
+        shape,
+        `${evidence[code]} ${code} code,details,hint,message true`,
+      );
+      check(`rollback evidence ${code}: the profile row is unchanged`, row(), before);
+      if (shape.startsWith(`${evidence[code]} ${code} `)) reproduced.push(code);
+    };
+    record('22023', await save({ p_generation: null }));
+    record('22P02', await save({ p_generation: 'not-a-uuid' }));
+    record('23514', await save({ p_state: { ...EMPTY, schemaVersion: 2 } }));
+    {
+      // 55P03: the profile row is held longer than the RPCs' 2 s lock_timeout.
+      const held = new HeldSession();
+      await held.run(
+        `begin; select 1 from public.financial_profiles where user_id = '${s.user}' for update;`,
+      );
+      const r = await save();
+      await held.run('rollback;');
+      held.close();
+      record('55P03', r);
+    }
+    {
+      // 57014: two lock waits, each under the 2 s lock_timeout, together past the 2.5 s deadline.
+      const holdUser = new HeldSession();
+      const holdRow = new HeldSession();
+      await holdUser.run(`begin; select 1 from auth.users where id = '${s.user}' for update;`);
+      await holdRow.run(
+        `begin; select 1 from public.financial_profiles where user_id = '${s.user}' for update;`,
+      );
+      const pending = save();
+      await sleep(1500);
+      await holdUser.run('rollback;');
+      const r = await pending;
+      await holdRow.run('rollback;');
+      holdUser.close();
+      holdRow.close();
+      record('57014', r);
+    }
+    check(
+      'rollback evidence: every allow-listed code was reproduced, and nothing else is listed',
+      JSON.stringify(Object.keys(evidence).sort()),
+      JSON.stringify(reproduced.sort()),
     );
   }
 } finally {

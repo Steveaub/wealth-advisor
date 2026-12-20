@@ -143,6 +143,41 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
       - Playwright with new fault-proxy `hold` and `withhold-once` faults (T-B1, T-B4, T-B5).
     - **Observed local provider behavior** (Auth v2.199.0, recorded rather than assumed): when the first refresh reached Auth and its answer was lost, the SDK's second attempt in the same phase recovered the session (≈ 6.3 s). The old refresh token was still accepted immediately and 12 s later. The design does not rely on either behavior.
     - Known noise: auth-js logs unrecognized Auth API errors from a server client's initial session load with `console.error`, including the budget answers (fixed message, status and code only; no tokens).
+  - **S3.2b-2 as built** (requirements 1–6; local only; the route is not called by any UI until S3.3):
+    - **Files:**
+      - `src/app/api/profile/route.ts`: `GET`, `PUT` and `DELETE` per spec §2. `POST` and `PATCH` get 405.
+      - `messages.ts`: the fixed §2.6 texts.
+      - `src/lib/supabase/profile-rpc.server.ts`: the only database client. It makes one request to one of the three RPCs, with a 4 s client timeout, and classifies the result per §2.5.
+      - `src/lib/state/profile-document.ts`: `parseProfileDocument`, `sameDocument` and the shared provider-fact predicate.
+      - `profileApiConfig()` in `config.ts`.
+    - **Rollback allow-list:**
+      - `22023`, `22P02`, `23514`, `55P03` and `57014`, each with its measured PostgREST HTTP status, in `src/lib/supabase/rollback-evidence.json`.
+      - Every code is reproduced through the real Data API with the row unchanged (T-O6, `auth-integration.mjs`).
+      - `42501` was removed: the route's calls cannot reach it.
+      - It applies only with `PROFILE_ROLLBACK_EVIDENCE=on`. That is set for the local test server only; hosted stays off until H3.
+    - **Proxy answers:**
+      - API 401s carry `code: "sign_in_required"`;
+      - `PUT` and `DELETE` proxy answers carry `outcome: "not_committed"`;
+      - every proxy JSON answer sends `nosniff`.
+    - **Tests:**
+      - unit: the document refusal matrix; semantic equality; every §2.5 classifier row with rollback evidence on and off; every §2.6 contract row for each method; configuration (T-H2); the static access boundary (T-A9);
+      - integration: T-O6;
+      - Playwright: lifecycle, conflicts, two-account isolation, revocation, held-lock reads and writes with a concurrent same-session refresh, an unreadable stored document, and sizes. These are T-A1, T-A5, T-A7, T-P1–T-P3, T-C1–T-C4, T-S1, T-D2, T-D3, T-R1, T-R2, T-V6, T-V9, T-V10 and T-E1.
+    - **Revised D3** (founder decision, December 17, 2026):
+      - **Limits:** 512 KiB per schema-parsed document (measured on what would be stored), 576 KiB per request body, and 1 MiB of `jsonb` per stored document. The last is set by migration `20261217000000_profile_document_size.sql`, applied locally only.
+      - **Audit history:** the 1,000-entry limit is kept, and history is never truncated to fit.
+      - **Why:** the first T-V9 run refused the heavy realistic profile (232,133 bytes compact, 248,182 `jsonb`) under the original 120 KiB cap. About 100 KB of it was the 1,000 audit events.
+      - **Now:** it is accepted with 2.26× compact and 4.2× `jsonb` headroom. A document of exactly 512 KiB is accepted (540,335 bytes `jsonb`), and one byte more gives 413.
+      - **Performance:** validation takes about 5 ms at 512 KiB. Real save and read round trips take ≤ 74 ms.
+      - Measurements are in spec §4.
+    - **PR #88 review corrections:**
+      - **Redirects:** RPC requests refuse redirects (`redirect: 'error'`). A redirected write is `outcome_unknown`, and a redirected read is `profile_unavailable`. Exactly one request is made, and nothing reaches the redirect's destination. This is checked with the real Node `fetch` against two fictional local servers (`tests/profile-rpc-redirect.spec.ts`; the unit suite has no network), with a control proving the rig would detect a follow.
+      - **Reset consistency:** a committed reset must name a generation different from the requested one; otherwise the answer is `outcome_unknown`, like a save whose revision isn't base + 1.
+    - **Nonblocking, for later:**
+      - A missing-configuration integration test: today `profile_unconfigured` (503) is covered at the unit layer for every method (T-H2). Exercising it through the real stack needs a second app server started without `SUPABASE_SECRET_KEY`, which Playwright's single web server does not provide.
+      - `parseStored` (browser storage) still checks only progress provenance. Switching it to the shared predicate would also refuse provider ledger facts on load: a stricter behavior change, deferred.
+      - T-L1 is asserted at the unit layer only: browser tests can't read the test server's logs.
+      - T-O2 and T-O3 local database variants are covered by unit stubs, not by raising the deadline in the test database.
   1. **Bounded database duration.** Every profile RPC call runs under an explicit overall deadline enforced outside the function: a per-request `statement_timeout` (or equivalent server-side setting for the role and connection the API uses) and a client-side request timeout, both shorter than Auth's 5 s same-session refresh retry window (target ≤ 3 s total). Two different things must not be confused:
      - **Database atomicity.** A transaction the database confirms as rolled back, including one cancelled by the server-side `statement_timeout` (`57014`), leaves no committed change and no partial write.
      - **Transport uncertainty.** A client-side request timeout, network failure or lost response says nothing about the transaction: it may have been rolled back, may never have started, or may have **fully committed**.
@@ -301,6 +336,7 @@ Storing the existing `AppState` as one validated document reuses `appStateSchema
 | `SUPABASE_URL` | server only (runtime) | S2 | Project URL. Not `NEXT_PUBLIC_`: the browser never calls Supabase. |
 | `SUPABASE_PUBLISHABLE_KEY` | server only (runtime) | S2 | `sb_publishable_…`; public by design and safe only because of RLS, but kept server-side since nothing in the browser needs it. A `sb_secret_` value here is refused. |
 | `APP_ORIGIN` | server only | S2 | Required on every deployment (exact public HTTPS origin); without it only loopback hosts are trusted and auth answers 503. |
+| `PROFILE_ROLLBACK_EVIDENCE` | server only | S3.2b-2 | `on` only where H3 is recorded (locally: the test server). Otherwise every database error on a profile write is `unknown`. Not set on any hosted project. |
 | `SUPABASE_SECRET_KEY` | server only | S3 | `sb_secret_…`; the server-only key for profile saves (`save_financial_profile`), deletes, account deletion (`auth.admin.deleteUser`) and, later, the token vault. Imported only from `server-only` modules. Never `NEXT_PUBLIC_`, never in tests' output. |
 | `PROVIDER_TOKEN_ENCRYPTION_KEY` | server only | S5 | 32 random bytes, base64. |
 

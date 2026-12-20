@@ -106,3 +106,34 @@ export function isSameOriginRequest(
   const trusted = trustedOrigin(host, configured);
   return Boolean(trusted && originHeader && originHeader === trusted.origin);
 }
+
+export interface ProfileApiConfig {
+  /** The Supabase project origin; only profile-rpc.server.ts builds Data API URLs from it. */
+  url: string;
+  /** Server-only privileged key; never logged, never sent anywhere but the Data API. */
+  secretKey: string;
+  /**
+   * Whether a well-formed, allow-listed database error on a write may be reported as a confirmed
+   * rollback (S3.2b spec §2.5). Off unless PROFILE_ROLLBACK_EVIDENCE=on, which is set only for a
+   * configuration whose evidence is recorded (H3; locally, the tests).
+   */
+  rollbackEvidence: boolean;
+}
+
+/**
+ * The profile API's database settings, or null when they are missing or invalid: the API then
+ * answers 503 `profile_unconfigured` before any network or database call. The key must be a
+ * Supabase secret key (`sb_secret_…`); anything else fails closed.
+ */
+export function profileApiConfig(
+  env: Record<string, string | undefined> = process.env,
+): ProfileApiConfig | null {
+  const auth = authConfig(env);
+  const secretKey = env.SUPABASE_SECRET_KEY?.trim();
+  if (!auth || !secretKey || !/^sb_secret_[A-Za-z0-9_-]+$/.test(secretKey)) return null;
+  return {
+    url: auth.url,
+    secretKey,
+    rollbackEvidence: env.PROFILE_ROLLBACK_EVIDENCE === 'on',
+  };
+}

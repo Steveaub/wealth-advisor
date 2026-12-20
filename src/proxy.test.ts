@@ -41,7 +41,36 @@ describe('proxy', () => {
     const api = await proxy(request('/api/advisor'));
     expect(api.status).toBe(401);
     expect(api.headers.get('cache-control')).toBe('no-store');
-    expect(await api.json()).toEqual({ error: 'Sign in required.' });
+    expect(await api.json()).toEqual({ error: 'Sign in required.', code: 'sign_in_required' });
+  });
+  it('S3.2b: proxy answers to API writes say the write never reached its handler', async () => {
+    configure();
+    for (const method of ['PUT', 'DELETE']) {
+      const write = new NextRequest('http://127.0.0.1:3000/api/profile', {
+        method,
+        headers: { host: '127.0.0.1:3000' },
+      });
+      const res = await proxy(write);
+      expect(res.status).toBe(401);
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(await res.json()).toEqual({
+        error: 'Sign in required.',
+        code: 'sign_in_required',
+        outcome: 'not_committed',
+      });
+    }
+    // Reads never carry an outcome.
+    expect(await (await proxy(request('/api/profile'))).json()).not.toHaveProperty('outcome');
+    // Unconfigured sign-in: 503, still not_committed for a write.
+    vi.stubEnv('SUPABASE_URL', '');
+    const res = await proxy(
+      new NextRequest('http://127.0.0.1:3000/api/profile', {
+        method: 'PUT',
+        headers: { host: '127.0.0.1:3000' },
+      }),
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ outcome: 'not_committed' });
   });
   it('redirects to the configured origin, never the request Host', async () => {
     configure();

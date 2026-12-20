@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { holdsProviderFacts } from '@/lib/state/profile-document';
 import { actionSchema, progressEntrySchema } from '@/lib/actions/contracts';
 import { financialFactSchema, isOpaqueRef } from '@/lib/profile/facts';
 import { goalSchema } from '@/lib/profile/goals';
@@ -31,15 +32,7 @@ export const advisorStateSchema = z
         ctx.addIssue({ code: 'custom', message: 'Identifiers must be opaque references' });
     // Nothing in the fictional demo is imported from or verified by a provider. State claiming
     // otherwise is not the app's, exactly as a saved session claiming it is refused on load.
-    if (
-      s.progress.some((p) => p.provenance === 'provider_verified') ||
-      s.ledger.some(
-        (f) =>
-          f.provenance === 'provider_verified' ||
-          f.proposedBy === 'provider' ||
-          f.source.kind === 'provider_import',
-      )
-    )
+    if (holdsProviderFacts(s))
       ctx.addIssue({ code: 'custom', message: 'Provider-verified records are not accepted' });
   });
 export type AdvisorState = z.infer<typeof advisorStateSchema>;

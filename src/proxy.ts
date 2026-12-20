@@ -30,9 +30,11 @@ export async function proxy(request: NextRequest) {
   const access = routeAccess(pathname);
   const config = authConfig();
   const origin = trustedOrigin(request.headers.get('host'));
+  // S3.2b §2.1: an API write the proxy answers never reached its handler, so it says so.
+  const write = isApiRoute(pathname) && (request.method === 'PUT' || request.method === 'DELETE');
   if (!config || !origin) {
     if (access === 'public') return NextResponse.next();
-    return unavailable(pathname, 'Sign-in is not configured for this deployment.');
+    return unavailable(pathname, 'Sign-in is not configured for this deployment.', false, write);
   }
 
   // Each attempt starts from the browser's cookies as sent and only records what the library
@@ -67,7 +69,7 @@ export async function proxy(request: NextRequest) {
   if (outcome.kind === 'unavailable') {
     // The session may still be valid: keep every cookie as it is and fail closed.
     if (access === 'public') return NextResponse.next();
-    return unavailable(pathname, SIGN_IN_UNCHECKED, true);
+    return unavailable(pathname, SIGN_IN_UNCHECKED, true, write);
   }
 
   for (const { name, value } of pending.cookies) request.cookies.set(name, value);
@@ -79,7 +81,14 @@ export async function proxy(request: NextRequest) {
 
   const signedIn = outcome.kind === 'signed_in';
   if (access === 'protected' && !signedIn) {
-    if (isApiRoute(pathname)) return withCookies(json(401, 'Sign in required.'), response);
+    if (isApiRoute(pathname))
+      return withCookies(
+        json(401, 'Sign in required.', {
+          code: 'sign_in_required',
+          ...(write ? { outcome: 'not_committed' } : {}),
+        }),
+        response,
+      );
     const login = new URL('/login', origin);
     return withCookies(NextResponse.redirect(login), response);
   }
@@ -98,14 +107,17 @@ export const SIGN_IN_UNCHECKED =
 function json(status: number, message: string, extra: Record<string, string> = {}) {
   return NextResponse.json(
     { error: message, ...extra },
-    { status, headers: { 'Cache-Control': 'no-store' } },
+    { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } },
   );
 }
 
 /** 503, never cached. `transient` adds Retry-After and a machine-readable code for APIs. */
-function unavailable(pathname: string, message: string, transient = false) {
+function unavailable(pathname: string, message: string, transient = false, write = false) {
   const res = isApiRoute(pathname)
-    ? json(503, message, transient ? { code: 'auth_unavailable' } : {})
+    ? json(503, message, {
+        ...(transient ? { code: 'auth_unavailable' } : {}),
+        ...(write ? { outcome: 'not_committed' } : {}),
+      })
     : new NextResponse(message, {
         status: 503,
         headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
