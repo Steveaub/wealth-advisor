@@ -2,11 +2,11 @@
 import { createContext, useContext, useEffect } from 'react';
 
 /**
- * Interim browser-state containment for S2 (docs/AUTH_PERSISTENCE_PLAN.md). Until S3 saves plans
- * to the account, each signed-in account's plan lives only in this tab's sessionStorage under a
- * key derived from an opaque account marker, so another account never loads or displays it.
+ * Browser-state containment (docs/AUTH_PERSISTENCE_PLAN.md). Since S3.3 a signed-in plan is saved
+ * to the account and kept in page memory only; no financial data is in browser storage.
  *
- * - Signed out (marker null): this tab's plan copies are cleared.
+ * - Every known sign-in state removes the S2 interim per-tab plan copies (sessionStorage keys
+ *   under TAB_STATE_PREFIX) left by earlier versions.
  * - Account changed in another tab: every page load announces the current account through a
  *   localStorage key; tabs still showing a different account clear their copies and reload, so a
  *   stale tab can't keep displaying, or later save, another account's plan.
@@ -23,8 +23,6 @@ const AccountMarker = createContext<string | null>(null);
 
 /** The signed-in account's opaque marker, or null when signed out. */
 export const useAccountMarker = () => useContext(AccountMarker);
-
-export const tabStateKey = (marker: string) => `${TAB_STATE_PREFIX}${marker}`;
 
 /** Removes every account's plan copy from this tab. */
 export function clearTabState(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>) {
@@ -56,14 +54,8 @@ export function SessionScope({
     if (marker === undefined) return;
     const current = marker ?? SIGNED_OUT;
     safely(() => {
-      // Keep only this account's copy in this tab (none when signed out).
-      const keep = marker ? tabStateKey(marker) : null;
-      const stale: string[] = [];
-      for (let i = 0; i < sessionStorage.length; i++) {
-        const key = sessionStorage.key(i);
-        if (key?.startsWith(TAB_STATE_PREFIX) && key !== keep) stale.push(key);
-      }
-      for (const key of stale) sessionStorage.removeItem(key);
+      // S3.3: plans are saved to the account, so no tab copy is kept for anyone.
+      clearTabState(sessionStorage);
       if (localStorage.getItem(ACTIVE_ACCOUNT_KEY) !== current)
         localStorage.setItem(ACTIVE_ACCOUNT_KEY, current);
     });

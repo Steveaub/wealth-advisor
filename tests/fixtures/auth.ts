@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
 import { localOrigin } from '../support/local-supabase';
@@ -149,16 +149,6 @@ export async function storedSessionId(context: BrowserContext): Promise<string> 
       session_id: string;
     }
   ).session_id;
-}
-
-/** The app's opaque per-account browser-state key for whoever is signed in (mirrors server.ts). */
-export async function accountStateKey(context: BrowserContext) {
-  const { access_token } = storedSession(await context.cookies());
-  const { sub } = JSON.parse(Buffer.from(access_token.split('.')[1], 'base64url').toString()) as {
-    sub: string;
-  };
-  const marker = createHash('sha256').update(`wealth-advisor:account:${sub}`).digest('hex');
-  return `wealth-advisor:state:account:${marker.slice(0, 32)}`;
 }
 
 /** Makes the app's next sign-out call of this scope fail for this fictional user. */

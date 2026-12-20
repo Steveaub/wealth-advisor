@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures/test';
 import { readProfile, resetProfile, saveProfile } from '../src/lib/supabase/profile-rpc.server';
 import { redirectRig } from './fixtures/redirecting-server';
 

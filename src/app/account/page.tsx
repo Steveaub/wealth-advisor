@@ -21,7 +21,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Sear
   return (
     <AuthShell
       title="Your account"
-      lead={`Signed in as ${email}. For now your plan is kept only in this browser tab: it survives a reload, but it is cleared when you sign out or close the tab, and it is not saved to your account yet.`}
+      lead={`Signed in as ${email}. Your plan is saved to your account, so you can continue it after signing in on any device. Signing out removes it from this page.`}
       notice={
         q.updated !== 'password'
           ? null

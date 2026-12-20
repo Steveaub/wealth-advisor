@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, expectSaved, test, type Page } from './fixtures/test';
 import { GOLDEN_SCRIPT, scriptedTurn } from '../src/lib/advisor/script';
 import { TEST_IDS as T } from '../src/lib/testids';
 
@@ -198,7 +198,11 @@ test('Codex PR #40 P1: a deficit from quick numbers alone keeps Plan reachable, 
     await expect(page.locator('#pane-plan'), pass).toBeVisible();
     await expect(warning).toContainText('Act now');
     await expect(warning).toContainText('$1,000 a month above income');
-    if (pass === 'saved') await page.reload();
+    if (pass === 'saved') {
+      await expectSaved(page);
+      await page.reload();
+      await expectSaved(page); // loaded from the account before the tabs exist
+    }
   }
 });
 

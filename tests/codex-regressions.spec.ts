@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './fixtures/test';
 import { TEST_IDS as T } from '../src/lib/testids';
 
 /** Browser reproductions from the Codex Tier 1 review of 61c078f. */

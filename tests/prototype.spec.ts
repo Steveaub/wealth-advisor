@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures/test';
 test('guided answers require confirmation, remain correctable and finish', async ({ page }) => {
   await page.goto('/prototype');
   await page.getByRole('button', { name: 'Start with my financial basics' }).click();

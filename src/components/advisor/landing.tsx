@@ -148,7 +148,8 @@ export function Landing({
         <summary>Optional: use AI for the conversation</summary>
         <p className={styles.muted}>
           Without this opt-in (or with no key on the server), replies come from a labeled demo
-          advisor, never presented as AI. Your session is kept only in this browser.
+          advisor, never presented as AI. Signed in, your plan is saved to your account; otherwise
+          it stays on this page.
         </p>
         <p className={styles.muted}>
           With this opt-in, your fictional messages, recent conversation, profile notes and the

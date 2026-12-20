@@ -92,3 +92,12 @@ export const profileApi = (page: Page) => ({
     );
   },
 });
+
+/** Saves `state` as the signed-in account's plan through the real API (S3.3 test seeding). */
+export async function seedProfile(page: Page, state: unknown) {
+  const read = await profileApi(page).get();
+  if (read.status !== 200) throw new Error(`profile read failed: ${read.status}`);
+  const { generation, revision } = read.body as { generation: string; revision: number };
+  const saved = await profileApi(page).put({ generation, revision, state });
+  if (saved.status !== 200) throw new Error(`profile save failed: ${saved.status}`);
+}

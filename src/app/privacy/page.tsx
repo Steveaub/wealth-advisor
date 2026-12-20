@@ -17,23 +17,23 @@ export default function Privacy() {
         <p>
           Signing in uses Supabase Auth, which keeps your email address and a hashed form of your
           password and sends the confirmation and password-reset emails. Your sign-in session is
-          kept in cookies that page scripts cannot read. Your plan is not saved with your account
-          yet. While you are signed in it is kept only in the current browser tab, separately for
-          each account: it survives a reload but is cleared when you sign out, when another account
-          signs in on this browser, or when you close the tab. Notes saved in this browser before
+          kept in cookies that page scripts cannot read. While you are signed in, your plan is saved
+          with your account in the app’s database, so you can continue it on any device after
+          signing in; it is not kept in your browser’s storage. In the app, only your own signed-in
+          sessions can read or change it, and it is checked before every save: anything that looks
+          like an account number or credential is refused, not stored. “Start fresh” empties your
+          saved plan (you may be asked to sign in again first). Notes saved in this browser before
           accounts existed are left on this device and are not added to any account. There is not
           yet a way to delete an account from the app.
         </p>
-        <h2>What stays in your browser</h2>
+        <h2>What is saved</h2>
         <p>
-          The numbers, goals, compared scenarios, plan steps and progress reports you enter are kept
-          in this browser tab’s session storage for your account, together with the last 12
-          conversation turns (with anything that looks like an account number or credential
-          redacted) and a log of event types without message text. Every calculation runs in your
-          browser. The saved session is checked each time it loads; if it is damaged, from an older
-          version or appears to contain an identifier, it is discarded and you see a notice. If your
-          browser blocks storage, the session lives only in page memory and is lost on reload.
-          “Clear everything” removes the saved session from this tab.
+          A saved plan holds the numbers, goals, compared scenarios, plan steps and progress reports
+          you enter, together with the last 12 conversation turns (with anything that looks like an
+          account number or credential redacted) and a log of event types without message text.
+          Every calculation runs in your browser. Changes not yet saved exist only on the open page.
+          Without signing in, nothing is saved: the plan lives only in page memory and is lost on
+          reload, and “Clear everything” removes it.
         </p>
         <h2>What a conversation sends</h2>
         <p>
@@ -41,9 +41,10 @@ export default function Privacy() {
           server with your recent conversation (up to 12 turns), your active profile notes and the
           records the app calculates from (your numbers, goals, options and plan steps, without the
           quotes they were noted from), so the advisor can ask about what is still missing and
-          explain your figures. The server does not store profiles or messages in a database and
-          does not log their contents; its logs hold only content-free diagnostics, such as why it
-          fell back from OpenAI. Nothing the advisor proposes is used until you confirm it.
+          explain your figures. The server does not store conversation messages apart from the saved
+          plan described above, and does not log their contents; its logs hold only content-free
+          diagnostics, such as why it fell back from OpenAI. Nothing the advisor proposes is used
+          until you confirm it.
         </p>
         <h2>Who answers: scripted, local or AI (OpenAI)</h2>
         <p>

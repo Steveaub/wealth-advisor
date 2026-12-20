@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test';
 test('application responds with a fictional demo and secure headers', async ({ page }) => {
   const response = await page.goto('/');
   expect(response?.status()).toBe(200);

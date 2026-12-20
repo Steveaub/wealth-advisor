@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './fixtures/test';
 import { EMERGENCY_SCRIPT, scriptedTurn } from '../src/lib/advisor/script';
 import { TEST_IDS as T } from '../src/lib/testids';
 

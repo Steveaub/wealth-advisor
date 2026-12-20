@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './fixtures/test';
 import { localDiscovery } from '../src/lib/intake/discovery';
 import { founderIntake } from './fixtures/founder-intake';
 import { requestSchema } from '../src/lib/intake/contracts';
