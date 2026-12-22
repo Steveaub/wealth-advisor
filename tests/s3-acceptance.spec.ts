@@ -6,6 +6,7 @@ import {
   demoJourneyDocuments,
   heavyRealisticDocument,
 } from '../src/lib/state/fixtures/representative-documents';
+import { emergencyReported, homeReported, retirementReported } from '../src/test/eval/starts';
 import {
   createConfirmedUser,
   emailLink,
@@ -90,7 +91,15 @@ test('milestone: register → sign in → conversation → save → sign out →
   expect(resumed.body).toEqual(saved.body); // same generation, revision and document
 });
 
-const documents = { ...demoJourneyDocuments(), heavyRealistic: heavyRealisticDocument() };
+// Each guided journey's final document, ended as the browser journey ends it (accepted steps and
+// reported progress; figures pinned in src/test/final-journey-documents.test.ts), plus the heavy
+// realistic document.
+const documents = {
+  homeFinal: homeReported(),
+  emergencyFinal: emergencyReported(),
+  retirementFinal: retirementReported(),
+  heavyRealistic: heavyRealisticDocument(),
+};
 
 for (const [name, doc] of Object.entries(documents))
   test(`engine outputs are identical after a save and load round trip: ${name}`, async ({
@@ -103,6 +112,7 @@ for (const [name, doc] of Object.entries(documents))
     expect(read.status).toBe(200);
     const stored = (read.body as { state: unknown }).state;
     expect(sameDocument(stored, doc)).toBe(true);
+    expect(doc.progress.length).toBeGreaterThan(0); // never a checkpoint before any progress
     expect(derive(stored as typeof doc)).toEqual(derive(doc));
   });
 

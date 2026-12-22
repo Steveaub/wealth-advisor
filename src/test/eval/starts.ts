@@ -1,5 +1,4 @@
 import { proposalsFrom } from '@/components/advisor/advisor-bridge';
-import { proposeScenario } from '@/lib/advisor/intent-effects';
 import {
   EMERGENCY_SCRIPT,
   GOLDEN_SCRIPT,
@@ -7,6 +6,7 @@ import {
   scriptedTurn,
   type JOURNEY_SCRIPTS,
 } from '@/lib/advisor/script';
+import { balanceOf, proposeScenario } from '@/lib/advisor/intent-effects';
 import { activeComparison } from '@/lib/state/compare';
 import { emptyAppState, type AppState } from '@/lib/state/contracts';
 import { derive } from '@/lib/state/derive';
@@ -86,3 +86,43 @@ export const homeConfirmed = () => discovery(GOLDEN_SCRIPT, 4);
 /** $1,500 a month into investments, accepted. */
 export const retirementAccepted = () =>
   choose(discovery(RETIREMENT_SCRIPT), 'invest-planned', true);
+
+/** Accepts the named proposed steps (the browser's "Accept" on each). */
+const acceptSteps = (app: AppState, ids: readonly string[]) =>
+  play(app, ...ids.map((id): AppAction => ({ type: 'decide', id, decision: 'accepted' })));
+
+/** A reported contribution, prepared against the balance the person saw (as the Plan form does). */
+const reported = (app: AppState, id: string, amountCents: number, operationId: string) =>
+  play(app, {
+    type: 'reportContribution',
+    id,
+    amountCents,
+    operationId,
+    expectedBalanceCents: balanceOf(app, id),
+  });
+
+/**
+ * The guided journeys' final documents, as the browser journeys end them (S3.4): the accepted
+ * plan plus the reported progress. Emergency: $1,500 reported into savings.
+ */
+export const emergencyReported = () =>
+  reported(emergencyAccepted(), 'planned:reserve', 150_000, 'op_final_emergency');
+/** Retirement: $18,000 reported into investments. */
+export const retirementReported = () => {
+  const app = retirementAccepted();
+  const step = app.actions.find((a) => a.decision === 'accepted' && a.kind === 'contribution')!;
+  return reported(app, step.id, 1_800_000, 'op_final_retirement');
+};
+/** Home (golden): option C, its five required steps accepted, the cut started, $2,000 reported. */
+export const homeReported = () => {
+  let app = choose(homeConfirmed(), 'C', false);
+  app = acceptSteps(app, [
+    'C:cut:discretionaryTravelSpending',
+    'C:reserve',
+    'C:goal:goal:home',
+    'C:info:debtInterestRate',
+    'C:topup',
+  ]);
+  app = play(app, { type: 'reportStarted', id: 'C:cut:discretionaryTravelSpending' });
+  return reported(app, 'C:reserve', 200_000, 'op_final_home');
+};
