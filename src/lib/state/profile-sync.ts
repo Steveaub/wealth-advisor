@@ -269,14 +269,16 @@ export class ProfileSync {
     if (this.view.phase !== 'ready') return;
     const kind = this.view.status.kind;
     if (kind !== 'saved' && kind !== 'unsaved') return;
-    if (this.busy) return; // sent after the in-flight request answers
     if (!this.differs()) {
       this.clearDebounce();
       if (kind === 'unsaved') this.setStatus({ kind: 'saved' });
       return;
     }
+    // Shown at once, even while a focus re-read is in flight; the save itself is scheduled when
+    // that read answers, against the base the page still holds (refresh()).
     this.setStatus({ kind: 'unsaved' });
     this.clearDebounce();
+    if (this.busy) return;
     this.debounce = this.deps.setTimeout(() => {
       this.debounce = null;
       void this.autosave();

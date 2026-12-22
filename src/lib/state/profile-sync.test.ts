@@ -459,6 +459,37 @@ describe('conflicts', () => {
     expect(h.writes()).toHaveLength(1); // reviewing sends nothing
   });
 
+  it('a newer save before "Use my version instead" is confirmed asks for a new review', async () => {
+    const h = await conflicted();
+    h.sync.review();
+    // Another tab saves revision 3 while this one shows revision 2.
+    h.answers.push(conflict, read(G1, 3, doc('theirs, again')));
+    await h.sync.saveAgain();
+    expect(h.writes()[1].body).toMatchObject({ generation: G1, revision: 2 });
+    const s = h.status();
+    expect(s).toMatchObject({ kind: 'conflict', cause: 'changed', remote: { revision: 3 } });
+    expect(s).not.toHaveProperty('mine'); // nothing can replace revision 3 unseen
+    await h.sync.saveAgain();
+    expect(h.writes()).toHaveLength(2);
+    h.sync.review();
+    expect(h.adopted.at(-1)).toEqual({ state: doc('theirs, again'), notice: undefined });
+    h.answers.push(committed(G1, 4));
+    await h.sync.saveAgain();
+    expect(h.writes()[2].body).toEqual({ generation: G1, revision: 3, state: doc('mine') });
+    expect(h.writes()).toHaveLength(3); // no automatic retry anywhere
+  });
+
+  it('a reset elsewhere before "Use my version instead" is confirmed asks for a new review', async () => {
+    const h = await conflicted();
+    h.sync.review();
+    h.answers.push(conflict, read(G2, 1, emptyAppState()));
+    await h.sync.saveAgain();
+    const s = h.status();
+    expect(s).toMatchObject({ kind: 'conflict', cause: 'reset', remote: { generation: G2 } });
+    expect(s).not.toHaveProperty('mine');
+    expect(h.writes()).toHaveLength(2);
+  });
+
   it('"Use my version instead", after review, saves the held plan on top of the version shown', async () => {
     const h = await conflicted();
     h.sync.review();
@@ -517,6 +548,11 @@ describe('other tabs and devices', () => {
     h.answers.push(read(G1, 1, doc('a')));
     const refreshing = h.sync.refresh();
     h.sync.edited(doc('typed during the read'));
+    // Shown at once, while the read is still in flight; nothing is sent until it answers.
+    expect(h.status()).toEqual({ kind: 'unsaved' });
+    expect(h.sync.hasUnsavedWork()).toBe(true);
+    await h.tick();
+    expect(h.writes()).toHaveLength(0);
     await refreshing;
     expect(h.status()).toEqual({ kind: 'unsaved' });
     h.answers.push(committed(G1, 2));
