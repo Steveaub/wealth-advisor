@@ -7,7 +7,8 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
 - **S3.1** (profile generation, #79, `d812f40`) and **S3.2a** (session-bound server-only RPCs, #80, `8902c13`) merged, database only; neither migration is applied to a hosted project.
 - **S3.2b-1** (#87, `341293b`) and **S3.2b-2**, the profile API (#88, approved head `1441137`, merged December 20, 2026 as `2a93994`), are on `main`. Not enabled on any hosted project.
 - **S3.3** (client persistence; below, "S3.3 as built"; PR #89, approved head `8c76abb`, merged December 22, 2026 as `3ba42aa`) is on `main`. Not enabled on any hosted project.
-- **S3.4** (S3 acceptance, end to end; below, "S3.4 acceptance") is on its PR branch. S4–S5 not started. Issues #77 and #84 stay open.
+- **S3.4 local acceptance: complete** (below, "S3.4 acceptance"; PR #90, approved head `b30363e`, merged December 22, 2026 as `03519c9`). Every §8 S3 criterion is met against the local stack, except the deferred legacy-notes choice (S3.3-A).
+- **S3.5, hosted acceptance:** not started; it needs founder approvals (below, "S3.5 hosted acceptance"). Account deletion is tracked separately (#91) and must be resolved before external beta access. S4–S5 not started. Issues #77 and #84 stay open.
 
 **S1 as built:**
 - Supabase CLI `3.5.0` (pinned dev dependency) and `supabase/config.jsonc`.
@@ -219,7 +220,7 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
     | Active-session verification | Met | `profile-api.spec.ts` T-S1 replays a revoked session without forcing token expiry (`401 session_inactive`); `profile-persistence.spec.ts` (session revoked mid-edit). |
     | S2 tab-only storage and legacy-notes choice replaced | **Partly met** | Tab-only storage is replaced by the server profile; the two-account shared-browser test passes. The one-time legacy-notes choice is **deferred** (founder decision S3.3-A): legacy notes stay on the device, untouched and never loaded. |
 
-    - **Not covered by S3 so far:** account deletion, which the §8 S3 scope line names but no acceptance criterion tests. It is not built. Whether it is needed before S3 is closed is a founder decision. Hosted acceptance ("Hosted deployment acceptance" above) is also not run: no hosted project has the S3 migrations or the profile API enabled.
+    - **Account deletion:** named in the §8 S3 scope line but tested by no criterion, and not built. Founder decision (December 22, 2026): tracked separately as #91, required before any external beta access; not part of S3.4. Hosted acceptance ("Hosted deployment acceptance" above) is also not run: no hosted project has the S3 migrations or the profile API enabled.
   1. **Bounded database duration.** Every profile RPC call runs under an explicit overall deadline enforced outside the function: a per-request `statement_timeout` (or equivalent server-side setting for the role and connection the API uses) and a client-side request timeout, both shorter than Auth's 5 s same-session refresh retry window (target ≤ 3 s total). Two different things must not be confused:
      - **Database atomicity.** A transaction the database confirms as rolled back, including one cancelled by the server-side `statement_timeout` (`57014`), leaves no committed change and no partial write.
      - **Transport uncertainty.** A client-side request timeout, network failure or lost response says nothing about the transaction: it may have been rolled back, may never have started, or may have **fully committed**.
@@ -271,6 +272,15 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
        - reset succeeds but its response is lost: no second reset. It is reconciled as committed only under the same evidence rule as a save; a new generation alone is not enough, because another session may have reset. Otherwise the outcome stays unknown and the customer resolves it explicitly;
        - reconciliation itself fails (read times out or errors): the outcome stays unknown, unsaved changes kept, the session not cleared;
        - unsaved changes stay available to the customer in every case above.
+- **S3.5 hosted acceptance** (not started; nothing on a hosted project changes without founder approval). It brings the S3 work to the protected preview on `wealth-advisor-dev`. Production, `release/alpha` and the YC demos stay unchanged.
+  - **Founder decisions and approvals needed first:**
+    1. **Migrations:** approve applying each S3 migration to `wealth-advisor-dev`. The hosted database is on S1 only. In order: `20261210000000_profile_generation.sql` (S3.1), `20261211000000_profile_session_authorization.sql` (S3.2a), `20261216000000_profile_api_deadline.sql` (S3.2b-1, H3; sets a 2.5 s `statement_timeout` for every `service_role` caller on the project), `20261217000000_profile_document_size.sql`. The checklist asks for separate approval of the last two.
+    2. **Preview scope:** which Git branch's protected Preview runs S3.5. Today's Phase A variables are scoped to `feat/s2-authentication`, and nothing is set for all Preview branches. A dedicated branch scope keeps every other deployment unchanged.
+    3. **Secret key (H5):** the founder enters `SUPABASE_SECRET_KEY` as a server-only variable in that scope only.
+    4. **Rollback evidence:** whether to set `PROFILE_ROLLBACK_EVIDENCE=on` there once H3 is recorded. Until then every database error on a hosted write is reported as `unknown`, which is safe but less precise.
+    5. **Who runs the read-only checks:** H1 (JWT algorithm), H2 (PostgREST pool timeout) and H4 (`maxDuration`) are read-only. Vercel access is with ChatGPT; Supabase settings are with the founder.
+  - **Checks to record** in [HOSTED_AUTH_CHECKLIST.md](HOSTED_AUTH_CHECKLIST.md) §4a: H1–H5, then the "Hosted deployment acceptance" rows below (#77 hosted compatibility), then the first milestone journey, a save and reload, and a conflict between two tabs on the protected preview, with fictional accounts only. The local suites stay the regression evidence; their database-level fault injection (held locks, direct SQL) is not repeated on hosted.
+  - **Not in S3.5:** advancing `release/alpha` (Phase B, blocked by the Resend sending domain), account deletion (#91), the legacy-notes choice (S3.3-A), and any external user.
 - **Hosted deployment acceptance (before any profile API is exposed):** apply the S3.1 and S3.2a migrations only with founder approval; confirm the function owner can still lock `auth.users`/`auth.sessions` and the columns above exist; confirm the time-box/inactivity settings are still off (or the migration above exists); run the revocation rows (local and global sign-out, password change, ban, deletion) and the Data API denial checks against the hosted project with fictional accounts.
 
 First milestone: register → sign in → financial conversation → save → sign out → sign back in → resume the plan.
