@@ -6,7 +6,8 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
 - **S2 hardening complete** (PR #85, approved head `c389fec`, merged into `main` on December 16, 2026): typed authentication outcomes, transient refresh handling, and defined, session-bound password account switching (below). Also on `main` only, not on alpha.
 - **S3.1** (profile generation, #79, `d812f40`) and **S3.2a** (session-bound server-only RPCs, #80, `8902c13`) merged, database only; neither migration is applied to a hosted project.
 - **S3.2b-1** (#87, `341293b`) and **S3.2b-2**, the profile API (#88, approved head `1441137`, merged December 20, 2026 as `2a93994`), are on `main`. Not enabled on any hosted project.
-- **S3.3** (client persistence; below, "S3.3 as built") is on its PR branch. S4–S5 not started. Issues #77 and #84 stay open.
+- **S3.3** (client persistence; below, "S3.3 as built"; PR #89, approved head `8c76abb`, merged December 22, 2026 as `3ba42aa`) is on `main`. Not enabled on any hosted project.
+- **S3.4** (S3 acceptance, end to end; below, "S3.4 acceptance") is on its PR branch. S4–S5 not started. Issues #77 and #84 stay open.
 
 **S1 as built:**
 - Supabase CLI `3.5.0` (pinned dev dependency) and `supabase/config.jsonc`.
@@ -204,6 +205,20 @@ Baseline: main `4324467` (§1 describes the code at that baseline). Status (Dece
       - **S3.3-B, session ended mid-edit:** no in-page sign-in. The page keeps the changes and says that signing in again discards them. Spec §3.1 item 4 said S3.3 keeps unsaved edits "across any sign-in prompt"; doing so needs a same-account in-page re-authentication flow (new auth surface), which is not built. Infrastructure failures (`503`) never end the session, so this only follows an authoritative session end (sign-out elsewhere, password change, revocation). This amends spec §3.1 item 4 for S3.3.
       - **S3.3-C, conflicts are whole-document:** the person keeps one version or the other; there is no field-level merge.
     - **Not in S3.3:** the legacy-notes import (S3.3-A), account deletion, and any hosted enablement.
+  - **S3.4 acceptance** (the §8 S3 criteria, each against the real local stack; local only, no hosted run):
+
+    | §8 S3 criterion | Status | Evidence |
+    | --- | --- | --- |
+    | Milestone journey end to end | Met | `tests/s3-acceptance.spec.ts`: real registration and email confirmation → conversation with the person's numbers and the engine's finding → saved → sign out (nothing left on the page) → sign back in → same plan, same finding, and the identical stored generation, revision and document. The golden journeys (`golden-journey`, `emergency-journey`, `retirement-journey`) also run signed in and restore from the server on reload. |
+    | B cannot read or overwrite A | Met | `profile-api.spec.ts` T-A5/T-A7; `account-isolation.spec.ts`; pgTAP isolation tests. |
+    | Engine outputs identical after a save and load round trip | Met | `s3-acceptance.spec.ts`: each golden journey's final document and the heavy realistic document go through the API and database and come back semantically equal, with `derive()` output deeply equal. |
+    | Forged provider facts refused with a notice | Met | `s3-acceptance.spec.ts`: a well-formed provider-verified record gets `422 provider_facts` with its fixed text, `not_committed`, and the saved profile is unchanged; also `route.test.ts` (T-V4) and pgTAP. |
+    | No financial data in `localStorage` while signed in | Met | `account-isolation.spec.ts` checks `localStorage` and `sessionStorage` for two accounts. |
+    | #77 tests pass | Met | pgTAP generation tests, `concurrency.sh` (reset vs stale save, reset vs reset), `profile-api.spec.ts` T-C1–T-C4, `profile-persistence.spec.ts` (start fresh with a stale tab, lost reset). |
+    | Active-session verification | Met | `profile-api.spec.ts` T-S1 replays a revoked session without forcing token expiry (`401 session_inactive`); `profile-persistence.spec.ts` (session revoked mid-edit). |
+    | S2 tab-only storage and legacy-notes choice replaced | **Partly met** | Tab-only storage is replaced by the server profile; the two-account shared-browser test passes. The one-time legacy-notes choice is **deferred** (founder decision S3.3-A): legacy notes stay on the device, untouched and never loaded. |
+
+    - **Not covered by S3 so far:** account deletion, which the §8 S3 scope line names but no acceptance criterion tests. It is not built. Whether it is needed before S3 is closed is a founder decision. Hosted acceptance ("Hosted deployment acceptance" above) is also not run: no hosted project has the S3 migrations or the profile API enabled.
   1. **Bounded database duration.** Every profile RPC call runs under an explicit overall deadline enforced outside the function: a per-request `statement_timeout` (or equivalent server-side setting for the role and connection the API uses) and a client-side request timeout, both shorter than Auth's 5 s same-session refresh retry window (target ≤ 3 s total). Two different things must not be confused:
      - **Database atomicity.** A transaction the database confirms as rolled back, including one cancelled by the server-side `statement_timeout` (`57014`), leaves no committed change and no partial write.
      - **Transport uncertainty.** A client-side request timeout, network failure or lost response says nothing about the transaction: it may have been rolled back, may never have started, or may have **fully committed**.
