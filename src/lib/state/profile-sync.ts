@@ -62,6 +62,10 @@ export const SYNC_TEXT = {
     'Your plan was changed on another tab or device. Choose which version to keep; nothing is overwritten until you do.',
   resetElsewhere:
     'Your plan was reset on another tab or device. Your changes are still on this page; they are saved again only if you choose to.',
+  reviewingChanged:
+    'You’re viewing the version saved on another tab or device. Your own changes are kept separately until you choose.',
+  reviewingReset:
+    'You’re viewing the reset plan. Your own changes are kept separately until you choose.',
   conflictUnloaded:
     'Your plan was changed elsewhere, and the latest version can’t be loaded right now. Your changes are still on this page.',
   resetDone: 'Your plan was cleared and your saved profile started fresh.',
@@ -103,7 +107,17 @@ export type SaveStatus =
   | { kind: 'unknown'; basedOn: Base; intended: AppState; check: CheckState }
   /** A reset whose outcome is unknown. `remote` is the saved plan once a re-read has loaded it. */
   | { kind: 'reset_unknown'; generation: string; check: CheckState; remote: Remote | null }
-  | { kind: 'conflict'; cause: 'changed' | 'reset'; remote: Remote | null; message?: string }
+  /**
+   * Another version was saved. `mine` is set once the person has chosen to review it: the page
+   * then shows the saved version, and their own plan is held here, separately, until they choose.
+   */
+  | {
+      kind: 'conflict';
+      cause: 'changed' | 'reset';
+      remote: Remote | null;
+      message?: string;
+      mine?: AppState;
+    }
   | { kind: 'resetting' }
   | { kind: 'reauthenticate' }
   | { kind: 'signed_out' };
@@ -286,16 +300,42 @@ export class ProfileSync {
     let base: Base | null = null;
     if (s.kind === 'failed') base = this.base;
     else if (s.kind === 'unknown' && s.check === 'undetermined') base = s.basedOn;
-    else if (s.kind === 'conflict' && s.remote)
+    else if (s.kind === 'conflict' && s.remote && s.mine) {
+      // Only after the person has seen the saved version they are replacing (PR #89 review).
       base = { generation: s.remote.generation, revision: s.remote.revision };
+      this.current = s.mine;
+      this.cb.adopt(s.mine);
+    }
     if (!base || !this.current) return;
     await this.put(base);
+  }
+
+  /**
+   * Conflict: shows the saved version on the page so the person can see what "Use my version"
+   * would replace. Their own plan is held separately, unchanged, until they choose.
+   */
+  review() {
+    if (this.view.phase !== 'ready') return;
+    const s = this.view.status;
+    if (s.kind !== 'conflict' || !s.remote || s.mine || s.message || !this.current) return;
+    const mine = this.current;
+    this.base = { generation: s.remote.generation, revision: s.remote.revision };
+    this.saved = storedForm(s.remote.state);
+    this.current = s.remote.state;
+    this.cb.adopt(s.remote.state);
+    this.setStatus({ ...s, mine });
   }
 
   /** Conflict or undetermined reset: keep the saved version and drop the page's changes. */
   keepSaved() {
     if (this.view.phase !== 'ready') return;
     const s = this.view.status;
+    // Under review the saved version is already on the page: keep it, and save any edits the
+    // person made to it while reviewing, as usual.
+    if (s.kind === 'conflict' && s.mine) {
+      this.setStatus({ kind: 'saved' });
+      return this.edited(this.current ?? s.remote?.state ?? emptyAppState());
+    }
     const remote = s.kind === 'conflict' || s.kind === 'reset_unknown' ? s.remote : null;
     if (!remote) return;
     this.adoptRemote(remote);
@@ -339,9 +379,13 @@ export class ProfileSync {
     this.busy = false;
     if (this.disposed || this.view.phase !== 'ready') return;
     if (read.kind === 'signed_out') return this.setStatus({ kind: 'signed_out' });
-    if (read.kind !== 'ok' || this.view.status.kind !== 'saved' || this.differs()) return;
-    const r = read.remote;
-    if (r.generation === this.base.generation && r.revision === this.base.revision) return;
+    const r = read.kind === 'ok' ? read.remote : null;
+    const newer = r && (r.generation !== this.base.generation || r.revision !== this.base.revision);
+    // Edits made while this read was in flight were held (edited() waits while busy). They are
+    // never replaced: they are saved as usual against the base the page holds, so a newer save
+    // elsewhere surfaces as a conflict (PR #89 review).
+    if (this.view.status.kind !== 'saved' || this.differs() || !r || !newer)
+      return this.edited(this.current ?? emptyAppState());
     this.adoptRemote(r, SYNC_TEXT.updatedElsewhere);
   }
 

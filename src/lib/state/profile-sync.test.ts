@@ -398,8 +398,9 @@ describe('unknown save outcomes (§5)', () => {
       remote: { generation: G2 },
     });
     expect(h.writes()).toHaveLength(1);
+    h.sync.review(); // the reset plan is shown first
     h.answers.push(committed(G2, 3));
-    await h.sync.saveAgain(); // "Keep my version"
+    await h.sync.saveAgain(); // "Use my version instead"
     expect(h.writes()[1].body).toEqual({ generation: G2, revision: 2, state: doc('b') });
     expect(h.status()).toEqual({ kind: 'saved' });
   });
@@ -445,11 +446,43 @@ describe('conflicts', () => {
     expect(h.writes()).toHaveLength(1);
   });
 
-  it('"Keep my version" saves the page’s plan on top of the version shown', async () => {
+  it('PR #89 P1: nothing can replace the saved version before the person has seen it', async () => {
     const h = await conflicted();
+    await h.sync.saveAgain(); // refused: the saved version was never shown
+    expect(h.writes()).toHaveLength(1);
+    h.sync.review();
+    // The page now shows the saved version; the person's own plan is held separately.
+    expect(h.adopted.at(-1)).toEqual({ state: doc('theirs'), notice: undefined });
+    expect(h.status()).toMatchObject({ kind: 'conflict', mine: doc('mine') });
+    expect(h.sync.hasUnsavedWork()).toBe(true);
+    await h.tick();
+    expect(h.writes()).toHaveLength(1); // reviewing sends nothing
+  });
+
+  it('"Use my version instead", after review, saves the held plan on top of the version shown', async () => {
+    const h = await conflicted();
+    h.sync.review();
     h.answers.push(committed(G1, 3));
     await h.sync.saveAgain();
     expect(h.writes()[1].body).toEqual({ generation: G1, revision: 2, state: doc('mine') });
+    expect(h.adopted.at(-1)).toEqual({ state: doc('mine'), notice: undefined });
+    expect(h.status()).toEqual({ kind: 'saved' });
+  });
+
+  it('"Keep this saved version", after review, drops the held plan and saves later edits normally', async () => {
+    const h = await conflicted();
+    h.sync.review();
+    h.sync.edited(doc('theirs, edited while reviewing'));
+    expect(h.writes()).toHaveLength(1); // nothing autosaved while undecided
+    h.sync.keepSaved();
+    expect(h.status()).toEqual({ kind: 'unsaved' });
+    h.answers.push(committed(G1, 3));
+    await h.tick();
+    expect(h.writes()[1].body).toEqual({
+      generation: G1,
+      revision: 2,
+      state: doc('theirs, edited while reviewing'),
+    });
   });
 
   it('409 after another device reset: the conflict says it was reset', async () => {
@@ -479,6 +512,50 @@ describe('conflicts', () => {
 });
 
 describe('other tabs and devices', () => {
+  it('PR #89 P1: an edit made during a focus re-read is saved, never left as "saved"', async () => {
+    const h = await loaded();
+    h.answers.push(read(G1, 1, doc('a')));
+    const refreshing = h.sync.refresh();
+    h.sync.edited(doc('typed during the read'));
+    await refreshing;
+    expect(h.status()).toEqual({ kind: 'unsaved' });
+    h.answers.push(committed(G1, 2));
+    await h.tick();
+    expect(h.writes()[0].body).toEqual({
+      generation: G1,
+      revision: 1,
+      state: doc('typed during the read'),
+    });
+    expect(h.status()).toEqual({ kind: 'saved' });
+  });
+
+  it('PR #89 P1: an edit during a focus re-read that finds a newer save is never replaced', async () => {
+    const h = await loaded();
+    h.answers.push(read(G1, 2, doc('from phone')));
+    const refreshing = h.sync.refresh();
+    h.sync.edited(doc('typed during the read'));
+    await refreshing;
+    expect(h.adopted).toHaveLength(1); // the page's edit is not overwritten
+    // Saved against the base the page holds, so the newer save surfaces as a conflict.
+    h.answers.push(conflict, read(G1, 2, doc('from phone')));
+    await h.tick();
+    expect(h.writes()[0].body).toMatchObject({ generation: G1, revision: 1 });
+    expect(h.status()).toMatchObject({
+      kind: 'conflict',
+      cause: 'changed',
+      remote: { revision: 2 },
+    });
+  });
+
+  it('a failed focus re-read still saves edits made during it', async () => {
+    const h = await loaded();
+    h.answers.push('network');
+    const refreshing = h.sync.refresh();
+    h.sync.edited(doc('typed during the read'));
+    await refreshing;
+    expect(h.status()).toEqual({ kind: 'unsaved' });
+  });
+
   it('on focus with nothing unsaved, a newer save is shown with a notice', async () => {
     const h = await loaded();
     h.answers.push(read(G1, 4, doc('from phone')));

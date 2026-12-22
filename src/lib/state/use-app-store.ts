@@ -22,6 +22,7 @@ export interface ProfileControls {
   view: SyncView;
   saveAgain(): void;
   keepSaved(): void;
+  review(): void;
   check(): void;
   reload(): void;
   startFreshAgain(): void;
@@ -129,6 +130,7 @@ export function useAppStore() {
       view,
       saveAgain: run((s) => s.saveAgain()),
       keepSaved: run((s) => s.keepSaved()),
+      review: run((s) => s.review()),
       check: run((s) => s.check()),
       reload: run((s) => s.load()),
       startFreshAgain: run((s) => s.resetShown()),

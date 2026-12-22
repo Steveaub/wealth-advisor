@@ -71,6 +71,7 @@ export const TEST_IDS = {
   saveStatus: 'save-status',
   saveAgain: 'save-again',
   keepSaved: 'keep-saved',
+  reviewSaved: 'review-saved',
   checkSaved: 'check-saved',
   startFreshConfirm: 'start-fresh-confirm',
   startFreshAgain: 'start-fresh-again',

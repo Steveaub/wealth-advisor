@@ -108,7 +108,7 @@ test('another tab’s save is shown on return when nothing here is unsaved', asy
   await expectSaved(other);
 });
 
-test('concurrent edits: nothing is overwritten until the person chooses (keep my version)', async ({
+test('concurrent edits: the saved version is shown before the person chooses to replace it', async ({
   page,
   context,
 }) => {
@@ -126,7 +126,13 @@ test('concurrent edits: nothing is overwritten until the person chooses (keep my
   await expect(state(other)).toContainText('changed on another tab or device');
   expect(profileRow(user.email)).toBe(afterFirst); // nothing overwritten
 
-  await other.getByTestId(T.saveAgain).click(); // "Keep my version"
+  // PR #89 review: the saved version is shown before anything can replace it.
+  await expect(other.getByTestId(T.saveAgain)).toHaveCount(0);
+  await other.getByTestId(T.reviewSaved).click();
+  await expect(log(other)).toContainText('Edit from the first tab');
+  await expect(log(other)).not.toContainText('Edit from the second tab');
+  await expect(state(other)).toContainText('Your own changes are kept separately');
+  await other.getByTestId(T.saveAgain).click(); // "Use my version instead"
   await expectSaved(other);
   await returnTo(page);
   await expect(log(page)).toContainText('Edit from the second tab');
@@ -148,7 +154,8 @@ test('concurrent edits: keeping the saved version drops this tab’s edits only'
   release();
   await expect(state(other)).toHaveAttribute('data-state', 'conflict');
 
-  await other.getByTestId(T.keepSaved).click();
+  await other.getByTestId(T.reviewSaved).click();
+  await other.getByTestId(T.keepSaved).click(); // "Keep this saved version"
   await expectSaved(other);
   await expect(log(other)).toContainText('Edit from the first tab');
   await expect(log(other)).not.toContainText('Edit from the second tab');
@@ -272,8 +279,10 @@ test('start fresh resets the saved profile, and a stale tab cannot restore it', 
   await expect(state(other)).toHaveAttribute('data-state', 'conflict');
   await expect(state(other)).toContainText('reset on another tab or device');
   expect(profileRow(user.email)).toBe(afterReset);
-  await other.getByTestId(T.keepSaved).click();
+  await other.getByTestId(T.reviewSaved).click(); // "Show the reset plan"
   await expect(other.getByTestId(T.fictionalConsent)).toBeVisible();
+  await other.getByTestId(T.keepSaved).click(); // "Keep the reset plan"
+  await expectSaved(other);
 
   await page.reload();
   await expect(page.getByTestId(T.fictionalConsent)).toBeVisible();

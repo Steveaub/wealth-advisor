@@ -152,20 +152,37 @@ function statusContent(s: SaveStatus, profile: ProfileControls): React.ReactNode
             </Button>
           </>
         );
+      // A reset that found newer data: nothing to choose between, only the saved plan to show.
+      if (s.message)
+        return (
+          <>
+            <span>{s.message}</span>
+            <Button onClick={profile.keepSaved} testId={TEST_IDS.keepSaved}>
+              Show the saved version
+            </Button>
+          </>
+        );
+      // The person sees the saved version before anything can replace it (PR #89 review).
+      if (!s.mine)
+        return (
+          <>
+            <span>
+              {s.cause === 'reset' ? SYNC_TEXT.resetElsewhere : SYNC_TEXT.changedElsewhere}
+            </span>
+            <Button onClick={profile.review} testId={TEST_IDS.reviewSaved}>
+              {s.cause === 'reset' ? 'Show the reset plan' : 'Show the saved version'}
+            </Button>
+          </>
+        );
       return (
         <>
-          <span>
-            {s.message ??
-              (s.cause === 'reset' ? SYNC_TEXT.resetElsewhere : SYNC_TEXT.changedElsewhere)}
-          </span>
+          <span>{s.cause === 'reset' ? SYNC_TEXT.reviewingReset : SYNC_TEXT.reviewingChanged}</span>
           <Button onClick={profile.keepSaved} testId={TEST_IDS.keepSaved}>
-            {s.cause === 'reset' ? 'Show the reset plan' : 'Keep the saved version'}
+            {s.cause === 'reset' ? 'Keep the reset plan' : 'Keep this saved version'}
           </Button>
-          {!s.message && (
-            <Button onClick={profile.saveAgain} testId={TEST_IDS.saveAgain}>
-              {s.cause === 'reset' ? 'Save my changes again' : 'Keep my version'}
-            </Button>
-          )}
+          <Button onClick={profile.saveAgain} testId={TEST_IDS.saveAgain}>
+            Use my version instead
+          </Button>
         </>
       );
     case 'reauthenticate':
