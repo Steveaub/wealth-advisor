@@ -51,8 +51,8 @@ function countWrites(page: Page) {
 /** Simulates returning to a tab: the app re-reads on window focus. */
 const returnTo = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
 
-/** Holds the page's next profile write until `release()`, then lets it through unchanged. */
-async function holdNextWrite(page: Page, method: 'PUT' | 'DELETE') {
+/** Holds the page's next profile request of `method` until `release()`, then lets it through. */
+async function holdNextWrite(page: Page, method: 'GET' | 'PUT' | 'DELETE') {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   let held = false;
@@ -137,6 +137,88 @@ test('concurrent edits: the saved version is shown before the person chooses to 
   await returnTo(page);
   await expect(log(page)).toContainText('Edit from the second tab');
   await expect(log(page)).not.toContainText('Edit from the first tab');
+});
+
+/** Two tabs; the second's edit is refused because the first saved first. Ends under review. */
+async function reviewing(page: Page, context: BrowserContext, label: string) {
+  const user = await signedIn(page, label);
+  await startDemo(page);
+  const other = await secondTab(context);
+  const writes = countWrites(other);
+  const release = await holdNextWrite(other, 'PUT');
+  await say(other, 'Edit from the second tab');
+  await say(page, 'Edit from the first tab');
+  await expectSaved(page);
+  release();
+  await expect(state(other)).toHaveAttribute('data-state', 'conflict');
+  await other.getByTestId(T.reviewSaved).click();
+  await expect(log(other)).toContainText('Edit from the first tab');
+  return { user, other, writes };
+}
+
+test('a newer save before "Use my version instead" is confirmed asks for a new review', async ({
+  page,
+  context,
+}) => {
+  const { user, other, writes } = await reviewing(page, context, 'persist-conflict-again');
+  // The first tab saves again while the second is still showing the older saved version.
+  await say(page, 'A second edit from the first tab');
+  await expectSaved(page);
+  const newest = profileRow(user.email);
+
+  await other.getByTestId(T.saveAgain).click(); // "Use my version instead"
+  await expect(state(other)).toHaveAttribute('data-state', 'conflict');
+  await expect(other.getByTestId(T.saveAgain)).toHaveCount(0); // a new review is required
+  expect(profileRow(user.email)).toBe(newest); // the newer save was not replaced
+  await other.getByTestId(T.reviewSaved).click();
+  await expect(log(other)).toContainText('A second edit from the first tab');
+  await other.getByTestId(T.saveAgain).click();
+  await expectSaved(other);
+  await expect(log(other)).toContainText('Edit from the second tab');
+  expect(writes).toEqual(['PUT', 'PUT', 'PUT']); // each one chosen; nothing resent automatically
+});
+
+test('a reset elsewhere before "Use my version instead" is confirmed asks for a new review', async ({
+  page,
+  context,
+}) => {
+  const { other, writes } = await reviewing(page, context, 'persist-conflict-reset');
+  await page.getByTestId(T.clearEverything).click();
+  await page.getByTestId(T.startFreshConfirm).click();
+  await expect(page.getByTestId(T.fictionalConsent)).toBeVisible();
+
+  await other.getByTestId(T.saveAgain).click();
+  await expect(state(other)).toHaveAttribute('data-state', 'conflict');
+  await expect(state(other)).toContainText('reset on another tab or device');
+  await expect(other.getByTestId(T.saveAgain)).toHaveCount(0);
+  expect(writes).toEqual(['PUT', 'PUT']);
+});
+
+test('an edit made during a focus re-read shows as unsaved at once and is never replaced', async ({
+  page,
+  context,
+}) => {
+  const user = await signedIn(page, 'persist-refresh-race');
+  await startDemo(page);
+  const other = await secondTab(context);
+  const writes = countWrites(other);
+  await say(page, 'Saved from the first tab');
+  await expectSaved(page);
+  const theirs = profileRow(user.email);
+
+  // The second tab's re-read on return is held while the person types there.
+  const release = await holdNextWrite(other, 'GET');
+  await returnTo(other);
+  await say(other, 'Typed during the re-read');
+  await expect(state(other)).toHaveAttribute('data-state', 'unsaved'); // shown at once
+  expect(writes).toEqual([]);
+
+  release();
+  // Saved against the base this tab held, so the newer save becomes a conflict.
+  await expect(state(other)).toHaveAttribute('data-state', 'conflict');
+  await expect(log(other)).toContainText('Typed during the re-read'); // not replaced
+  expect(profileRow(user.email)).toBe(theirs);
+  expect(writes).toEqual(['PUT']);
 });
 
 test('concurrent edits: keeping the saved version drops this tab’s edits only', async ({
