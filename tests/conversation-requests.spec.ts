@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, expectSaved, test, type Page } from './fixtures/test';
 import { TEST_IDS as T } from '../src/lib/testids';
 
 /**
@@ -87,6 +87,7 @@ test('emergency savings in your own words: options, a typed amount, accept and r
   await expect(step.getByTestId(T.provenanceBadge).first()).toContainText(
     'reported · not verified',
   );
+  await expectSaved(page);
   await page.reload();
   await show(page, 'Picture');
   await expect(page.getByTestId(T.safetyRunway).first()).toHaveText('2.5');

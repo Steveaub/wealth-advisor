@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures/test';
 import { TEST_IDS as T } from '../src/lib/testids';
 
 /** Checks carried over from the original root-shell journey, applied to the advisor shell. */

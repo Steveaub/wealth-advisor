@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, expectSaved, test, type Page } from './fixtures/test';
 import { GOLDEN_SCRIPT } from '../src/lib/advisor/script';
 import { TEST_IDS as T } from '../src/lib/testids';
 
@@ -126,6 +126,7 @@ test('golden journey: goal → profile → picture → compare → plan → prog
   await expect(page.locator('body')).not.toContainText(/(?<!not )\bverified\b/i);
 
   // Step 10: reload restores everything.
+  await expectSaved(page);
   await page.reload();
   await show(page, 'Picture');
   await expect(figure(page, T.safetyRunway)).toHaveText('2.8');

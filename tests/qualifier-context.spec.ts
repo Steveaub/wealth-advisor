@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures/test';
 import { TEST_IDS as T } from '../src/lib/testids';
 import { emergencyConfirmed } from '../src/test/eval/starts';
-import { accountStateKey } from './fixtures/auth';
+import { seedProfile } from './fixtures/profile';
 
 for (const [question, message, clarification] of [
   [
@@ -27,14 +27,8 @@ for (const [question, message, clarification] of [
       ...emergencyConfirmed(),
       turns: [{ role: 'advisor' as const, text: question }],
     };
-    // This signed-in account's own saved plan (per tab and account since S2).
-    const key = await accountStateKey(page.context());
-    await page.addInitScript(
-      ([k, state]) => {
-        sessionStorage.setItem(k, JSON.stringify(state));
-      },
-      [key, app] as const,
-    );
+    // This signed-in account's own saved plan (saved to the account since S3.3).
+    await seedProfile(page, app);
     await page.goto('/');
     await expect(page.getByTestId(T.advisorBubble).last()).toContainText(question);
     const before = await page.getByTestId(T.advisorBubble).count();

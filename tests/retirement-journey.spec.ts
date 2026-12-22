@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, expectSaved, test, type Page } from './fixtures/test';
 import { RETIREMENT_SCRIPT, scriptedTurn } from '../src/lib/advisor/script';
 import { TEST_IDS as T } from '../src/lib/testids';
 
@@ -101,6 +101,7 @@ test('retirement: coverage, trade-offs, an approved investment step, a report an
   ).toHaveText('reported · not verified');
   await expect(page.locator('body')).not.toContainText(/(?<!not )\bverified\b/i);
 
+  await expectSaved(page);
   await page.reload();
   await show(page, 'Picture');
   await expect(page.getByTestId(T.freedomInvestments).first()).toHaveText('$108,000');

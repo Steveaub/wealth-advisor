@@ -67,6 +67,14 @@ export const TEST_IDS = {
   whatChanged: 'what-changed',
   // Steps 10–11 · persistence and numbers path
   clearEverything: 'clear-everything',
+  // S3.3 · saving to the account
+  saveStatus: 'save-status',
+  saveAgain: 'save-again',
+  keepSaved: 'keep-saved',
+  reviewSaved: 'review-saved',
+  checkSaved: 'check-saved',
+  startFreshConfirm: 'start-fresh-confirm',
+  startFreshAgain: 'start-fresh-again',
   quickNumbersField: 'quick-numbers-field',
   quickNumbersSave: 'quick-numbers-save',
 } as const;

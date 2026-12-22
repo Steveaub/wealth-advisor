@@ -1,6 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
-  accountStateKey,
   clearSignOutFailures,
   createConfirmedUser,
   emailLink,
@@ -20,6 +19,12 @@ import {
   storedRefreshToken,
   storedSessionId,
 } from './fixtures/auth';
+import { profileApi, seedProfile } from './fixtures/profile';
+import { emptyAppState } from '../src/lib/state/contracts';
+import { sameDocument } from '../src/lib/state/profile-document';
+
+/** A fictional saved plan, to show that a transient Auth failure leaves it untouched. */
+const PLAN = { ...emptyAppState(), turns: [{ role: 'user' as const, text: 'A fictional plan' }] };
 
 /**
  * S2 acceptance against the real @supabase/ssr library and the local Supabase Auth server:
@@ -893,8 +898,7 @@ test.describe('a transient or unrecognized refresh failure is never a sign-out',
     }) => {
       const { email, password } = await createConfirmedUser(`refresh-${status}`);
       await signInThroughUi(page, email, password);
-      const stateKey = await accountStateKey(context);
-      await page.evaluate((k) => sessionStorage.setItem(k, '{"fictional":"plan"}'), stateKey);
+      await seedProfile(page, PLAN);
       await expireStoredSession(context);
       const before = (await sessionCookies(context)).map((c) => [c.name, c.value]);
       const sessionId = await storedSessionId(context);
@@ -913,12 +917,11 @@ test.describe('a transient or unrecognized refresh failure is never a sign-out',
       expect(api.status()).toBe(503);
       expect(await api.json()).toMatchObject({ code: 'auth_unavailable' });
 
-      // Once refresh works again the same session continues, with this tab's plan intact.
+      // Once refresh works again the same session continues, with its saved plan intact.
       await disarm();
       expect(await signedInEmail(page)).toBe(email);
-      expect(await page.evaluate((k) => sessionStorage.getItem(k), stateKey)).toBe(
-        '{"fictional":"plan"}',
-      );
+      const saved = await profileApi(page).get();
+      expect(sameDocument((saved.body as { state: unknown }).state, PLAN)).toBe(true);
       // It is the same Auth session, refreshed (not a new sign-in).
       expect(await storedSessionId(context)).toBe(sessionId);
     });

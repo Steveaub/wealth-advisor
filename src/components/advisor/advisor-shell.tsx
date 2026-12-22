@@ -16,6 +16,7 @@ import { PlanPane } from './plan-pane';
 import { intentEffects, proposeScenario, sentBasis } from '@/lib/advisor/intent-effects';
 import type { AdvisorTurn } from '@/lib/advisor/contracts';
 import { QuickNumbersCard } from './quick-numbers-card';
+import { SaveStatusBar } from './save-status';
 import { WhatChanged, type Change } from './what-changed';
 
 type Tab = 'chat' | 'picture' | 'plan';
@@ -30,7 +31,18 @@ const TABS: { id: Tab; label: string }[] = [
  * desktop and as tabs on a phone. All figures come from the derived engine snapshot.
  */
 export function AdvisorShell() {
-  const { app, notices, derived, dispatch, hydrated } = useAppStore();
+  const store = useAppStore();
+  // A newly adopted saved plan (load, another device's save, start fresh) starts a fresh view.
+  return <AdvisorView key={store.epoch} store={store} />;
+}
+
+/** Signed in, starting fresh resets the saved profile, so it is offered only when settled. */
+const RESETTABLE = new Set(['saved', 'unsaved', 'failed', 'reauthenticate']);
+
+function AdvisorView({ store }: { store: ReturnType<typeof useAppStore> }) {
+  const { app, notices, derived, dispatch, hydrated, profile } = store;
+  const [confirmFresh, setConfirmFresh] = useState(false);
+  const canReset = profile?.view.phase === 'ready' && RESETTABLE.has(profile.view.status.kind);
   const [entry, setEntry] = useState<Entry | null>(null);
   const [firstMessage, setFirstMessage] = useState<string | undefined>();
   const [tab, setTab] = useState<Tab>('chat');
@@ -154,28 +166,66 @@ export function AdvisorShell() {
           <Link href="/privacy" className={styles.muted}>
             Demo data notice
           </Link>
-          <button
-            type="button"
-            className={styles.button}
-            data-testid={TEST_IDS.clearEverything}
-            onClick={() => {
-              dispatch({ type: 'clear' });
-              setEntry(null);
-              setPlanAsked(false);
-              setCompareOpen(false);
-              setCustomAmount(null);
-              setDraft(null);
-              setTab('chat');
-            }}
-          >
-            Clear everything
-          </button>
+          {profile ? (
+            confirmFresh ? (
+              <>
+                <span>Clear your saved plan and start fresh?</span>
+                <button
+                  type="button"
+                  className={styles.button}
+                  data-testid={TEST_IDS.startFreshConfirm}
+                  disabled={!canReset}
+                  onClick={() => {
+                    setConfirmFresh(false);
+                    dispatch({ type: 'clear' });
+                  }}
+                >
+                  Start fresh
+                </button>
+                <button
+                  type="button"
+                  className={styles.link}
+                  onClick={() => setConfirmFresh(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className={styles.button}
+                data-testid={TEST_IDS.clearEverything}
+                disabled={!canReset}
+                onClick={() => setConfirmFresh(true)}
+              >
+                Start fresh
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              className={styles.button}
+              data-testid={TEST_IDS.clearEverything}
+              onClick={() => {
+                dispatch({ type: 'clear' });
+                setEntry(null);
+                setPlanAsked(false);
+                setCompareOpen(false);
+                setCustomAmount(null);
+                setDraft(null);
+                setTab('chat');
+              }}
+            >
+              Clear everything
+            </button>
+          )}
         </div>
       </header>
       <p className={styles.banner}>
         Fictional data only · no accounts are connected and nothing moves money · progress you
         report is labeled “reported · not verified” · not professional advice.
       </p>
+      {profile && <SaveStatusBar profile={profile} />}
       {notices.length > 0 && (
         <div className={styles.notices} role="status">
           {notices.map((n, i) => (
