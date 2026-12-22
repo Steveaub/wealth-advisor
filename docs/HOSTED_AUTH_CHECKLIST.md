@@ -54,7 +54,7 @@ Product rule (F-25, approved): sign-in is required throughout the app except `/l
 
 ### 4a. Profile API prerequisites (S3.2b; [spec](specs/S3_2B_PROFILE_API.md) §6). Record each before any hosted profile API
 
-These are the S3.5 hosted acceptance checks. Founder approvals needed first: [AUTH_PERSISTENCE_PLAN.md](AUTH_PERSISTENCE_PLAN.md), "S3.5 hosted acceptance".
+These are the S3.5 hosted acceptance checks. The order to run them in, and the founder approvals needed first: [specs/S3_5_HOSTED_ACCEPTANCE.md](specs/S3_5_HOSTED_ACCEPTANCE.md).
 
 - [ ] **H1, JWT signing algorithm:** the hosted project signs access tokens with ES256 (asymmetric, JWKS) or legacy HS256. With HS256, every authentication phase costs one `GET /auth/v1/user`; it fits the budget but must be recorded.
 - [ ] **H2, PostgREST pool acquisition timeout:** record the hosted value. If it is not 10 s, update `recheckAfterMs` (15 s) before S3.2b-2 ships.
