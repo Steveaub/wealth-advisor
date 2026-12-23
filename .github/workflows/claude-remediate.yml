@@ -1,0 +1,81 @@
+# Founder-approved remediation: the repository owner posts a PR comment starting
+# with `@claude` on an open Claude PR (branch `claude/*`, opened by the publisher).
+# Only issue_comment is used: it runs this file from the default branch, unlike
+# PR review events. Reviewer bots and Claude cannot trigger it, so no loops.
+name: Claude remediate
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: >-
+    ${{ (github.event.issue.pull_request && github.event.comment.user.login == github.repository_owner &&
+    startsWith(github.event.comment.body, '@claude')) && 'claude-agent' || format('claude-noop-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.comment.user.login == github.repository_owner &&
+      startsWith(github.event.comment.body, '@claude') &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    outputs:
+      approved: ${{ steps.gate.outputs.approved }}
+      number: ${{ steps.gate.outputs.number }}
+      base_sha: ${{ steps.gate.outputs.base_sha }}
+      target_branch: ${{ steps.gate.outputs.target_branch }}
+      pr_base: ${{ steps.gate.outputs.pr_base }}
+      title: ${{ steps.gate.outputs.title }}
+      spec: ${{ steps.gate.outputs.spec }}
+      digest: ${{ steps.gate.outputs.digest }}
+      comment_id: ${{ steps.gate.outputs.comment_id }}
+      test_command: ${{ steps.gate.outputs.test_command }}
+      allowed_paths: ${{ steps.gate.outputs.allowed_paths }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - id: gate
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        with:
+          script: |
+            const { runRemediate } = require('./.github/scripts/claude-preflight.cjs');
+            await runRemediate({ github, context, core });
+
+  run:
+    needs: preflight
+    if: needs.preflight.outputs.approved == 'true'
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+      issues: write
+    uses: ./.github/workflows/claude-run.yml
+    with:
+      mode: remediate
+      number: ${{ needs.preflight.outputs.number }}
+      base_sha: ${{ needs.preflight.outputs.base_sha }}
+      target_branch: ${{ needs.preflight.outputs.target_branch }}
+      pr_base: ${{ needs.preflight.outputs.pr_base }}
+      title: ${{ needs.preflight.outputs.title }}
+      spec: ${{ needs.preflight.outputs.spec }}
+      digest: ${{ needs.preflight.outputs.digest }}
+      comment_id: ${{ needs.preflight.outputs.comment_id }}
+      test_command: ${{ needs.preflight.outputs.test_command }}
+      allowed_paths: ${{ needs.preflight.outputs.allowed_paths }}

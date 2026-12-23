@@ -1,0 +1,42 @@
+# Posts one comment per PR version summarizing "Quality gates" results, so
+# ChatGPT can read test outcomes through the GitHub connector without Actions
+# log access. Contains job/step names and conclusions only, never log output.
+name: PR check digest
+
+on:
+  workflow_run:
+    workflows: [Quality gates]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  digest:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const { owner, repo } = context.repo;
+            const { data } = await github.rest.actions.listJobsForWorkflowRun({ owner, repo, run_id: run.id });
+            const icon = (c) => ({ success: '✅', failure: '❌', cancelled: '⏹️', skipped: '⏭️' })[c] || '⚪';
+            const lines = [
+              `## 🧪 Quality gates — \`${run.head_sha.slice(0, 12)}\`: ${icon(run.conclusion)} \`${run.conclusion}\``,
+              '',
+            ];
+            for (const job of data.jobs) {
+              lines.push(`- ${icon(job.conclusion)} **${job.name}**`);
+              for (const step of job.steps || []) {
+                if (step.conclusion === 'failure') lines.push(`  - ❌ failed step: \`${step.name}\``);
+              }
+            }
+            lines.push('', `[Run details](${run.html_url})`, `<!-- ai-workflow:check-digest sha=${run.head_sha} -->`);
+            for (const pr of run.pull_requests) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: lines.join('\n') });
+            }
